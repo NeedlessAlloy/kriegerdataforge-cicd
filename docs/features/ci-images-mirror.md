@@ -5,7 +5,7 @@ _Last updated: 2026-10-19 (the shared E2E stack moved to the mirror, ADR D-080) 
 ## 1. Overview
 
 Every image a runner pulls to build, start or scan with comes from the owner's mirror on GitHub's registry,
-`ghcr.io/needless2say/<name>`, copied and proven public by `mirror-ci-images.yml` (ADR **D-080**, which grows
+`ghcr.io/needlessalloy/<name>`, copied and proven public by `mirror-ci-images.yml` (ADR **D-080**, which grows
 **D-077**'s Postgres mirror, see [`../CHANGELOG_AND_DECISION_LOG.md`](../CHANGELOG_AND_DECISION_LOG.md)).
 
 | Package | What pulls it | How it is kept |
@@ -42,7 +42,7 @@ or secret changed.
                      └──────────────┬───────────────────────────────┘
                                     │  skopeo copy --all --preserve-digests --src-no-creds
                                     ▼                     mirror-ci-images.yml, job copy (main alone)
-                     ghcr.io/needless2say/<name>          gate, holds, kept, pinned, followed, tamper check
+                     ghcr.io/needlessalloy/<name>         gate, holds, kept, pinned, followed, tamper check
                                     │
        ┌──────────────┬─────────────┼─────────────────┬────────────────────────┐
        ▼              ▼             ▼                 ▼                        ▼
@@ -91,7 +91,7 @@ Postgres digest on the mirror in their repositories.
 - **Its behaviour.** The copy step's and the proof's scripts, taken from the workflow's text, run under bash with stub
   `skopeo`, `curl` and `git`, one case for each kind of red and green.
 - **The stack.** One constant, `STACK_MODE`, names the mirror or upstream, apart from the lanes' `LANE_IMAGE`. On the
-  mirror every image line is `ghcr.io/needless2say/<name>@sha256:<digest>`, ECR Public, Mailpit's publisher and any
+  mirror every image line is `ghcr.io/needlessalloy/<name>@sha256:<digest>`, ECR Public, Mailpit's publisher and any
   other namespace refused. Each line's package and digest together are a pair the copier pins, so a line never names
   a digest the mirror lacks. Both modes are tested.
 

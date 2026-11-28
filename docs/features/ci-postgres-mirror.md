@@ -5,7 +5,7 @@ _Last updated: 2026-10-17 (the lanes moved to the mirror, ADR D-077) · Status: 
 ## 1. Overview
 
 Every reusable lane here that starts a Postgres service, `ci-python-integration.yml`, `ci-python-mutation.yml` and
-`ci-python-system.yml`, pulls `ghcr.io/needless2say/postgres` by the index digest
+`ci-python-system.yml`, pulls `ghcr.io/needlessalloy/postgres` by the index digest
 `sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d`, PostgreSQL 16.15, `server_version_num`
 160015. That image is Docker's official one, copied whole and byte for byte by `mirror-ci-images.yml` and proven
 public on a runner (ADR **D-077**, see [`../CHANGELOG_AND_DECISION_LOG.md`](../CHANGELOG_AND_DECISION_LOG.md)).
@@ -28,7 +28,7 @@ kept entry below are unchanged.
                      │
                      │  skopeo copy --all --preserve-digests, by digest       mirror-ci-images.yml, job copy
                      ▼                                                        (main alone, packages: write)
-  ghcr.io/needless2say/postgres@sha256:ca0bd484…   tag 16.15, public
+  ghcr.io/needlessalloy/postgres@sha256:ca0bd484…  tag 16.15, public
                      │
         ┌────────────┼──────────────────────────────┐
         ▼            ▼                              ▼

@@ -6062,3 +6062,14 @@ alone, so its gate reads any cicd pull request that changes the reusable gate as
 The scan gate is not a required check in cicd or in the repos measured on 2026-11-27, the owner merges past it, and
 the activated image ends both. The weekly watch reads a pin or the npm package under the old
 spelling too, so a repo that has not moved keeps its pins in the report. Codex's review raised both. VERSION 0.13.1.
+
+**Activation, 2026-11-28.** `publish-scan-image` on `main` built the image from this decision's merge `421e643`,
+pushed it as `ghcr.io/needlessalloy/kdf-scan@sha256:c579b7b06022dfed632bb956d6ed8468da2ba4e633399f0c472363762360d5b6`,
+the tested archive's digest, created its attestation and read it anonymously. That digest and its commit are named
+together in `scripts/common/SCAN_IMAGE`, the reusable gate's `KDF_SCAN_DIGEST` and the `Makefile`'s image and
+`--pinned`, its provenance checked against the attestation before the push, the rules' commit and digest and the
+contract unchanged. The gate then knows cicd by the new name and exempts a call of cicd at `main` under either
+spelling, so `gate-named` and `unpinned-uses` stop for the moved calls. Each repo's managed `scan` block takes the
+digest by Distribute. The feature pages that still named `ghcr.io/needless2say/` and the kit sync's onboarding entry
+move with it, the dated design pages kept as written. SCRIPTS_VERSION 1.7.4, covering this pin and the synced files
+the rename changed, VERSION 0.13.2.

@@ -304,7 +304,7 @@ alarm) vs `distribute` (opens PRs).
    Agentic Workflow Kit** issue form, fill mode/repos/filter, and add the `ops:distribute-kit` label.
 4. Review and merge each opened PR in the tenant repos (nothing auto merges).
 
-**Onboard a new tenant repo.** Add a `{ "repo": "Needless2Say/<name>", "branch": "main" }` entry to
+**Onboard a new tenant repo.** Add a `{ "repo": "NeedlessAlloy/<name>", "branch": "main" }` entry to
 `kit_registry.json → repos[]`, put the repo on one board in `projects_registry.json` (a test requires it),
 and, for the Ops form, add the name to the `repos` dropdown options (`ops-distribute-kit.yml` issue
 template). Because `check_version.py` derives its exempt set from the same registry, no consumer side
