@@ -2697,8 +2697,8 @@ function plainGitDir(args) {
 // kriegerdataforge-context and has sessions commit it straight to main, so it is current wherever the owner reads
 // it. The repo is judged by its remote, the push URL included, and every commit the push carries must change
 // STATUS.md alone. Anything git cannot answer refuses the push.
-const CONTEXT_ON_GITHUB = /^\/?needless2say\/kriegerdataforge-context(\.git)?\/?$/i;
-const CONTEXT_ON_DISK = /(^|[\\/])needless2say[\\/]kriegerdataforge-context(\.git)?[\\/]?$/i;
+const CONTEXT_ON_GITHUB = /^\/?needlessalloy\/kriegerdataforge-context(\.git)?\/?$/i;
+const CONTEXT_ON_DISK = /(^|[\\/])needlessalloy[\\/]kriegerdataforge-context(\.git)?[\\/]?$/i;
 const STATUS_FILE = 'STATUS.md';
 const STATUS_MAX_COMMITS = 50;
 const STATUS_PUSH_WHY = 'Only commits that change STATUS.md alone go straight to main of kriegerdataforge-context.';

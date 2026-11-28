@@ -6073,3 +6073,16 @@ spelling, so `gate-named` and `unpinned-uses` stop for the moved calls. Each rep
 digest by Distribute. The feature pages that still named `ghcr.io/needless2say/` and the kit sync's onboarding entry
 move with it, the dated design pages kept as written. SCRIPTS_VERSION 1.7.4, covering this pin and the synced files
 the rename changed, VERSION 0.13.2.
+
+**The guard, 2026-11-28.** The guard's one push to `main` (D-046) knew the context repo as
+`needless2say/kriegerdataforge-context` alone, in `CONTEXT_ON_GITHUB` and `CONTEXT_ON_DISK`, so `kdf-guard.js` was
+the owner's to change. The owner edited those two lines to `needlessalloy` and nothing else, installed the guard on
+the first machine, and moved every clone's `origin` at once, the context clone first. The old name is not read
+beside the new one. It is an organization the owner holds empty, never a destination, so a remote naming it is
+refused like any other owner. `test_guard_status_push.py` checks the URL forms in its table under the new name, the
+same forms of the old name refused, and a real clone under the old name refused like a lookalike. The guard reads
+the first push URL alone, as it did before, a gap this change leaves as it was. Between the install and the move a
+session's `STATUS.md` push is refused, which fails closed. Git still forwards the old name's repository paths, since
+no repository of the same name exists under it, but the old name is never a place to fetch from, so a machine whose
+clones still name it moves their `origin` first and pulls and installs the guard after. The scan's limit on the
+guard moves to its new hash, `9e36ed46`. VERSION 0.13.3.
