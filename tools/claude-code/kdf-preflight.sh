@@ -38,10 +38,13 @@
 # judged by the secret file rule below. The context gains each mirror's HEAD, refs and objects and a config of the
 # tool's own, which the image reads through CI's rewrite of the repo's https URL, so no token enters.
 #
-# The owner's GitHub name before the account's rename of 2026-11-26, Needless2Say, is read with the new one while the
-# repos move, a pin under it, an origin naming it, and the npm scope @needless2say/ in a lock or a tarball's
-# package.json, each as the same repo or package under NeedlessAlloy, and every fetch and GitHub question goes to the
-# new name alone. The rename's close removes it.
+# The owner's GitHub name before the account's rename of 2026-11-26, Needless2Say, is no place to fetch from, though
+# GitHub still forwards it, so a public repo under it would be fetched in the container. When a make lane is named, a
+# pin file that names it outside a comment, on any host or port and in any case, refuses the run before anything is
+# fetched. Like the pins, the files are read alone and no include is followed, this scan a convenience and CI's fetch
+# plan the fence, which follows includes and refuses the old name behind one. A scan that fails refuses the run too.
+# An origin naming the old name is not a repo of github.com/NeedlessAlloy, and a lock entry under its npm scope
+# @needless2say/ is outside the owner's scope, both refused.
 #
 # The owner's private npm packages, from this machine's npm cache (D-087). When a make lane is named, the commit's
 # package-lock.json, lockfile version 2 or 3, is read by node, and each entry whose resolved URL starts with
@@ -128,7 +131,9 @@ secret_globs=('.env*' '*.pem' '*.key' '*.p12' '*.pfx' '*.tfvars' '*.tfstate*' 'i
 # the credential stores the guard closes whole, exactly kdf-ask-codex.sh's, matched as a whole part of the path
 secret_places=('.ssh' '.codex' '.docker' 'github cli' 'com.vercel.cli' '.config/gh' '.claude/.credentials.json')
 # CI's PIN in fetch_private_packages.py as an extended regular expression, held to it by a test
-pin_pattern="git\\+https://github\\.com/(NeedlessAlloy|Needless2Say)/[A-Za-z0-9._-]+\\.git@[^][:space:]#;,'\"[]+"
+pin_pattern="git\\+https://github\\.com/NeedlessAlloy/[A-Za-z0-9._-]+\\.git@[^][:space:]#;,'\"[]+"
+# the owner's name before the rename of 2026-11-26 after a slash or a colon, any host or port, in any case
+old_owner_pattern='[:/][Nn][Ee][Ee][Dd][Ll][Ee][Ss][Ss]2[Ss][Aa][Yy]/'
 # the files CI's fetch plan reads by default, its requirement_files input
 pin_files=(requirements.txt requirements.in requirements-dev.txt requirements-dev.in requirements-test.txt
 	requirements-test.in pyproject.toml)
@@ -142,11 +147,8 @@ npm_scan='
 	process.stdin.setEncoding("utf8");
 	process.stdin.on("data", (chunk) => { text += chunk; });
 	process.stdin.on("end", () => {
-		const host = "https://npm.pkg.github.com/", scopes = ["@needlessalloy/", "@needless2say/"];
+		const host = "https://npm.pkg.github.com/", scope = "@needlessalloy/";
 		const plain = (value) => typeof value === "string" && /^[\x21-\x7e]{1,214}$/.test(value);
-		// the scope of the owner before the rename of 2026-11-26 is read as the same package under the new one, so a
-		// lock of either and its base compare by one name, to the close of the rename
-		const canonical = (value) => value.startsWith(scopes[1]) ? scopes[0] + value.slice(scopes[1].length) : value;
 		let lock;
 		try { lock = JSON.parse(text); } catch (err) { console.log("unreadable"); return; }
 		const packages = lock !== null && typeof lock === "object" ? lock.packages : null;
@@ -155,13 +157,11 @@ npm_scan='
 			if (entry === null || typeof entry !== "object" || typeof entry.resolved !== "string") continue;
 			if (!entry.resolved.startsWith(host)) continue;
 			const at = where.lastIndexOf("node_modules/");
-			const locked = typeof entry.name === "string" ? entry.name : where.slice(at < 0 ? 0 : at + 13);
-			const scope = plain(locked) ? scopes.find((owner) => locked.startsWith(owner)) : undefined;
-			if (scope === undefined || !/^[a-z0-9][a-z0-9._~-]*$/.test(locked.slice(scope.length))) {
-				console.log("problem scope " + (plain(locked) ? locked : JSON.stringify(where)));
+			const name = typeof entry.name === "string" ? entry.name : where.slice(at < 0 ? 0 : at + 13);
+			if (!plain(name) || !name.startsWith(scope) || !/^[a-z0-9][a-z0-9._~-]*$/.test(name.slice(scope.length))) {
+				console.log("problem scope " + (plain(name) ? name : JSON.stringify(where)));
 				continue;
 			}
-			const name = canonical(locked);
 			console.log("locks " + name);
 			const version = entry.version;
 			if (!plain(version) || !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version)) {
@@ -195,12 +195,7 @@ npm_manifest='
 		const manifest = JSON.parse(text);
 		const plain = (value) => typeof value === "string" && /^[\x21-\x7e]{1,214}$/.test(value);
 		const shown = (value) => plain(value) ? value : String(JSON.stringify(value)).slice(0, 100);
-		// a tarball published before the rename of 2026-11-26 names the old scope of the owner, read as the new one as
-		// the lock scan reads it, to the close of the rename
-		const old = "@needless2say/";
-		const name = plain(manifest.name) && manifest.name.startsWith(old)
-			? "@needlessalloy/" + manifest.name.slice(old.length) : manifest.name;
-		console.log(shown(name) + " " + shown(manifest.version));
+		console.log(shown(manifest.name) + " " + shown(manifest.version));
 	});
 '
 
@@ -241,14 +236,10 @@ owner_lane() {
 # the name of a repo of the owner's on GitHub that an origin URL names, in its https or ssh form, with or without .git
 github_name() {
 	local name
-	# a clone made before the owner's rename of 2026-11-26 may still name the old owner, the same repo, to the close
 	case "$1" in
 		https://github.com/NeedlessAlloy/*) name="${1#https://github.com/NeedlessAlloy/}" ;;
 		git@github.com:NeedlessAlloy/*) name="${1#git@github.com:NeedlessAlloy/}" ;;
 		ssh://git@github.com/NeedlessAlloy/*) name="${1#ssh://git@github.com/NeedlessAlloy/}" ;;
-		https://github.com/Needless2Say/*) name="${1#https://github.com/Needless2Say/}" ;;
-		git@github.com:Needless2Say/*) name="${1#git@github.com:Needless2Say/}" ;;
-		ssh://git@github.com/Needless2Say/*) name="${1#ssh://git@github.com/Needless2Say/}" ;;
 		*) return 1 ;;
 	esac
 	name="${name%.git}"
@@ -283,6 +274,20 @@ pins_at() {
 		git -C "$top" cat-file -e "$1:$file" 2>/dev/null || continue
 		text="$(git -C "$top" show "$1:$file" 2>&1)" || { printf '%s, %s' "$file" "$text"; return 1; }
 		printf '%s\n' "$text" | sed -E 's/(^|[[:space:]])#.*$//' | grep -o -E -e "$pin_pattern"
+	done
+	return 0
+}
+# the first of the files CI's fetch plan reads that names the owner's name before the rename at a commit, a comment
+# skipped, else nothing. On a file git cannot read or whose comments cannot be removed, why and 1. Bash matches the
+# text itself, so no tool's failure can read as no match
+old_owner_at() {
+	local file text
+	for file in "${pin_files[@]}"; do
+		git -C "$top" cat-file -e "$1:$file" 2>/dev/null || continue
+		text="$(git -C "$top" show "$1:$file" 2>&1)" || { printf '%s, %s' "$file" "$text"; return 1; }
+		text="$(printf '%s\n' "$text" | sed -E 's/(^|[[:space:]])#.*$//')" \
+			|| { printf 'the comments of %s could not be removed' "$file"; return 1; }
+		[[ ! "$text" =~ $old_owner_pattern ]] || { printf '%s' "$file"; return 0; }
 	done
 	return 0
 }
@@ -488,6 +493,9 @@ deadline=$(( $(date +%s) + timeout_s ))
 remaining() { echo $(( deadline - $(date +%s) )); }
 pinned=() pin_shas=() pin_refs=()
 if [ "$make_lane" -eq 1 ]; then
+	old_file="$(old_owner_at "$commit")" || die 3 "the pin files at $short could not be scanned, $old_file"
+	[ -z "$old_file" ] || die 2 "$old_file at $short names Needless2Say, the owner's name before the rename, which is" \
+		"no place to fetch from, so the run is refused. Write it under NeedlessAlloy"
 	matches="$(pins_at "$commit")" || die 3 "git could not read the pin files at $short, $matches"
 	if [ -n "${matches//[[:space:]]/}" ]; then
 		allowlist="$(read_allowlist)" \

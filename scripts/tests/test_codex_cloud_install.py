@@ -232,27 +232,65 @@ def test_a_venv_that_runs_is_kept_and_a_broken_one_is_made_again(box: Box) -> No
     assert "python3.14 -m venv --clear .venv" in _log(box)
 
 
-def test_a_development_pin_under_the_old_owner_s_name_is_left_out_too(box: Box) -> None:
-    """
-    A repo whose requirements-dev.in still spells the owner's name before the rename of 2026-11-26 installs without it.
-    """
-    old = PRIVATE.replace("github.com/NeedlessAlloy/", "github.com/Needless2Say/")
-    (box.repo / "requirements-dev.in").write_text(f"pip==26.2.1\nruff==0.16.8\n{old}\n", encoding = "utf-8")
+# the owner's name before the rename of 2026-11-26, no place to fetch from, in either file and in any case
+@pytest.mark.parametrize(("name", "owner"), [
+    ("requirements-dev.in", "Needless2Say"),
+    ("requirements-dev.in", "needless2say"),
+    ("requirements.txt", "Needless2Say"),
+    ("requirements.txt", "needless2say"),
+])
+@pytest.mark.parametrize("host", ["github.com", "github.com:443"])
+def test_a_pin_under_the_old_owner_s_name_stops_before_any_install(box: Box, name: str, owner: str, host: str) -> None:
+    old = PRIVATE.replace("github.com/NeedlessAlloy/", f"{host}/{owner}/")
+    (box.repo / name).write_text(f"pip==26.2.1\nruff==0.16.8\n{old}\n", encoding = "utf-8")
+    done = _install(box)
+    assert done.returncode == 1
+    assert "a requirements file names Needless2Say, the owner's name before the rename" in done.stderr
+    assert _log(box) == ""
+
+
+# an include brings in a file pip reads and the checks do not, so it stops in either file and in each of pip's forms
+@pytest.mark.parametrize("name", ["requirements.txt", "requirements-dev.in"])
+@pytest.mark.parametrize("line", [
+    "-r runtime-lock.txt",
+    "  -rruntime-lock.txt",
+    "--requirement=runtime-lock.txt",
+    "-c runtime-lock.txt",
+    "--constraint runtime-lock.txt",
+    "--no-index -r runtime-lock.txt",
+])
+def test_an_include_stops_before_any_install(box: Box, name: str, line: str) -> None:
+    old = PRIVATE.replace("NeedlessAlloy", "Needless2Say")
+    (box.repo / "runtime-lock.txt").write_text(f"{old}\n", encoding = "utf-8")
+    (box.repo / name).write_text(f"{line}\n", encoding = "utf-8")
+    done = _install(box)
+    assert done.returncode == 1
+    assert "a requirements file includes another, which this script does not read" in done.stderr
+    assert _log(box) == ""
+
+
+# a comment pip never reads stops nothing, a pip-compile lock's via lines and a note of the old name among them
+@pytest.mark.parametrize("name", ["requirements.txt", "requirements-dev.in"])
+@pytest.mark.parametrize("note", [
+    "    # via -r requirements.in",
+    "# moved from https://github.com/Needless2Say/kriegerdataforge-sdk",
+    "ruff==0.16.8  # was git+https://github.com/Needless2Say/kriegerdataforge-fmt.git@main",
+])
+def test_a_comment_stops_nothing(box: Box, name: str, note: str) -> None:
+    file = box.repo / name
+    file.write_text(file.read_text(encoding = "utf-8") + f"{note}\n", encoding = "utf-8")
     done = _install(box)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "kdf-fmt" not in _log(box)
 
 
-# the owner's name, and the name before the rename of 2026-11-26, which a lockfile may still spell
-@pytest.mark.parametrize("owner", ["NeedlessAlloy", "Needless2Say"])
-def test_a_private_runtime_package_stops_before_any_install(box: Box, owner: str) -> None:
+def test_a_private_runtime_package_stops_before_any_install(box: Box) -> None:
     """
     A backend's lockfile names kdf-sdk from a private repo. Its install would need a token, so the script stops with
     exit 1 before it makes a venv.
     """
     lockfile = box.repo / "requirements.txt"
     lockfile.write_text(
-        f"kdf-sdk @ git+https://github.com/{owner}/kriegerdataforge-sdk.git@v0.12.2\n",
+        "kdf-sdk @ git+https://github.com/NeedlessAlloy/kriegerdataforge-sdk.git@v0.12.2\n",
         encoding = "utf-8",
     )
     done = _install(box)

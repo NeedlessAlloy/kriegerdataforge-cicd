@@ -100,45 +100,58 @@ def test_a_subdirectory_tail_is_part_of_the_url_and_not_of_the_ref():
     assert pins == [("kriegerdataforge-cicd", "v0.2.99")]
 
 
-# the owner's name before the rename of 2026-11-26, read as the same repo while the repos move, every fetch going to
-# the new name alone
-def test_a_pin_under_the_old_owner_s_name_is_read_as_the_same_repo():
+# the owner's name before the rename of 2026-11-26, no place to fetch from, so every form of it pip could install fails
+# the plan by name, in any case, a pin among them
+@pytest.mark.parametrize("line", [
+    f"kriegerdataforge-sdk @ git+https://github.com/Needless2Say/kriegerdataforge-sdk.git@{SDK_SHA}",
+    "kdf-fmt @ git+https://github.com/Needless2Say/kriegerdataforge-fmt.git@v1.2.0",
+    "sdk @ git+https://github.com/needless2say/kriegerdataforge-sdk.git@v1",
+    "-e git+https://github.com/Needless2Say/kriegerdataforge-reports-sdk.git@v0.2.1#egg=kdf-reports",
+    "sdk @ git+ssh://git@github.com/Needless2Say/kriegerdataforge-sdk.git@v1",
+    "sdk @ https://github.com/Needless2Say/kriegerdataforge-sdk/archive/v1.zip",
+    "--extra-index-url https://github.com/Needless2Say/",
+    # a port, a user part, another host GitHub serves the old name from, each a URL pip follows
+    "probe @ git+https://github.com:443/Needless2Say/kriegerdataforge-cicd.git@main#subdirectory=tests/probe",
+    "sdk @ git+https://someone@github.com/Needless2Say/kriegerdataforge-sdk.git@v1",
+    "sdk @ https://codeload.github.com/Needless2Say/kriegerdataforge-sdk/tar.gz/v1",
+])
+def test_the_old_owner_s_name_fails_the_plan_by_name(line):
+    with pytest.raises(fpp.FetchError, match = "Needless2Say is the owner's name before the rename"):
+        fpp.scan_text(line, "requirements.txt")
+
+
+def test_a_pin_beside_one_under_the_old_name_fails_the_whole_file():
     text = "\n".join([
-        f"kriegerdataforge-sdk @ git+https://github.com/Needless2Say/kriegerdataforge-sdk.git@{SDK_SHA}",
+        f"kriegerdataforge-sdk @ {SDK_URL}@{SDK_SHA}",
         "kdf-fmt @ git+https://github.com/Needless2Say/kriegerdataforge-fmt.git@v1.2.0",
     ])
-    pins, includes = fpp.scan_text(text, "requirements.txt")
-    assert pins == [("kriegerdataforge-sdk", SDK_SHA), ("kriegerdataforge-fmt", "v1.2.0")]
-    assert includes == []
+    with pytest.raises(fpp.FetchError, match = "no place to fetch from"):
+        fpp.scan_text(text, "requirements.txt")
+
+
+def test_a_page_link_under_the_old_name_is_not_one_pip_installs_and_passes():
+    link = 'Homepage = "https://github.com/Needless2Say/kriegerdataforge-sdk"'
+    assert fpp.scan_text(link, "pyproject.toml") == ([], [])
 
 
 def test_every_fetch_goes_to_the_new_owner_s_name():
     assert fpp.repo_url("kriegerdataforge-sdk") == "https://github.com/NeedlessAlloy/kriegerdataforge-sdk.git"
 
 
-@pytest.mark.parametrize("line", [
-    "sdk @ git+https://github.com/needless2say/kriegerdataforge-sdk.git@v1",
-    "sdk @ git+ssh://git@github.com/Needless2Say/kriegerdataforge-sdk.git@v1",
-    "sdk @ https://github.com/Needless2Say/kriegerdataforge-sdk/archive/v1.zip",
-])
-def test_the_old_owner_s_name_in_a_form_the_scan_does_not_read_still_fails_the_plan(line):
-    with pytest.raises(fpp.FetchError, match = "a form this lane does not read"):
-        fpp.scan_text(line, "requirements.txt")
-
-
-def test_another_owner_s_pin_is_not_read_as_the_owner_s():
-    assert fpp.scan_text("sdk @ git+https://github.com/someone/kriegerdataforge-sdk.git@v1", "r") == ([], [])
+@pytest.mark.parametrize("owner", ["someone", "Needless2Sayx"])
+def test_another_owner_s_pin_is_not_read_as_the_owner_s(owner):
+    assert fpp.scan_text(f"sdk @ git+https://github.com/{owner}/kriegerdataforge-sdk.git@v1", "r") == ([], [])
 
 
 @pytest.mark.parametrize("lane", sorted([*JOB_B, "ci-python-kdf-fmt.yml"]))
-def test_each_lane_s_mirror_answers_the_owner_s_name_and_the_one_before_it(lane):
+def test_each_lane_s_mirror_answers_the_owner_s_name_alone(lane):
     """
-    A pin of either spelling reads the same mirror, so the install job fetches nothing from GitHub under either.
+    A pin reads its mirror under the owner's name, and nothing answers for the name before the rename.
     """
     text = (WORKFLOWS / lane).read_text(encoding = "utf-8")
-    assert "for owner in NeedlessAlloy Needless2Say; do" in text
-    assert 'echo "GIT_CONFIG_VALUE_$count=https://github.com/$owner/$repo.git" >> "$GITHUB_ENV"' in text
-    assert "https://github.com/Needless2Say/$repo.git" not in text
+    assert 'echo "GIT_CONFIG_VALUE_$count=https://github.com/NeedlessAlloy/$repo.git" >> "$GITHUB_ENV"' in text
+    assert "for owner in" not in text
+    assert "Needless2Say/$repo" not in text
 
 
 @pytest.mark.parametrize("line", [

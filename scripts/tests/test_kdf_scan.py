@@ -391,10 +391,8 @@ def test_two_managed_blocks_are_refused(tmp_path: Path) -> None:
 # the workflow policy
 # ======================================================================================================================
 
-# the owner's name, and the name before the rename of 2026-11-26, exempt with it while the callers move
-@pytest.mark.parametrize("owner", ["NeedlessAlloy", "Needless2Say"])
-def test_a_call_of_cicd_at_a_feature_branch_fails_where_main_passes(tmp_path: Path, owner: str) -> None:
-    calls = f"{owner}/kriegerdataforge-cicd/.github/workflows/ci-python-lint.yml"
+def test_a_call_of_cicd_at_a_feature_branch_fails_where_main_passes(tmp_path: Path) -> None:
+    calls = "NeedlessAlloy/kriegerdataforge-cicd/.github/workflows/ci-python-lint.yml"
     rig   = make_rig(tmp_path, SCAN, {".github/workflows/ci.yml": f"jobs:\n  lint:\n    uses: {calls}@main\n"})
     code, text = run(rig)
     assert code == 0, text
@@ -404,8 +402,10 @@ def test_a_call_of_cicd_at_a_feature_branch_fails_where_main_passes(tmp_path: Pa
     assert re.search(r"FAIL\s+\.github/workflows/ci\.yml:3\s+unpinned-uses", text)
 
 
-def test_another_owner_s_cicd_at_main_is_not_exempt(tmp_path: Path) -> None:
-    calls = "someone/kriegerdataforge-cicd/.github/workflows/ci-python-lint.yml"
+# the owner's name before the rename of 2026-11-26 is no cicd of the owner's, so its call at main fails as another's
+@pytest.mark.parametrize("owner", ["someone", "Needless2Say", "needless2say", "Needless2Sayx"])
+def test_another_owner_s_cicd_at_main_is_not_exempt(tmp_path: Path, owner: str) -> None:
+    calls = f"{owner}/kriegerdataforge-cicd/.github/workflows/ci-python-lint.yml"
     rig   = make_rig(tmp_path, SCAN, {".github/workflows/ci.yml": f"jobs:\n  lint:\n    uses: {calls}@main\n"})
     code, text = run(rig)
     assert code == 1, text

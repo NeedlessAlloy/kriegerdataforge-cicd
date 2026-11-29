@@ -6086,3 +6086,24 @@ session's `STATUS.md` push is refused, which fails closed. Git still forwards th
 no repository of the same name exists under it, but the old name is never a place to fetch from, so a machine whose
 clones still name it moves their `origin` first and pulls and installs the guard after. The scan's limit on the
 guard moves to its new hash, `9e36ed46`. VERSION 0.13.3.
+
+**The close.** Every reading of the old name ends, and the rules that refuse it stay. The fetch scan's `PIN` and
+`MENTION` read the new name alone, and any form of the old one pip could install fails the plan by name, on any host
+or port, every lane's copy rendered again. The lanes' and the pre-flight's mirror rewrites answer the new name alone.
+The formatter's parser, the weekly watch, the pre-flight's pin pattern, origin parser and npm scope read the new name
+alone, so a pin, an origin or a lock entry under the old one is another owner's, refused or unread where another
+owner's is. GitHub still forwards the old name and the pre-flight's build reaches the network, so a pin file that
+names the old name outside a comment refuses a pre-flight run before anything is fetched, an include left to CI's
+fetch plan, the fence, as the pre-flight's pins are. The Codex install refuses a requirements file that names the old
+name or includes another file, which pip would read and its checks would not, each comment read as pip reads it.
+Both shell checks read lines as written, a guard against a stale pin and not pip's parser, and a scan that fails
+stops them rather than reading as clean.
+The scanner exempts a call of cicd at `main` under the new name alone, so a call under the old one is `unpinned-uses`
+like another owner's. A token record that names the
+old name in a target, a write or a retired copy is refused before anything is written or deleted, and an owner's
+verified list in the old name is not the generation's targets. The owner's rotation of 2026-11-29, G2 written to all
+14 targets, saved the live record under the new name before this merged, the old name counted in it 0 times. The scripts sync rewrites no pin, so a formatter pin
+under the old name is a conflict for a human like any other. The scan image is published from this source after the
+merge and activated by a later pull request, and Distribute carries it. The licence's holder moves to the new name
+on the owner's word of 2026-11-29, and the dated design pages and the guard's own cases are left as they are.
+VERSION 0.13.4.

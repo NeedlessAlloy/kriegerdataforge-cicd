@@ -13,8 +13,8 @@
 #
 # KDF_CODEX_WORKSPACE moves the workspace for the tests alone, Codex's is /workspace.
 #
-# Exit codes. 0 installed, and pip check passed. 1 a private runtime package, no requirements file, or an install that
-# failed.
+# Exit codes. 0 installed, and pip check passed. 1 a private runtime package, no requirements file, a requirements file
+# that includes another or names the owner's name before the rename, or an install that failed.
 set -euo pipefail
 
 repo=kriegerdataforge-sdk
@@ -23,14 +23,29 @@ say() { printf 'kdf-codex-install: %s\n' "$*" >&2; }
 
 workspace="${KDF_CODEX_WORKSPACE:-/workspace}"
 private='@ git+https://github.com/NeedlessAlloy/'
-# the owner's name before the account's rename of 2026-11-26, which a repo's files may still spell, to the close
-old_private='@ git+https://github.com/Needless2Say/'
+# the owner's name before the account's rename of 2026-11-26 after a slash or a colon, any host or port, no place to
+# fetch from, refused in either file in any case
+old_owner='[:/][Nn][Ee][Ee][Dd][Ll][Ee][Ss][Ss]2[Ss][Aa][Yy]/'
+# an option that brings in another file, anywhere on its line, which pip would read and these checks would not
+include='(^|[[:space:]])(-r|-c|--requirement|--constraint)'
 
 cd "$workspace/$repo"
 for file in requirements.txt requirements-dev.in; do
 	[ -f "$file" ] || { say "no $file in $repo, so this script cannot install it"; exit 1; }
 done
-if grep -qF -e "$private" -e "$old_private" requirements.txt; then
+# the two files' text with each comment gone, a # at the start of a line or after whitespace, so a note stops nothing.
+# A failed sed stops the script under set -e, and bash matches the text itself, so no failure reads as no match. The
+# checks read lines as written, a guard against a stale pin and not pip's parser
+text="$(sed -E 's/(^|[[:space:]])#.*$//' requirements.txt requirements-dev.in)"
+if [[ "$text" =~ $include ]]; then
+	say "a requirements file includes another, which this script does not read, so it stops"
+	exit 1
+fi
+if [[ "$text" =~ $old_owner ]]; then
+	say "a requirements file names Needless2Say, the owner's name before the rename, which is no place to fetch from"
+	exit 1
+fi
+if grep -qF "$private" requirements.txt; then
 	say "requirements.txt installs a private package, which needs a token. Section 11 covers only a repo without one"
 	exit 1
 fi
@@ -41,7 +56,7 @@ python="$(command -v python3.14 || uv python find 3.14)"
 .venv/bin/python -c '' 2>/dev/null || "$python" -m venv --clear .venv
 
 .venv/bin/python -m pip install -r requirements.txt
-grep -vF -e "$private" -e "$old_private" requirements-dev.in | .venv/bin/python -m pip install -r /dev/stdin
+grep -vF "$private" requirements-dev.in | .venv/bin/python -m pip install -r /dev/stdin
 .venv/bin/python -m pip install -e . --no-deps
 .venv/bin/python -m pip check
 say "installed $repo without its private development packages"

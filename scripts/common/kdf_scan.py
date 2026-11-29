@@ -143,9 +143,9 @@ TOOLING_RULES   = frozenset({"detect-non-literal-fs-filename", "path-join-resolv
 REPLACED_RULES  = frozenset({"python-logger-credential-disclosure"})
 CONFIDENT       = frozenset({"MEDIUM", "HIGH"})
 # a call of cicd's own reusable workflows or actions at main, which the wrapper accepts and zizmor's ref-pin would not
-# tell from any other branch (row L13). The owner's name before the account's rename of 2026-11-26 is accepted with
-# it while the callers move, the owner holding that name as an empty organization, and the rename's close ends it
-CICD_AT_MAIN = re.compile(r"(?:NeedlessAlloy|Needless2Say)/kriegerdataforge-cicd/[^@\s]+@main")
+# tell from any other branch (row L13). A call under the owner's name before the account's rename of 2026-11-26 is
+# not cicd's, so zizmor's finding stands on it
+CICD_AT_MAIN = re.compile(r"NeedlessAlloy/kriegerdataforge-cicd/[^@\s]+@main")
 # the managed block the scripts Distribute writes, and the repo's own lines inside it
 BLOCK_OPEN   = "# >>> kdf-scan, managed by cicd's scripts sync"
 BLOCK_CLOSE  = "# <<< kdf-scan"
