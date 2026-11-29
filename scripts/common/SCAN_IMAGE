@@ -4,8 +4,8 @@
 # here and in .github/workflows/kdf-scan-gate-reusable.yml together, checked against its attestation, so an old image
 # is never called with a new contract. Before the first activation it held the unpinned marker alone.
 image=ghcr.io/needlessalloy/kdf-scan
-digest=sha256:c579b7b06022dfed632bb956d6ed8468da2ba4e633399f0c472363762360d5b6
-commit=421e643140d867f8d75cbc838343d3a8504e017d
+digest=sha256:9cce812cf098b107909ba272815ade909cacf41903ec0141ccb700d817a4ba72
+commit=c5d4272ed4c872cd1957d49cfc574a9c2984bef6
 rules_commit=17e31e11ebac99fb7dfe1cd288f7a32151b6f3f9
 rules_digest=e2ec51f90a9d26ff7fac7a4a268ad24f935ab357add11304b9da141fc9181ff1
 contract=1
