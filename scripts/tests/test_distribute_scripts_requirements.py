@@ -111,29 +111,18 @@ def test_different_version_raises_rather_than_rewriting() -> None:
 
 
 # ── requirements-dev.in: the owner's rename of 2026-11-26 ─────────────────────
-def test_the_old_owner_s_pin_at_the_same_ref_is_rewritten_in_place() -> None:
+@pytest.mark.parametrize("ref", ["@v1.1.1", "@v1.1.0"])
+def test_the_old_owner_s_pin_raises_and_is_not_rewritten(ref: str) -> None:
     """
-    The one difference the distributor rewrites itself, the same package at the same ref under the old owner's name.
+    A pin under the owner's name before the rename differs from the canonical spec, at its ref or another, so it is a
+    conflict for a human and the distributor moves nothing.
     """
-    already = EXISTING_OTHER + OLD_SPEC + "\nblack==24.8.0\n"
-    result  = ds.patch_requirements(already, CANONICAL)
-    assert result == EXISTING_OTHER + SPEC + "\nblack==24.8.0\n"
-    assert ds.patch_requirements(result, CANONICAL) == result
-
-
-def test_the_old_owner_s_pin_at_another_ref_still_raises() -> None:
-    """
-    The rename moves no version, so an old owner's pin at another ref is a conflict for a human.
-    """
-    already = EXISTING_OTHER + OLD_SPEC.replace("@v1.1.1", "@v1.1.0") + "\n"
-    with pytest.raises(PatchError, match = "v1.1.0"):
+    already = EXISTING_OTHER + OLD_SPEC.replace("@v1.1.1", ref) + "\n"
+    with pytest.raises(PatchError, match = "Needless2Say"):
         ds.patch_requirements(already, CANONICAL)
 
 
 def test_another_owner_s_pin_still_raises() -> None:
-    """
-    Only the owner's old name is read as the new one.
-    """
     already = EXISTING_OTHER + SPEC.replace("github.com/NeedlessAlloy/", "github.com/someone/") + "\n"
     with pytest.raises(PatchError):
         ds.patch_requirements(already, CANONICAL)

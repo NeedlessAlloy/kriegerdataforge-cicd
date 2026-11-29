@@ -577,77 +577,49 @@ class TestRetireRepoCopies:
             engine(github, vercel, clock).retire_repo_copies("G1", self.verified() + ",app-z:dev")
 
 # ======================================================================================================================
-# A record saved before the owner's rename of 2026-11-26
+# A record or a list that names the owner's name before the rename of 2026-11-26
 # ======================================================================================================================
 
-class TestRename:
+class TestOldName:
     """
-    A record saved under the owner's name before the rename holds it in each generation's targets and writes and in
-    each retired repository copy. It is read under the new name, every id, fingerprint, time, token and revocation kept,
-    and the next save writes the new name.
+    A record that names the owner's name before the rename, in a generation's targets or writes or in a retired
+    repository copy, is refused before anything is written or deleted, never read as the owner's. A verified list in
+    the old name is not the generation's targets.
     """
-    def saved_before(self, world: tuple, fail: set[str] | None = None) -> dict:
+    def saved_with_the_old_name(self, world: tuple, place: str) -> str:
         github, vercel, clock = world
-        github.repo_copies = {repo: "value-era" for repo in OLD_COPIES}
-        github.fail_write  = set(fail or ())
-        tg.Engine(github, vercel, OLD_TARGETS, OLD_COPIES, NAME, NAME, clock).rotate()
-        github.fail_write  = set()
-        github.repo_copies = {repo: "value-era" for repo in COPIES}
-        return record(github)
-
-
-    def test_a_complete_generation_reads_under_the_new_name_with_everything_else_kept(self, world: tuple) -> None:
-        github, vercel, clock = world
-        before = self.saved_before(world)
-        assert before["generations"][0]["targets"] == OLD_TARGETS
-        loaded = engine(github, vercel, clock).load()
-        gen, was = loaded["generations"][0], before["generations"][0]
-        assert gen["targets"] == TARGETS
-        assert set(gen["written"]) == set(TARGETS)
-        assert sorted(gen["written"].values()) == sorted(was["written"].values())
-        for key in ("id", "token_id", "fingerprint", "minted_at", "completed_at"):
-            assert gen[key] == was[key]
-        assert loaded["tokens"] == before["tokens"]
-        assert loaded["next"] == before["next"]
-
-
-    def test_its_repository_copies_retire_under_the_new_name(self, world: tuple) -> None:
-        github, vercel, clock = world
-        self.saved_before(world)
-        verified = ",".join(target.split("/", 1)[1] for target in TARGETS)
-        assert engine(github, vercel, clock).retire_repo_copies("G1", verified) == []
+        engine(github, vercel, clock).rotate()
         saved = record(github)
-        assert github.repo_copies == {}
-        assert set(saved["retired_repo_copies"]) == set(COPIES)
-        assert saved["generations"][0]["targets"] == TARGETS
-
-
-    def test_a_verified_list_in_the_old_name_names_the_same_targets(self, world: tuple) -> None:
-        github, vercel, clock = world
-        self.saved_before(world)
-        assert engine(github, vercel, clock).retire_repo_copies("G1", ",".join(OLD_TARGETS)) == []
-        assert set(record(github)["retired_repo_copies"]) == set(COPIES)
-
-
-    def test_copies_retired_before_the_rename_stay_retired(self, world: tuple) -> None:
-        github, vercel, clock = world
-        saved = self.saved_before(world)
-        # each copy's retirement as the engine before the rename wrote it, under the old name
-        saved["retired_repo_copies"] = {repo: {"generation": "G1", "at": "2026-12-01T09:30:00Z"} for repo in OLD_COPIES}
+        gen   = saved["generations"][0]
+        if place == "targets":
+            gen["targets"] = [*OLD_TARGETS[:1], *gen["targets"][1:]]
+        elif place == "written":
+            written = gen["written"].items()
+            gen["written"] = {target.replace("NeedlessAlloy/", "needless2say/"): at for target, at in written}
+        else:
+            saved["retired_repo_copies"] = {OLD_COPIES[0]: {"generation": "G1", "at": "2026-12-01T09:30:00Z"}}
         github.record = json.dumps(saved, sort_keys = True, separators = (",", ":"))
-        loaded        = engine(github, vercel, clock).load()
-        assert loaded["retired_repo_copies"][COPIES[0]] == {"generation": "G1", "at": "2026-12-01T09:30:00Z"}
-        assert set(loaded["retired_repo_copies"]) == set(COPIES)
-        assert tg.copies_retired(loaded, COPIES)
+        return github.record
 
 
-    def test_an_incomplete_generation_names_its_repairs_under_the_new_name(self, world: tuple) -> None:
+    @pytest.mark.parametrize("place", ["targets", "written", "retired"])
+    def test_a_record_that_names_the_old_name_is_refused_before_any_write(self, world: tuple, place: str) -> None:
         github, vercel, clock = world
-        before = self.saved_before(world, fail = {OLD_TARGETS[0]})
-        assert before["generations"][0]["completed_at"] is None
-        repair = engine(github, vercel, clock).revoke_now("G1")
-        assert repair == [TARGETS[0]]
-        assert record(github)["generations"][0]["id"] == before["generations"][0]["id"]
+        before = self.saved_with_the_old_name(world, place)
+        with pytest.raises(tg.RecordError, match = "the record names Needless2Say"):
+            engine(github, vercel, clock).load()
+        with pytest.raises(tg.RecordError, match = "the record names Needless2Say"):
+            engine(github, vercel, clock).retire_repo_copies("G1", TestRetireRepoCopies().verified())
+        assert github.record == before
+        assert set(github.repo_copies) == set(COPIES)
+
+
+    def test_a_verified_list_in_the_old_name_is_not_the_generation_s_targets(self, world: tuple) -> None:
+        github, vercel, clock = world
+        engine(github, vercel, clock).rotate()
+        with pytest.raises(tg.Refused, match = "not a target of G1"):
+            engine(github, vercel, clock).retire_repo_copies("G1", ",".join(OLD_TARGETS))
+        assert set(github.repo_copies) == set(COPIES)
 
 
     def test_a_record_on_the_new_name_comes_back_as_it_was(self, world: tuple) -> None:
@@ -657,16 +629,17 @@ class TestRename:
         assert engine(github, vercel, clock).load() == saved
 
 
-    @pytest.mark.parametrize(("name", "read"), [
-        ("Needless2Say/app-a:dev", "NeedlessAlloy/app-a:dev"),
-        ("needless2say/app-a", "NeedlessAlloy/app-a"),
-        ("NeedlessAlloy/app-a", "NeedlessAlloy/app-a"),
-        ("someone/app-a:dev", "someone/app-a:dev"),
-        ("Needless2Sayx/app-a", "Needless2Sayx/app-a"),
-        ("app-a:dev", "app-a:dev"),
+    @pytest.mark.parametrize(("name", "old"), [
+        ("Needless2Say/app-a:dev", True),
+        ("needless2say/app-a", True),
+        ("NeedlessAlloy/app-a", False),
+        ("someone/app-a:dev", False),
+        ("Needless2Sayx/app-a", False),
+        ("app-a:dev", False),
+        ("", False),
     ])
-    def test_renamed_moves_the_old_owner_alone(self, name: str, read: str) -> None:
-        assert tg.renamed(name) == read
+    def test_old_owner_knows_the_old_name_alone(self, name: str, old: bool) -> None:
+        assert tg.old_owner(name) is old
 
 # ======================================================================================================================
 # The current generation's token, for the expiry fact

@@ -123,7 +123,7 @@ PIN_SAMPLES = [
     "git+ssh://git@github.com/NeedlessAlloy/kriegerdataforge-fmt.git@main",
     "https://github.com/NeedlessAlloy/kriegerdataforge-fmt",
     "two git+https://github.com/NeedlessAlloy/a.git@1 git+https://github.com/NeedlessAlloy/b.git@2",
-    # the owner's name before the rename of 2026-11-26, read alike, and a lower case one and a lookalike read by neither
+    # the owner's name before the rename of 2026-11-26, a lower case one and a lookalike, read by neither
     "kdf-fmt @ git+https://github.com/Needless2Say/kriegerdataforge-fmt.git@main",
     "git+https://github.com/needless2say/kriegerdataforge-fmt.git@main",
     "git+https://github.com/Needless2Sayx/kriegerdataforge-fmt.git@main",
@@ -818,13 +818,11 @@ def test_the_rewrite_to_each_mirror_is_set_for_setup_and_every_lane(tmp_path: Pa
         "ci-a",
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    # each mirror answers for the owner's name and, to the rename's close, the name before it (2026-11-26)
-    pairs    = [(name, owner) for name in names for owner in ("NeedlessAlloy", "Needless2Say")]
-    expected = [f"GIT_CONFIG_COUNT={len(pairs)}"] if names else []
+    expected = [f"GIT_CONFIG_COUNT={len(names)}"] if names else []
     expected += [f"GIT_CONFIG_KEY_{index}=url.file://{mirrors.as_posix()}/{name}.git.insteadOf"
-                 for index, (name, _owner) in enumerate(pairs)]
+                 for index, name in enumerate(names)]
     expected += [
-        f"GIT_CONFIG_VALUE_{index}=https://github.com/{owner}/{name}.git" for index, (name, owner) in enumerate(pairs)
+        f"GIT_CONFIG_VALUE_{index}=https://github.com/NeedlessAlloy/{name}.git" for index, name in enumerate(names)
     ]
     assert _lines(tmp_path / "setup-env.txt") == sorted(expected)
     assert _lines(tmp_path / "lane-env.txt") == sorted(expected)
@@ -1721,7 +1719,7 @@ def test_the_wrappers_pin_pattern_finds_what_cis_pin_finds(tmp_path: Path) -> No
         text = True,
     ).stdout.splitlines()
     assert found == [match.group(0) for line in PIN_SAMPLES for match in fpp.PIN.finditer(line)]
-    assert len(found) == 10
+    assert len(found) == 9
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1745,6 +1743,10 @@ def test_a_repo_github_calls_public_mirrors_nothing_and_says_so(rig: Rig) -> Non
     [f"https://gitlab.com/NeedlessAlloy/{UNDER_TEST}.git"],
     [f"https://github.com/NeedlessAlloy/{UNDER_TEST}/"],
     [f"git@github.com:needlessalloy/{UNDER_TEST}.git"],
+    # the owner's name before the rename of 2026-11-26 names no repo of the owner's, in any form or case
+    [f"https://github.com/Needless2Say/{UNDER_TEST}.git"],
+    [f"git@github.com:Needless2Say/{UNDER_TEST}.git"],
+    [f"ssh://git@github.com/Needless2Say/{UNDER_TEST}"],
     [f"git@github.com:needless2say/{UNDER_TEST}.git"],
     [f"https://github.com/Needless2Sayx/{UNDER_TEST}.git"],
 ])
@@ -1765,10 +1767,6 @@ def test_a_repo_whose_origin_cannot_name_it_on_github_is_refused_before_any_fetc
     f"git@github.com:NeedlessAlloy/{UNDER_TEST}.git",
     f"ssh://git@github.com/NeedlessAlloy/{UNDER_TEST}",
     f"https://github.com/NeedlessAlloy/{UNDER_TEST}",
-    # a clone made before the owner's rename of 2026-11-26, the same repo, asked about under the new name
-    f"https://github.com/Needless2Say/{UNDER_TEST}.git",
-    f"git@github.com:Needless2Say/{UNDER_TEST}.git",
-    f"ssh://git@github.com/Needless2Say/{UNDER_TEST}",
 ])
 def test_an_ssh_or_bare_origin_names_the_same_repo(rig: Rig, origin: str) -> None:
     _remote(rig, FMT)
@@ -1778,13 +1776,27 @@ def test_an_ssh_or_bare_origin_names_the_same_repo(rig: Rig, origin: str) -> Non
     assert _gh_calls(rig)[0] == f"gh api repos/NeedlessAlloy/{UNDER_TEST} --jq .private"
 
 
-def test_a_pin_under_the_old_owner_s_name_is_mirrored_as_the_same_repo(rig: Rig) -> None:
+# the owner's name before the rename, which GitHub still forwards, so a public repo under it would reach the container
+@pytest.mark.parametrize("line", [
+    f"kdf-fmt @ git+https://github.com/Needless2Say/{FMT}.git@main",
+    f"kdf-fmt @ git+https://github.com:443/needless2say/{FMT}.git@main",
+    "probe @ git+https://github.com/Needless2Say/kriegerdataforge-cicd.git@main#subdirectory=tests/probe",
+])
+def test_a_pin_file_naming_the_old_owner_s_name_is_refused_before_any_fetch(rig: Rig, line: str) -> None:
     _remote(rig, FMT)
-    old  = {"requirements-dev.in": FMT_PIN["requirements-dev.in"].replace("/NeedlessAlloy/", "/Needless2Say/")}
-    done = _preflight(rig, "ci-lint", env = _private(rig, old))
+    done = _preflight(rig, "ci-lint", env = _private(rig, {"requirements-dev.in": f"{line}\n"}))
+    _refused(done, rig, "requirements-dev.in at ")
+    assert "names Needless2Say, the owner's name before the rename" in done.stderr
+    assert _handed(rig) == [] and not _gh_calls(rig)
+
+
+def test_the_old_owner_s_name_in_a_comment_is_not_read(rig: Rig) -> None:
+    _remote(rig, FMT)
+    note = f"# moved from git+https://github.com/Needless2Say/{FMT}.git\n"
+    pins = {"requirements-dev.in": note + FMT_PIN["requirements-dev.in"]}
+    done = _preflight(rig, "ci-lint", env = _private(rig, pins))
     assert done.returncode == 0, done.stderr
     assert _handed(rig) == [f"{FMT}.git"]
-    assert all("Needless2Say" not in call for call in _gh_calls(rig)), _gh_calls(rig)
 
 
 def test_an_unpushed_commit_on_mains_history_is_mirrored_by_the_base_github_holds(rig: Rig) -> None:
@@ -2489,30 +2501,30 @@ def test_a_clones_commit_moving_a_package_its_base_locks_to_another_version_is_s
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# the owner's npm scope before the rename of 2026-11-26, read as the same package under the new one
+# the owner's npm scope before the rename of 2026-11-26, outside the owner's scope, so a lock under it serves nothing
 # ----------------------------------------------------------------------------------------------------------------------
 def _old_widget_lock(tarball: Tarball) -> dict[str, str]:
     return _lock({f"node_modules/{OLD_WIDGET}": _entry(tarball, package = OLD_WIDGET)})
 
 
-def test_a_commit_moving_its_lock_to_the_new_scope_on_a_base_of_the_old_is_served(rig: Rig) -> None:
-    # a tarball published before the rename names the old scope in its own package.json, the same bytes either way
-    tarball = _tarball(name = OLD_WIDGET)
-    _cached(rig.npm_cache, tarball)
-    env = _private(rig, _old_widget_lock(tarball))
-    _commit(rig.repo, _widget_lock(tarball), "the lock under the new scope")
-    done = _preflight(rig, "ci-lint", env = env)
-    assert done.returncode == 0, done.stderr
-    assert _served(rig) == [_digest_path(tarball.hex)]
-    assert f"serving {WIDGET} 1.2.3 " in done.stdout
-
-
-def test_a_lock_still_on_the_old_scope_is_served_as_the_same_package(rig: Rig) -> None:
+def test_a_lock_still_on_the_old_scope_is_refused_and_serves_nothing(rig: Rig) -> None:
     tarball = _tarball(name = OLD_WIDGET)
     _cached(rig.npm_cache, tarball)
     done = _preflight(rig, "ci-lint", env = _private(rig, _old_widget_lock(tarball)))
-    assert done.returncode == 0, done.stderr
-    assert _served(rig) == [_digest_path(tarball.hex)]
+    _refused(done, rig, f"{OLD_WIDGET} from npm.pkg.github.com, outside the owner's scope @needlessalloy/")
+    assert _served(rig) == []
+
+
+def test_a_base_locking_the_same_package_under_the_old_scope_admits_nothing_under_the_new(rig: Rig) -> None:
+    # the same package name under the two scopes is two packages, so the base locks nothing the commit locks
+    tarball = _tarball()
+    _cached(rig.npm_cache, tarball)
+    env  = _private(rig, _old_widget_lock(_tarball(name = OLD_WIDGET)))
+    base = env["FAKE_GH_COMMITS"]
+    _commit(rig.repo, _widget_lock(tarball), "the lock under the new scope")
+    done = _preflight(rig, "ci-lint", env = env)
+    _refused(done, rig, f"locks {WIDGET} from npm.pkg.github.com, which its base {base} on GitHub does not lock")
+    assert _served(rig) == []
 
 
 def test_a_base_locking_another_package_under_the_old_scope_admits_nothing_new(rig: Rig) -> None:
