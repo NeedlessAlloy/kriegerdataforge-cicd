@@ -6102,8 +6102,17 @@ The scanner exempts a call of cicd at `main` under the new name alone, so a call
 like another owner's. A token record that names the
 old name in a target, a write or a retired copy is refused before anything is written or deleted, and an owner's
 verified list in the old name is not the generation's targets. The owner's rotation of 2026-11-29, G2 written to all
-14 targets, saved the live record under the new name before this merged, the old name counted in it 0 times. The scripts sync rewrites no pin, so a formatter pin
-under the old name is a conflict for a human like any other. The scan image is published from this source after the
-merge and activated by a later pull request, and Distribute carries it. The licence's holder moves to the new name
-on the owner's word of 2026-11-29, and the dated design pages and the guard's own cases are left as they are.
-VERSION 0.13.4.
+14 targets, saved the live record under the new name before this merged, the old name counted in it 0 times. The
+scripts sync rewrites no pin, so a formatter pin under the old name is a conflict for a human like any other. The
+scan image is published from this source after the merge and activated by a later pull request, and Distribute
+carries it. The licence's holder moves to the new name on the owner's word of 2026-11-29, and the dated design pages
+and the guard's own cases are left as they are. VERSION 0.13.4.
+
+**The close's activation, 2026-11-29.** `publish-scan-image` on `main` built the image from the close's merge
+`c5d4272`, pushed it as
+`ghcr.io/needlessalloy/kdf-scan@sha256:9cce812cf098b107909ba272815ade909cacf41903ec0141ccb700d817a4ba72`, the tested
+archive's digest, created its attestation and read it anonymously. The digest and its commit are named
+together in `scripts/common/SCAN_IMAGE`, the reusable gate's `KDF_SCAN_DIGEST` and the `Makefile`'s image and
+`--pinned`, its provenance checked by the owner against the attestation, the rules' commit and digest, the caller's
+hash and the contract unchanged. The gate now exempts a call of cicd at `main` under the new name alone. Each repo's
+managed `scan` block takes the digest by Distribute. SCRIPTS_VERSION 1.7.5, VERSION 0.13.5.
