@@ -4,9 +4,10 @@ Tests for D-046, the one push to main a session makes.
 The owner keeps the live status of the work in STATUS.md of kriegerdataforge-context and has sessions commit it
 straight to main. The guard allows a plain `git push origin main` there when every commit the push carries changes
 STATUS.md alone, and refuses everything else as before. Each case builds a real clone of a bare repo whose path ends in
-`Needless2Say/kriegerdataforge-context.git`, commits, and feeds the guard the push the way Claude Code does. A control
+`NeedlessAlloy/kriegerdataforge-context.git`, commits, and feeds the guard the push the way Claude Code does. A control
 runs every refusal against a copy of the guard whose exception lets every push through, so each refusal is shown to
-fail on purpose when the guard allows it.
+fail on purpose when the guard allows it. The owner's name before the account's rename of 2026-11-26, Needless2Say, is
+an organization the owner holds empty, never a destination, so a remote naming it is refused like any other owner.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ GUARD = TOOLS / "kdf-guard.js"
 NODE  = shutil.which("node")
 GIT   = shutil.which("git")
 
-CONTEXT = "Needless2Say/kriegerdataforge-context.git"
+CONTEXT = "NeedlessAlloy/kriegerdataforge-context.git"
 PUSH    = "git push origin main"
 
 # The two lines the control copy of the guard rewrites, so its exception lets every push through.
@@ -44,6 +45,7 @@ REFUSALS = (
     "a merge commit",
     "another repo",
     "a lookalike owner",
+    "the owner's old name",
     "no remote",
     "a push URL elsewhere",
     "HEAD on another branch",
@@ -65,23 +67,34 @@ REFUSALS = (
 
 # Remote URLs, and whether each names kriegerdataforge-context in a form a push to main may use.
 CONTEXT_URLS = {
-    "https://github.com/Needless2Say/kriegerdataforge-context.git": True,
-    "https://github.com/needless2say/kriegerdataforge-context": True,
-    "https://x-access-token:secret@github.com/Needless2Say/kriegerdataforge-context.git": True,
-    "git@github.com:Needless2Say/kriegerdataforge-context.git": True,
-    "ssh://git@github.com/Needless2Say/kriegerdataforge-context.git": True,
-    "C:\\remotes\\Needless2Say\\kriegerdataforge-context.git": True,
-    "/srv/git/Needless2Say/kriegerdataforge-context.git": True,
-    "file:///srv/git/Needless2Say/kriegerdataforge-context.git": True,
-    "https://github.com/Needless2Say/kriegerdataforge-cicd.git": False,
-    "https://github.com/Needless2Say/kriegerdataforge-context-copy.git": False,
-    "https://github.com/evil/Needless2Say/kriegerdataforge-context.git": False,
-    "https://evil.example.com/Needless2Say/kriegerdataforge-context.git": False,
-    "http://github.com/Needless2Say/kriegerdataforge-context.git": False,
-    "git@evil.example.com:Needless2Say/kriegerdataforge-context.git": False,
-    "file://host/Needless2Say/kriegerdataforge-context.git": False,
+    "https://github.com/NeedlessAlloy/kriegerdataforge-context.git": True,
+    "https://github.com/needlessalloy/kriegerdataforge-context": True,
+    "https://github.com/NeedlessAlloy/kriegerdataforge-context/": True,
+    "https://x-access-token:secret@github.com/NeedlessAlloy/kriegerdataforge-context.git": True,
+    "git@github.com:NeedlessAlloy/kriegerdataforge-context.git": True,
+    "ssh://git@github.com/NeedlessAlloy/kriegerdataforge-context.git": True,
+    "C:\\remotes\\NeedlessAlloy\\kriegerdataforge-context.git": True,
+    "/srv/git/NeedlessAlloy/kriegerdataforge-context.git": True,
+    "file:///srv/git/NeedlessAlloy/kriegerdataforge-context.git": True,
+    "https://github.com/NeedlessAlloy/kriegerdataforge-cicd.git": False,
+    "https://github.com/NeedlessAlloy/kriegerdataforge-context-copy.git": False,
+    "https://github.com/evil/NeedlessAlloy/kriegerdataforge-context.git": False,
+    "https://evil.example.com/NeedlessAlloy/kriegerdataforge-context.git": False,
+    "http://github.com/NeedlessAlloy/kriegerdataforge-context.git": False,
+    "git@evil.example.com:NeedlessAlloy/kriegerdataforge-context.git": False,
+    "file://host/NeedlessAlloy/kriegerdataforge-context.git": False,
     "/srv/git/Someone/kriegerdataforge-context.git": False,
     "": False,
+    # the owner's old name, an organization held empty, in every form the new name passes in
+    "https://github.com/Needless2Say/kriegerdataforge-context.git": False,
+    "https://github.com/needless2say/kriegerdataforge-context": False,
+    "https://github.com/Needless2Say/kriegerdataforge-context/": False,
+    "https://x-access-token:secret@github.com/Needless2Say/kriegerdataforge-context.git": False,
+    "git@github.com:Needless2Say/kriegerdataforge-context.git": False,
+    "ssh://git@github.com/Needless2Say/kriegerdataforge-context.git": False,
+    "C:\\remotes\\Needless2Say\\kriegerdataforge-context.git": False,
+    "/srv/git/Needless2Say/kriegerdataforge-context.git": False,
+    "file:///srv/git/Needless2Say/kriegerdataforge-context.git": False,
 }
 
 pytestmark = pytest.mark.skipif(
@@ -238,13 +251,19 @@ def _a_merge(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
 
 
 def _another_repo(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
-    work = _clone(tmp_path, "Needless2Say/kriegerdataforge-cicd.git")
+    work = _clone(tmp_path, "NeedlessAlloy/kriegerdataforge-cicd.git")
     _commit(work, {"STATUS.md": "# Status\n\nx\n"})
     return work, PUSH, {}
 
 
 def _a_lookalike_repo(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
     work = _clone(tmp_path, "Someone/kriegerdataforge-context.git")
+    _commit(work, {"STATUS.md": "# Status\n\nx\n"})
+    return work, PUSH, {}
+
+
+def _the_owners_old_name(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
+    work = _clone(tmp_path, "Needless2Say/kriegerdataforge-context.git")
     _commit(work, {"STATUS.md": "# Status\n\nx\n"})
     return work, PUSH, {}
 
@@ -314,6 +333,7 @@ def _refusal(name: str, tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
         "a merge commit": _a_merge,
         "another repo": _another_repo,
         "a lookalike owner": _a_lookalike_repo,
+        "the owner's old name": _the_owners_old_name,
         "no remote": _no_remote,
         "a push URL elsewhere": _a_push_url_elsewhere,
         "HEAD on another branch": _head_on_another_branch,
