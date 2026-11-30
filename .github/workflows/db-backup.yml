@@ -348,9 +348,12 @@ jobs:
           caller="${CALLER_REF#"${GITHUB_REPOSITORY}/"}"
           caller="${caller%%@*}"
           name="kdf-backup-receipt-${KDF_APP}-${KDF_ENVIRONMENT}"
-          # a lookup that fails finds no receipt, which skips the prune and raises an issue, the backup standing
-          listed="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=30" \
-            --jq '.artifacts[] | select(.expired | not) | "\(.id) \(.workflow_run.id)"')" || listed=""
+          # a lookup that fails finds no receipt, which skips the prune and raises an issue, the backup standing.
+          # GitHub lists artifacts by id, which does not follow time, so the receipts are sorted newest first by their
+          # upload time before the first of the caller's own runs is taken
+          listed="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | reverse | .[]
+              | "\(.id) \(.workflow_run.id)"')" || listed=""
           found=""
           while read -r artifact run; do
             if [ -z "$artifact" ] || [ "$run" = "$GITHUB_RUN_ID" ]; then
