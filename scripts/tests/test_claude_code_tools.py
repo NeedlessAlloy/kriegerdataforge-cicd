@@ -280,6 +280,69 @@ process.stdin.on('end', () => {
 });
 """
 
+# a module the span warnings read, invented, a commented function at 9 to 12, a decorated one at 15 to 17, a class at 20
+# to 25 with its methods at 21 and 24, and a function at 28 with a closure at 29 to 30
+SPAN_MODULE = '''"""A module the span warnings read."""
+import functools
+
+LIMIT = 3
+
+
+# a comment block that heads plain
+# over two lines
+def plain(a):
+    total = a
+    total += 1
+    return total
+
+
+@functools.cache
+def decorated(b):
+    return b
+
+
+class Holder:
+    def method(self):
+        return 1
+
+    def other(self):
+        return 2
+
+
+def outer():
+    def inner():
+        return 3
+
+    return inner
+'''
+# a file no Python parses
+BAD_MODULE = "def broken(:\n    return 1\n"
+# a doc citing each case on a line of its own, the doc's line 3 the first
+SPAN_DOC = """# Span cases
+
+- stops short `src/mod.py:9-11`
+- runs long `src/mod.py:9-13`
+- starts above `src/mod.py:5-12`
+- a decorator `src/mod.py:15-17`
+- a nested definition `src/mod.py:29-30`
+- a comment block `src/mod.py:7-12`
+- a partial mark `src/mod.py:9-10` (partial)
+- another whole definition `src/mod.py:20-25`
+- a block of two methods `src/mod.py:21-25`
+- statements `src/mod.py:10-11`
+- a single line `src/mod.py:10`
+- a file no Python parses `src/bad.py:1-2`
+- a span that cuts the next definition `src/mod.py:9-16`
+- a method, no nested definition `src/mod.py:21-22`
+"""
+# a doc where a partial mark and a parse failure meet a range flag
+MIXED_DOC = """# Mixed
+
+- `src/mod.py:9-99` (partial) runs past the file
+- `src/bad.py:1-2` cannot be parsed
+- `src/mod.py:20-25` is whole
+"""
+
 pytestmark = pytest.mark.skipif(
     (NODE is None or BASH is None) and not os.environ.get("CI"),
     reason = "node and bash are needed",
@@ -3941,6 +4004,115 @@ def test_the_cite_check_follows_markdown_s_containers_and_fails_on_any_flag(rig:
     assert both.returncode == 1
     assert "AMBIGUOUS limits.py:2" in both.stdout
     assert "src/auth/client.py:2  .." not in both.stdout
+
+
+def _span_repo(rig: Rig) -> None:
+    """
+    The module the span warnings read, a file no Python parses and the two citing docs, committed, the module's line
+    numbers checked so an edit to it cannot move every case at once.
+    """
+    lines = SPAN_MODULE.splitlines()
+    assert (lines[8], lines[14], lines[19], lines[28]) == ("def plain(a):", "@functools.cache", "class Holder:",
+        "    def inner():")
+    (rig.repo / "src" / "mod.py").write_text(SPAN_MODULE, encoding = "utf-8", newline = "\n")
+    (rig.repo / "src" / "bad.py").write_text(BAD_MODULE, encoding = "utf-8", newline = "\n")
+    (rig.repo / "docs" / "SPANS.md").write_text(SPAN_DOC, encoding = "utf-8", newline = "\n")
+    (rig.repo / "docs" / "MIXED.md").write_text(MIXED_DOC, encoding = "utf-8", newline = "\n")
+    _commit_and_push(rig, "a module and its cites")
+
+
+def _cites(rig: Rig, python: str, *docs: str) -> subprocess.CompletedProcess[str]:
+    """
+    The cite check of the docs named, with the interpreter the span warnings use named outright.
+    """
+    return subprocess.run(
+        [str(NODE), str(BRIEF), "cites", "--repo", rig.repo.as_posix(), "--pin", "HEAD", *docs],
+        capture_output = True,
+        text = True,
+        check = False,
+        env = {**os.environ, "KDF_BRIEF_PYTHON": python},
+    )
+
+
+def _without_span_sections(out: str) -> str:
+    """
+    The cite check's output with its two span sections taken out, each a heading and the rows under it.
+    """
+    kept: list[str] = []
+    skipping = False
+    for line in out.splitlines():
+        if line.startswith("#### "):
+            skipping = line.startswith(("#### span warnings for Python", "#### span analysis unavailable"))
+        elif line.startswith("kdf-brief: "):
+            skipping = False
+        if not skipping:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def test_the_cite_check_warns_of_a_python_span_that_is_not_its_whole_definition(rig: Rig) -> None:
+    """
+    A span into a Python file that starts at a definition and stops short of its end with no partial mark, one that
+    runs past its definition, one that starts above it, one that cuts the next definition, a definition nested in a
+    function and a span of statements each warn, read from the file's syntax. A span from a decorator, from the comment
+    block that heads a definition, of another whole definition, a method or a block of them, one marked (partial) and a
+    single line warn of nothing, and a file no Python parses says its span analysis was unavailable. None of it is
+    flagged.
+    """
+    _span_repo(rig)
+    done = _cites(rig, sys.executable, "docs/SPANS.md")
+    out  = done.stdout
+    assert done.returncode == 0, out + done.stderr
+    warnings = out[out.index("#### span warnings for Python, read by hand"):]
+    for row in (
+        "docs/SPANS.md:3  src/mod.py:9-11  stops short of plain, which ends at 12, so mark the cite (partial) if meant",
+        "docs/SPANS.md:4  src/mod.py:9-13  runs past plain, which ends at 12",
+        "docs/SPANS.md:5  src/mod.py:5-12  starts 4 line(s) above plain at 9, on no definition's, decorator's or "
+        "comment block's line",
+        "docs/SPANS.md:7  src/mod.py:29-30  cites inner, a definition nested in a function",
+        "docs/SPANS.md:12  src/mod.py:10-11  starts on no definition's, decorator's or comment block's line",
+        "docs/SPANS.md:15  src/mod.py:9-16  cuts decorated at 15, which ends at 17",
+        "#### span analysis unavailable, read by hand",
+        "src/bad.py  ",
+    ):
+        assert row in warnings, f"missing {row!r} in\n{out}"
+    # a method is a class's own and never nested, the owner's "Closures only" of 2026-11-30
+    for quiet in (":6  ", ":8  ", ":9  ", ":10  ", ":11  ", ":13  ", ":16  "):
+        assert f"docs/SPANS.md{quiet}" not in warnings, f"docs/SPANS.md{quiet} should warn of nothing in\n{out}"
+    assert "0 flagged" in out
+
+
+def test_the_span_warnings_change_neither_the_listing_nor_the_exit_status(rig: Rig, tmp_path: Path) -> None:
+    """
+    With no interpreter, or a program that is no Python, every Python file cited says its span analysis was
+    unavailable, and the listing and the exit status are those of a run that read the syntax, its warnings apart.
+    """
+    _span_repo(rig)
+    read = _cites(rig, sys.executable, "docs/SPANS.md", "docs/MIXED.md")
+    for python in ((tmp_path / "no-python").as_posix(), str(NODE)):
+        none = _cites(rig, python, "docs/SPANS.md", "docs/MIXED.md")
+        assert none.returncode == read.returncode == 1, none.stdout + none.stderr
+        assert _without_span_sections(none.stdout) == _without_span_sections(read.stdout)
+        assert "#### span warnings for Python" not in none.stdout
+        unavailable = none.stdout[none.stdout.index("#### span analysis unavailable, read by hand"):]
+        for file in ("src/bad.py", "src/mod.py"):
+            assert f"       {file}  no Python 3.8 or later found" in unavailable, none.stdout
+
+
+def test_a_partial_mark_never_hides_a_range_flag_and_a_parse_failure_is_named(rig: Rig) -> None:
+    """
+    A cite marked (partial) that runs past its file's end is still flagged, a file no Python parses is named apart, and
+    a whole definition beside them warns of nothing, so the check fails on the flag alone.
+    """
+    _span_repo(rig)
+    done = _cites(rig, sys.executable, "docs/MIXED.md")
+    out  = done.stdout
+    assert done.returncode == 1, out + done.stderr
+    assert "PAST THE END 9-99, src/mod.py has 32 lines" in out
+    assert "1 flagged" in out
+    assert "#### span warnings for Python" not in out
+    unavailable = out[out.index("#### span analysis unavailable, read by hand"):]
+    assert "       src/bad.py  " in unavailable and "src/mod.py" not in unavailable
 
 
 def _retro_tool(folder: Path) -> subprocess.CompletedProcess[str]:
