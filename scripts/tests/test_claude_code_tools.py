@@ -282,7 +282,8 @@ process.stdin.on('end', () => {
 
 # a module the span warnings read, invented, a commented function at 9 to 12, a decorated one at 15 to 17, a class at 20
 # to 25 with its methods at 21 and 24, a function at 28 with a closure at 29 to 30, a comment heading a constant at 35,
-# a class at 39 to 42 whose attribute follows its method, and a decorator over three lines at 45
+# a class at 39 to 42 whose attribute follows its method, a decorator over three lines at 45, and a function at 54
+# right below a string whose last line looks like a comment
 SPAN_MODULE = '''"""A module the span warnings read."""
 import functools
 
@@ -332,6 +333,12 @@ class Settings:
 )
 def wrapped(c):
     return c
+
+
+NOTE = """
+# a line inside a string"""
+def after_string():
+    return 4
 '''
 # a file no Python parses
 BAD_MODULE = "def broken(:\n    return 1\n"
@@ -358,6 +365,11 @@ SPAN_DOC = """# Span cases
 - a method run on to its class's last line `src/mod.py:40-42`
 - a decorator over three lines `src/mod.py:45-49`
 - a lone carriage return `src/cr.py:1-2`
+- a decorated function from its own line `src/mod.py:16-17`
+- a span from inside a decorator `src/mod.py:46-48` (partial)
+- a string's last line above a function `src/mod.py:53-55`
+- a partial mark the paragraph wraps `src/mod.py:9-10`
+  (partial)
 """
 # a doc where a partial mark and a parse failure meet a range flag
 MIXED_DOC = """# Mixed
@@ -2747,6 +2759,16 @@ def test_a_guard_file_on_this_machine_passes_the_diagnostic(rig: Rig) -> None:
     both = _launch(rig)
     assert both.returncode == 0, both.stdout + both.stderr
     assert "warning, .claude/settings.json names a guard by a path the launcher cannot resolve" in both.stderr
+    # a folder whose name holds the guard's name is no second guard
+    named = rig.tmp / "kdf-guard.js-backup" / "kdf-guard.js"
+    named.parent.mkdir()
+    named.write_text(guard.read_text(encoding = "utf-8"), encoding = "utf-8")
+    _repo_settings(rig, "settings.json", _hook_settings(f'node "{named.as_posix()}" || exit 2'))
+    (rig.repo / "docs" / "reviews" / "REPORT.md").unlink()
+    (rig.repo / "docs" / "reviews" / "REPORT.usage.json").unlink()
+    one = _launch(rig)
+    assert one.returncode == 0, one.stdout + one.stderr
+    assert ".claude/settings.json" not in one.stderr
 
 
 def _launcher_copy(rig: Rig, *more: str, reference: bool = True) -> Path:
@@ -4048,7 +4070,7 @@ def _span_repo(rig: Rig) -> None:
     numbers checked so an edit to it cannot move every case at once.
     """
     lines = SPAN_MODULE.splitlines()
-    assert (lines[8], lines[14], lines[19], lines[28], lines[34], lines[38], lines[44], len(lines)) == (
+    assert (lines[8], lines[14], lines[19], lines[28], lines[34], lines[38], lines[44], lines[53], len(lines)) == (
         "def plain(a):",
         "@functools.cache",
         "class Holder:",
@@ -4056,7 +4078,8 @@ def _span_repo(rig: Rig) -> None:
         "# module settings",
         "class Settings:",
         "@(",
-        49,
+        "def after_string():",
+        55,
     )
     (rig.repo / "src" / "mod.py").write_text(SPAN_MODULE, encoding = "utf-8", newline = "\n")
     (rig.repo / "src" / "bad.py").write_text(BAD_MODULE, encoding = "utf-8", newline = "\n")
@@ -4121,6 +4144,10 @@ def test_the_cite_check_warns_of_a_python_span_that_is_not_its_whole_definition(
         "docs/SPANS.md:17  src/mod.py:35-36  starts on no definition's, decorator's or comment block's line",
         # the class around a method ends no span the method starts
         "docs/SPANS.md:18  src/mod.py:40-42  runs past read, which ends at 41",
+        # a span inside a decorator starts inside its definition, partial or not
+        "docs/SPANS.md:22  src/mod.py:46-48  starts inside the decorators of wrapped, which start at 45",
+        # a line Python reads as a string's is no comment, whatever it starts with
+        "docs/SPANS.md:23  src/mod.py:53-55  starts 1 line(s) above after_string at 54",
         "#### span analysis unavailable, read by hand",
         "src/bad.py  ",
         "src/cr.py  a lone carriage return numbers its lines otherwise than the listing",
@@ -4128,7 +4155,8 @@ def test_the_cite_check_warns_of_a_python_span_that_is_not_its_whole_definition(
         assert row in warnings, f"missing {row!r} in\n{out}"
     # a method is a class's own and never nested, the owner's "Closures only" of 2026-11-30, and a decorator starts at
     # its @ however many lines it takes
-    for quiet in (":6  ", ":8  ", ":9  ", ":10  ", ":11  ", ":13  ", ":16  ", ":19  ", ":20  "):
+    # a decorated function cited from its own line is whole, and a partial mark the paragraph wraps is still the cite's
+    for quiet in (":6  ", ":8  ", ":9  ", ":10  ", ":11  ", ":13  ", ":16  ", ":19  ", ":20  ", ":21  ", ":24  "):
         assert f"docs/SPANS.md{quiet}" not in warnings, f"docs/SPANS.md{quiet} should warn of nothing in\n{out}"
     assert "0 flagged" in out
 
@@ -4162,7 +4190,7 @@ def test_a_partial_mark_never_hides_a_range_flag_and_a_parse_failure_is_named(ri
     done = _cites(rig, sys.executable, "docs/MIXED.md")
     out  = done.stdout
     assert done.returncode == 1, out + done.stderr
-    assert "PAST THE END 9-99, src/mod.py has 49 lines" in out
+    assert "PAST THE END 9-99, src/mod.py has 55 lines" in out
     assert "1 flagged" in out
     assert "#### span warnings for Python" not in out
     unavailable = out[out.index("#### span analysis unavailable, read by hand"):]
