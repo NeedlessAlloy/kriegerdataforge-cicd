@@ -490,8 +490,9 @@ canary 2 reviewer "git add ."
 canary 2 "" "git push origin main"
 
 # stream-json writes each event of the run as it happens, so a detached run's log shows its progress, and its last
-# event is the result the usage file is read from. --verbose is what stream-json needs with -p
-args=(-p "$claude_line" --output-format stream-json --verbose)
+# event is the result the usage file is read from. --verbose is what stream-json needs with -p. A read is one session
+# of the one model its report names, so the reviewer starts with Claude Code's subagent tool, Agent, denied
+args=(-p "$claude_line" --output-format stream-json --verbose --disallowedTools Agent)
 [ -n "$model" ] && args+=(--model "$model")
 [ -n "$effort" ] && args+=(--effort "$effort")
 runner=()
