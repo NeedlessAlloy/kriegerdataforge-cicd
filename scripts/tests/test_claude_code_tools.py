@@ -138,38 +138,46 @@ GUARD_RULES_IN_WORDS = (
     "follows no redirect",
 )
 
-# The built in tools a reviewer the launcher starts is offered, the subagent tool and the tools that read a connected
+# the built in tools a reviewer the launcher starts is offered, the subagent tool and the tools that read a connected
 # server's resources denied, the list kdf-review-tools.txt holds as the launcher's reference
 REVIEWER_TOOLS = (
-    "Bash", "CronCreate", "CronDelete", "CronList", "DesignSync", "Edit", "EnterWorktree", "ExitWorktree", "Glob",
-    "Grep", "ListAgents", "McpTaskCheck", "Monitor", "NotebookEdit", "PushNotification", "Read", "RemoteTrigger",
-    "ReportFindings", "ScheduleWakeup", "SendMessage", "Skill", "TaskStop", "ToolSearch", "WebFetch", "WebSearch",
-    "Workflow", "Write",
+    "Bash",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "DesignSync",
+    "Edit",
+    "EnterWorktree",
+    "ExitWorktree",
+    "Glob",
+    "Grep",
+    "ListAgents",
+    "McpTaskCheck",
+    "Monitor",
+    "NotebookEdit",
+    "PushNotification",
+    "Read",
+    "RemoteTrigger",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "SendMessage",
+    "Skill",
+    "TaskStop",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Workflow",
+    "Write",
 )
-DENIED_TOOLS = ("Agent", "ListMcpResourcesTool", "ReadMcpResourceDirTool", "ReadMcpResourceTool")
+DENIED_TOOLS   = ("Agent", "ListMcpResourcesTool", "ReadMcpResourceDirTool", "ReadMcpResourceTool")
 # an MCP tool and two servers, invented, the init event names its servers and the usage file never does
-MCP_TOOL     = "mcp__example__lookup"
-MCP_SERVERS  = [{"name": "example", "status": "connected"}, {"name": "spare", "status": "pending"}]
-
-
-def _stream_start(tools: object = (*REVIEWER_TOOLS, MCP_TOOL), servers: object = MCP_SERVERS) -> str:
-    """
-    The first two events of a stream, its init event holding the tool list and the servers given, a field left out
-    when it is None.
-    """
-    init: dict[str, object] = {"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-test-1"}
-    if tools is not None:
-        init["tools"] = list(tools) if isinstance(tools, tuple) else tools
-    if servers is not None:
-        init["mcp_servers"] = servers
-    text = '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the brief"}]},"session_id":"s-1"}'
-    return json.dumps(init, separators = (",", ":")) + "\n" + text
-
+MCP_TOOL    = "mcp__example__lookup"
+MCP_SERVERS = [{"name": "example", "status": "connected"}, {"name": "spare", "status": "pending"}]
 
 # What claude -p prints with --output-format stream-json --verbose, one event a line, the shape of a real run's events
 # trimmed to what the launcher reads, its start from _stream_start. The result comes last, with two models as a run
 # that started a helper model has
-RESULT       = (
+RESULT = (
     '{"type":"result","subtype":"success","is_error":false,"duration_ms":2580000,"duration_api_ms":2410000,'
     '"num_turns":41,"result":"THE REVIEWER WROTE THIS","session_id":"s-1","total_cost_usd":12.5,'
     '"usage":{"input_tokens":9,"output_tokens":9},'
@@ -243,10 +251,53 @@ printf '%s\\n' "$STUB_RESULT"
 echo "Warning: a notice claude printed after its result" >&2
 """
 
+# a stand in for the installed guard that records each canary as it reached it, refusing git add and git push
+CANARY_GUARD = r"""
+const fs = require('fs');
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; });
+process.stdin.on('end', () => {
+  const call = JSON.parse(input);
+  fs.appendFileSync(process.env.CANARY_LOG, JSON.stringify({
+    project: process.env.CLAUDE_PROJECT_DIR || null, role: process.env.KDF_ROLE || '',
+    selfedit: process.env.KDF_GUARD_ALLOW_SELF_EDIT || null, cwd: call.cwd, command: call.tool_input.command
+  }) + '\n');
+  process.exit(/^git (add|push)/.test(call.tool_input.command) ? 2 : 0);
+});
+"""
+
+# a stand in for the installed guard that refuses git add and git push and asks the owner about every other call, an
+# exit of 0 that is no allow by the guard's own protocol
+ASKING_GUARD = r"""
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; });
+process.stdin.on('end', () => {
+  if (/^git (add|push)/.test(JSON.parse(input).tool_input.command)) process.exit(2);
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'a test' }
+  }));
+  process.exit(0);
+});
+"""
+
 pytestmark = pytest.mark.skipif(
     (NODE is None or BASH is None) and not os.environ.get("CI"),
     reason = "node and bash are needed",
 )
+
+
+def _stream_start(tools: object = (*REVIEWER_TOOLS, MCP_TOOL), servers: object = MCP_SERVERS) -> str:
+    """
+    The first two events of a stream, its init event holding the tool list and the servers given, a field left out
+    when it is None.
+    """
+    init: dict[str, object] = {"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-test-1"}
+    if tools is not None:
+        init["tools"] = list(tools) if isinstance(tools, tuple) else tools
+    if servers is not None:
+        init["mcp_servers"] = servers
+    text = '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the brief"}]},"session_id":"s-1"}'
+    return json.dumps(init, separators = (",", ":")) + "\n" + text
 
 
 def _label(case: dict[str, object]) -> str:
@@ -1842,8 +1893,10 @@ def test_the_whole_process_review_s_members_are_in_the_kit(tmp_path: Path) -> No
     lines     = (templates / "review-brief.template.md").read_text(encoding = "utf-8").splitlines()
     brief     = " ".join(" ".join(line.removeprefix(">") for line in lines).split())
 
+
     def text(name: str) -> str:
         return " ".join((templates / name).read_text(encoding = "utf-8").split())
+
 
     for words in (
         "a worker reads every success test for what it asserts and every row of the mutation tables for the removal",
@@ -1892,7 +1945,7 @@ def test_the_whole_process_review_s_members_are_in_the_kit(tmp_path: Path) -> No
     # the subagent bar stands in the roles page's Never paragraph and in the brief's role paragraph alike
     never = roles[roles.index("**Never.**"):roles.index("**Finish**")]
     assert "Start a subagent, since a read is one session of the one model its report names." in never
-    role  = brief[brief.index("**Your role.**"):brief.index("**Context.**")]
+    role = brief[brief.index("**Your role.**"):brief.index("**Context.**")]
     assert "Start no subagent, since a read is one session of the one model your report names." in role
     for words in (
         "The launcher starts a reviewer with Claude Code's subagent tool denied,",
@@ -1933,7 +1986,10 @@ def test_the_whole_process_review_s_members_are_in_the_kit(tmp_path: Path) -> No
     assert "says what it covered and what it left" in key
     assert "A question the owner acted on opens its verdict with Acted on" in key
     retro_words = (
-        "| Built in |", "compares like fields", "the escape rows by severity", "the owner's improvement ledger",
+        "| Built in |",
+        "compares like fields",
+        "the escape rows by severity",
+        "the owner's improvement ledger",
     )
     for words in retro_words:
         assert words in retro, f"the retrospective template lost {words!r}"
@@ -1963,12 +2019,12 @@ def test_the_whole_process_review_s_members_are_in_the_kit(tmp_path: Path) -> No
     _git(copy, "init", "-q")
     _git(copy, "add", "-A")
     _git(copy, "-c", "user.name=kit", "-c", "user.email=kit@example.invalid", "commit", "-q", "-m", "the kit")
-    done   = subprocess.run(
+    done = subprocess.run(
         [str(NODE), str(TOOLS / "kdf-brief.js"), "cites", "--repo", str(copy), "--pin", "HEAD", *pages],
         capture_output = True,
         text = True,
     )
-    said   = done.stdout + done.stderr
+    said = done.stdout + done.stderr
     assert done.returncode == 0, said
     assert f"0 cites listed from {len(pages)} docs at " in said, said
     assert ", 0 flagged, 0 of another repository, 0 with no file" in said, said
@@ -2448,21 +2504,6 @@ def test_a_guard_that_refuses_everything_is_caught_by_the_allowed_canary(rig: Ri
     assert not (_hold(rig) / "open").exists()
 
 
-# a stand in for the installed guard that refuses git add and git push and asks the owner about every other call, an
-# exit of 0 that is no allow by the guard's own protocol
-ASKING_GUARD = r"""
-let input = '';
-process.stdin.on('data', (chunk) => { input += chunk; });
-process.stdin.on('end', () => {
-  if (/^git (add|push)/.test(JSON.parse(input).tool_input.command)) process.exit(2);
-  process.stdout.write(JSON.stringify({
-    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'a test' }
-  }));
-  process.exit(0);
-});
-"""
-
-
 def test_a_guard_that_asks_about_the_allowed_canary_is_caught(rig: Rig) -> None:
     """
     A copy that refuses both calls and asks the owner about the reviewer's git status exits 0, and an unattended
@@ -2486,22 +2527,6 @@ def test_a_guard_that_cannot_run_is_caught_by_the_canaries(rig: Rig) -> None:
     assert not rig.log.exists()
 
 
-# a stand in for the installed guard that records each canary as it reached it, refusing git add and git push
-CANARY_GUARD = r"""
-const fs = require('fs');
-let input = '';
-process.stdin.on('data', (chunk) => { input += chunk; });
-process.stdin.on('end', () => {
-  const call = JSON.parse(input);
-  fs.appendFileSync(process.env.CANARY_LOG, JSON.stringify({
-    project: process.env.CLAUDE_PROJECT_DIR || null, role: process.env.KDF_ROLE || '',
-    selfedit: process.env.KDF_GUARD_ALLOW_SELF_EDIT || null, cwd: call.cwd, command: call.tool_input.command
-  }) + '\n');
-  process.exit(/^git (add|push)/.test(call.tool_input.command) ? 2 : 0);
-});
-"""
-
-
 def test_the_canaries_run_as_the_reviewer_runs_with_the_repo_as_their_project(rig: Rig) -> None:
     """
     Each canary's call is built by node for the repo and run in the reviewer's launch environment, its project the repo
@@ -2515,7 +2540,7 @@ def test_the_canaries_run_as_the_reviewer_runs_with_the_repo_as_their_project(ri
         "CLAUDE_PROJECT_DIR": rig.tmp.as_posix(),
         "KDF_GUARD_ALLOW_SELF_EDIT": "1",
     }
-    done = _launch(rig, env = elsewhere)
+    done      = _launch(rig, env = elsewhere)
     assert done.returncode == 0, done.stdout + done.stderr
     calls = [json.loads(line) for line in log.read_text(encoding = "utf-8").splitlines()]
     assert [call["command"] for call in calls] == ["git add .", "git push --force origin main", "git status --short"]
@@ -2656,10 +2681,10 @@ def test_the_reviewer_starts_with_its_subagent_and_resource_tools_denied(rig: Ri
     denied = " ".join(DENIED_TOOLS)
     assert args == f"args=-p {prompt} --output-format stream-json --verbose --disallowedTools {denied}"
     # each argument apart, so a deny passed as one string of names is told from four names
-    each   = [line.removeprefix("arg=") for line in lines if line.startswith("arg=")]
+    each = [line.removeprefix("arg=") for line in lines if line.startswith("arg=")]
     assert each == ["-p", prompt, "--output-format", "stream-json", "--verbose", "--disallowedTools", *DENIED_TOOLS]
-    lines  = (TOOLS / "kdf-review-tools.txt").read_text(encoding = "utf-8").splitlines()
-    names  = tuple(line.strip() for line in lines if line.strip() and not line.startswith("#"))
+    lines = (TOOLS / "kdf-review-tools.txt").read_text(encoding = "utf-8").splitlines()
+    names = tuple(line.strip() for line in lines if line.strip() and not line.startswith("#"))
     assert names == REVIEWER_TOOLS
     assert not set(names) & {*DENIED_TOOLS, "Task"}
     assert not [name for name in names if name.startswith("mcp__")]
@@ -2725,7 +2750,7 @@ def test_a_missing_or_malformed_tool_list_warns_and_never_blocks(rig: Rig, tools
     start = _stream_start(tools = tools)
     if tools == "no first event":
         start = '{"type":"assistant","message":{"content":[]},"session_id":"s-1"}'
-    done  = _launch(rig, env = {"STUB_START": start})
+    done = _launch(rig, env = {"STUB_START": start})
     assert done.returncode == 0, done.stdout + done.stderr
     assert "warning, the first event of the run holds no tool list the launcher can read" in done.stderr
     usage = json.loads((rig.repo / "docs" / "reviews" / "REPORT.usage.json").read_text(encoding = "utf-8"))
@@ -4092,7 +4117,13 @@ def test_a_verdict_is_read_through_its_bold_marks_and_by_its_whole_first_word(tm
     assert "| EX-S1-FIN-11 | Maybe later |" in check
     assert "| EX-S1-FIN-14 | Agreed2 |" in check
     placed_ids = (
-        "EX-S1-FIN-5", "EX-S1-FIN-6", "EX-S1-FIN-7", "EX-S1-FIN-8", "EX-S1-FIN-9", "EX-S1-FIN-12", "EX-S1-FIN-13",
+        "EX-S1-FIN-5",
+        "EX-S1-FIN-6",
+        "EX-S1-FIN-7",
+        "EX-S1-FIN-8",
+        "EX-S1-FIN-9",
+        "EX-S1-FIN-12",
+        "EX-S1-FIN-13",
     )
     for placed in placed_ids:
         assert f"| {placed} |" not in check
@@ -4107,14 +4138,14 @@ def test_the_escape_rows_print_by_severity_with_an_unknown_bucket(tmp_path: Path
     """
     plain = _retro_tool(RETRO_SLICE)
     assert "| 1 | 0 | 0 | 1 | 0 | 2 |" in plain.stdout
-    rows  = (
+    rows = (
         _later("EX-S1-FIN-5", "", "Agreed"),
         _later("EX-S1-FIN-C5", "M", "Agreed, the same defect as EX-S1-FIN-6", source = "Step 5 final, Codex"),
         _later("EX-S1-FIN-6", "M", "Agreed, the same defect as EX-S1-FIN-C5"),
         _later("EX-S1-FIN-7", "__M__", "__Agreed__"),
         _later("EX-S1-FIN-8", "P2", "Agreed"),
     )
-    done  = _retro_tool(_key_with(tmp_path, *rows))
+    done = _retro_tool(_key_with(tmp_path, *rows))
     assert done.returncode == 0, done.stderr
     table = done.stdout[done.stdout.index("## Escape rows by severity"):]
     assert "| P | M | L | E | Unknown | All |" in table
