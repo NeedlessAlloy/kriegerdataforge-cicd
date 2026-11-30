@@ -9,7 +9,8 @@
  *        agreed, declined, the agreed ones that were in the tree the step 2 reviewers read, and the escapes), the
  *        reports (reviewer, minutes, tokens), and the Sol rounds (every dispatch and whether its answer is archived),
  *        then the pin calls to check, each later finding whose yes or unsure at the step 2 pin names no pin in How
- *        decided, a reminder that changes no count
+ *        decided, a reminder that changes no count, the escape rows by severity, P, M, L, E and unknown, counted as
+ *        rows, and the verdicts to check, each finding whose verdict the tool cannot place, counted under Other
  *
  * An escape is an agreed finding that was in the step 2 pin's tree and that a later source found, a Sol round, a final
  * review, a second read, the orchestrator after step 2, or a note outside a read. The escape rate is the first number
@@ -119,24 +120,42 @@ const READ_AS = {
   8: 'outside a read', 9: 'unplaced'
 };
 
+// A verdict by its first word or words, read through the bold marks a log writes it in and whole, so a word that only
+// begins with agreed is never taken for one. A question the owner acted on opens its verdict with Acted on, counted
+// under Other and never an escape. Any other verdict is one the tool cannot place, counted under Other and listed to
+// check by its id.
 function kind(verdict) {
-  const v = verdict.toLowerCase();
-  if (/^agreed|^deferred/.test(v)) return 'agreed';
-  if (/^declined|^measured false/.test(v)) return 'declined';
+  const v = verdict.replace(/^[\s*_]+/, '').toLowerCase();
+  if (/^acted on\b/.test(v)) return 'question';
+  if (/^(agreed in part|agreed|deferred)\b/.test(v)) return 'agreed';
+  if (/^(declined|measured false)\b/.test(v)) return 'declined';
   return 'other';
 }
 
+// A severity by its letter, P, M, L or E, else unknown
+const severity = (sev) => {
+  const m = /^\s*\**\s*([PMLE])\b/i.exec(sev);
+  return m ? m[1].toUpperCase() : 'unknown';
+};
+
 const sources = new Map();
+const unplaced = [];
+const bySeverity = { P: 0, M: 0, L: 0, E: 0, unknown: 0 };
 for (const f of findings) {
   if (!sources.has(f.source)) {
     sources.set(f.source, { raised: 0, agreed: 0, declined: 0, other: 0, inTree: 0, escapes: [] });
   }
   const s = sources.get(f.source);
+  const k = kind(f.verdict);
   s.raised++;
-  s[kind(f.verdict)]++;
-  if (kind(f.verdict) === 'agreed' && f.atPin.startsWith('yes')) {
+  s[k === 'question' ? 'other' : k]++;
+  if (k === 'other') unplaced.push(f);
+  if (k === 'agreed' && f.atPin.startsWith('yes')) {
     s.inTree++;
-    if (rank(f.source) > 2) s.escapes.push(f.id);
+    if (rank(f.source) > 2) {
+      s.escapes.push(f.id);
+      bySeverity[severity(f.sev)]++;
+    }
   }
 }
 const order = [...sources.keys()].sort((a, b) => rank(a) - rank(b) || byName(a, b));
@@ -175,6 +194,16 @@ const unsureNote = unsure === 1
   : ' ' + unsure + ' more agreed findings are marked unsure at the step 2 pin and are not counted.';
 out.push('Escapes, agreed findings in the step 2 tree that a later source found, ' + total.escapes.length + ' of '
   + total.inTree + ' (' + rate + '%)' + (escapeIds ? ', ' + escapeIds : '') + '.' + (unsure ? unsureNote : ''));
+out.push('');
+out.push('## Escape rows by severity');
+out.push('');
+out.push('| P | M | L | E | Unknown | All |');
+out.push('| --- | --- | --- | --- | --- | --- |');
+out.push('| ' + bySeverity.P + ' | ' + bySeverity.M + ' | ' + bySeverity.L + ' | ' + bySeverity.E + ' | '
+  + bySeverity.unknown + ' | ' + total.escapes.length + ' |');
+out.push('');
+out.push('The escapes counted in rows of the answer key, one row a reader, so one defect two readers raised counts '
+  + 'twice, each by the severity its row gives, unknown where it gives none. The rate is never read alone.');
 
 // ------------------------------------------------------------ the reports
 
@@ -417,6 +446,26 @@ else {
   out.push(toCheck.length + ' later finding(s) whose yes or unsure at the step 2 pin names no pin in How decided. '
     + 'Each is settled by its own input run against the pin\'s code, or a read at the pin, the answer key template\'s '
     + 'section 3. The counts above are unchanged.');
+}
+
+// ------------------------------------------------------------ the verdicts to check
+
+// A verdict the tool cannot place counts under Other and could hide an agreed finding or a decline, so each is listed
+// by its id, to be placed by hand before a count is used. A question the owner acted on is placed, and never listed.
+out.push('');
+out.push('## Verdicts to check');
+out.push('');
+if (!unplaced.length) out.push('Every verdict is placed.');
+else {
+  out.push('| Id | Verdict |');
+  out.push('| --- | --- |');
+  for (const f of unplaced) {
+    out.push('| ' + f.id + ' | ' + (f.verdict || 'empty').replace(/\|/g, '\\|') + ' |');
+  }
+  out.push('');
+  out.push(unplaced.length + ' verdict(s) the tool could not place, counted under Other. Place each by hand before a '
+    + 'count is used, the answer key template\'s verdicts being Agreed, Agreed in part, Declined, Measured false, '
+    + 'Deferred and, for a question the owner acted on, Acted on.');
 }
 process.stdout.write(out.join('\n') + '\n');
 process.exit(0);

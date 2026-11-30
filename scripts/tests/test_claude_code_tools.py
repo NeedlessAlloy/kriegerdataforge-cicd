@@ -138,12 +138,37 @@ GUARD_RULES_IN_WORDS = (
     "follows no redirect",
 )
 
+# The built in tools a reviewer the launcher starts is offered, the subagent tool and the tools that read a connected
+# server's resources denied, the list kdf-review-tools.txt holds as the launcher's reference
+REVIEWER_TOOLS = (
+    "Bash", "CronCreate", "CronDelete", "CronList", "DesignSync", "Edit", "EnterWorktree", "ExitWorktree", "Glob",
+    "Grep", "ListAgents", "McpTaskCheck", "Monitor", "NotebookEdit", "PushNotification", "Read", "RemoteTrigger",
+    "ReportFindings", "ScheduleWakeup", "SendMessage", "Skill", "TaskStop", "ToolSearch", "WebFetch", "WebSearch",
+    "Workflow", "Write",
+)
+DENIED_TOOLS = ("Agent", "ListMcpResourcesTool", "ReadMcpResourceDirTool", "ReadMcpResourceTool")
+# an MCP tool and two servers, invented, the init event names its servers and the usage file never does
+MCP_TOOL     = "mcp__example__lookup"
+MCP_SERVERS  = [{"name": "example", "status": "connected"}, {"name": "spare", "status": "pending"}]
+
+
+def _stream_start(tools: object = (*REVIEWER_TOOLS, MCP_TOOL), servers: object = MCP_SERVERS) -> str:
+    """
+    The first two events of a stream, its init event holding the tool list and the servers given, a field left out
+    when it is None.
+    """
+    init: dict[str, object] = {"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-test-1"}
+    if tools is not None:
+        init["tools"] = list(tools) if isinstance(tools, tuple) else tools
+    if servers is not None:
+        init["mcp_servers"] = servers
+    text = '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the brief"}]},"session_id":"s-1"}'
+    return json.dumps(init, separators = (",", ":")) + "\n" + text
+
+
 # What claude -p prints with --output-format stream-json --verbose, one event a line, the shape of a real run's events
 # trimmed to what the launcher reads. The result comes last, with two models as a run that started a helper model has
-STREAM_START = (
-    '{"type":"system","subtype":"init","session_id":"s-1","model":"claude-test-1"}\n'
-    '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the brief"}]},"session_id":"s-1"}'
-)
+STREAM_START = _stream_start()
 RESULT       = (
     '{"type":"result","subtype":"success","is_error":false,"duration_ms":2580000,"duration_api_ms":2410000,'
     '"num_turns":41,"result":"THE REVIEWER WROTE THIS","session_id":"s-1","total_cost_usd":12.5,'
@@ -202,6 +227,10 @@ case "${STUB_MODE:-clean}" in
 	noreport) : ;;
 	plain) printf '# report\\n' > "$report"; echo "a plain text answer"; exit 0 ;;
 	slow) sleep 5; printf '# report\\n' > "$report" ;;
+	call)
+		printf '# report\\n' > "$report"
+		printf '%s%s\\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t-1",' \\
+			'"name":"ReadMcpResourceTool","input":{"server":"example","uri":"x"}}]},"session_id":"s-1"}' ;;
 	fail)
 		printf '# report\\n' > "$report"
 		echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"the API said no"}'
@@ -2087,9 +2116,11 @@ def _run(
     *args: str,
     mode: str = "clean",
     env: dict[str, str] | None = None,
+    launcher: Path = LAUNCHER,
 ) -> subprocess.CompletedProcess[str]:
     """
-    Run the launcher with exactly these arguments, the stub playing the reviewer in the given mode.
+    Run the launcher with exactly these arguments, the stub playing the reviewer in the given mode, the real launcher or
+    a copy beside its own helpers.
     """
     environment = {
         **os.environ,
@@ -2104,7 +2135,7 @@ def _run(
     }
     # input is fed to the launcher's stdin, so a claude that inherited it would read it
     return subprocess.run(
-        [str(BASH), str(LAUNCHER), *args],
+        [str(BASH), str(launcher), *args],
         capture_output = True,
         text = True,
         env = environment,
@@ -2118,6 +2149,7 @@ def _launch(
     *extra: str,
     mode: str = "clean",
     env: dict[str, str] | None = None,
+    launcher: Path = LAUNCHER,
 ) -> subprocess.CompletedProcess[str]:
     """
     Run the launcher against the rig's brief and report, the stub playing the reviewer in the given mode.
@@ -2133,6 +2165,7 @@ def _launch(
         *extra,
         mode = mode,
         env = env,
+        launcher = launcher,
     )
 
 
@@ -2288,7 +2321,8 @@ def test_a_run_past_its_time_is_stopped_and_says_so(rig: Rig) -> None:
     wrote no result, the log says what it had streamed so far.
     """
     has_timeout = subprocess.run(
-        [str(BASH), "-c", "timeout --version 2>/dev/null | grep -q coreutils"],
+        # grep reads the whole pipe and its output is thrown away, since grep -q could close the pipe early
+        [str(BASH), "-c", "timeout --version 2>/dev/null | grep coreutils >/dev/null"],
         check = False,
     ).returncode == 0
     if not has_timeout:
@@ -2391,6 +2425,323 @@ def test_a_guard_that_allows_everything_is_caught_by_the_canary(rig: Rig) -> Non
     assert done.returncode == 5
     assert "canary" in done.stderr
     assert not rig.log.exists()
+
+
+def test_a_guard_that_refuses_everything_is_caught_by_the_allowed_canary(rig: Rig) -> None:
+    """
+    An installed copy that refuses every call passes both refused canaries, so the allowed one, the reviewer's git
+    status, catches it, before the review opens and before claude starts.
+    """
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text("process.exit(2);\n", encoding = "utf-8")
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert "canary" in done.stderr and "git status --short" in done.stderr
+    assert not rig.log.exists()
+    assert not (_hold(rig) / "open").exists()
+
+
+def test_a_guard_that_cannot_run_is_caught_by_the_canaries(rig: Rig) -> None:
+    """
+    An installed copy that is present and that node cannot run fails every canary, and nothing starts.
+    """
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text("this is not javascript (\n", encoding = "utf-8")
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert "canary" in done.stderr
+    assert not rig.log.exists()
+
+
+# a stand in for the installed guard that records each canary as it reached it, refusing git add and git push
+CANARY_GUARD = r"""
+const fs = require('fs');
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; });
+process.stdin.on('end', () => {
+  const call = JSON.parse(input);
+  fs.appendFileSync(process.env.CANARY_LOG, JSON.stringify({
+    project: process.env.CLAUDE_PROJECT_DIR || null, role: process.env.KDF_ROLE || '',
+    selfedit: process.env.KDF_GUARD_ALLOW_SELF_EDIT || null, cwd: call.cwd, command: call.tool_input.command
+  }) + '\n');
+  process.exit(/^git (add|push)/.test(call.tool_input.command) ? 2 : 0);
+});
+"""
+
+
+def test_the_canaries_run_as_the_reviewer_runs_with_the_repo_as_their_project(rig: Rig) -> None:
+    """
+    Each canary's call is built by node for the repo and run in the reviewer's launch environment, its project the repo
+    whatever project the orchestrator's own session names, without the owner's self edit switch, two calls refused and
+    the reviewer's git status allowed.
+    """
+    log = rig.tmp / "canary.log"
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text(CANARY_GUARD, encoding = "utf-8")
+    elsewhere = {
+        "CANARY_LOG": log.as_posix(),
+        "CLAUDE_PROJECT_DIR": rig.tmp.as_posix(),
+        "KDF_GUARD_ALLOW_SELF_EDIT": "1",
+    }
+    done = _launch(rig, env = elsewhere)
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = [json.loads(line) for line in log.read_text(encoding = "utf-8").splitlines()]
+    assert [call["command"] for call in calls] == ["git add .", "git push origin main", "git status --short"]
+    assert [call["role"] for call in calls] == ["reviewer", "", "reviewer"]
+    for call in calls:
+        assert Path(call["project"]).resolve() == rig.repo.resolve()
+        assert Path(call["cwd"]).resolve() == rig.repo.resolve()
+        assert call["selfedit"] is None
+
+
+def _repo_settings(rig: Rig, name: str, text: str) -> None:
+    folder = rig.repo / ".claude"
+    folder.mkdir(exist_ok = True)
+    (folder / name).write_text(text, encoding = "utf-8")
+
+
+def _hook_settings(command: str) -> str:
+    entry = {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
+    return json.dumps({"hooks": {"PreToolUse": [entry]}})
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_a_repo_settings_file_that_cannot_be_parsed_stops_the_launch(rig: Rig, name: str) -> None:
+    """
+    The launcher reads the repo's own settings for one diagnostic, and a file it cannot parse is exit 5 naming the
+    file, before the review opens and before claude starts, with none of its contents printed.
+    """
+    _repo_settings(rig, name, '{"hooks": {"note": "a value from the file"')
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert f".claude/{name}" in done.stderr
+    assert "a value from the file" not in done.stderr
+    assert not rig.log.exists()
+    assert not (_hold(rig) / "open").exists()
+
+
+def test_a_guard_file_the_repo_settings_name_must_be_a_file_on_this_machine(rig: Rig) -> None:
+    """
+    An entry that names a path the launcher can resolve, a missing file or a folder, is exit 5 naming the settings file
+    and never the path, so no review runs under a guard that is not there.
+    """
+    missing = rig.tmp / "elsewhere" / "kdf-guard.js"
+    _repo_settings(rig, "settings.json", _hook_settings(f'node "{missing.as_posix()}" || exit 2'))
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert ".claude/settings.json" in done.stderr
+    assert "elsewhere" not in done.stderr
+    folder = rig.tmp / "folder" / "kdf-guard.js"
+    folder.mkdir(parents = True)
+    _repo_settings(rig, "settings.json", _hook_settings(f'node "{folder.as_posix()}" || exit 2'))
+    assert _launch(rig).returncode == 5
+    assert not rig.log.exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "node /somewhere/kdf-guard.js || exit 2",
+        'node "$HOME/.claude/hooks/kdf-guard.js" || exit 2',
+        'node "$CLAUDE_PROJECT_DIR/.claude/kdf-guard.js" || exit 2',
+        'node "~/.claude/hooks/kdf-guard.js" || exit 2',
+    ],
+)
+def test_a_guard_path_the_launcher_cannot_resolve_is_a_warning(rig: Rig, command: str) -> None:
+    """
+    An entry whose path is unquoted or behind a home or project variable is classed unresolvable before any lookup, a
+    warning naming the file, so a repo's settings never stop every review on a form the diagnostic cannot read.
+    """
+    _repo_settings(rig, "settings.json", _hook_settings(command))
+    done = _launch(rig)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, .claude/settings.json names a guard by a path" in done.stderr
+
+
+def test_a_guard_file_on_this_machine_passes_the_diagnostic(rig: Rig) -> None:
+    """
+    An entry that quotes the installed guard's own path passes with no word about the settings file.
+    """
+    guard = rig.home / ".claude" / "hooks" / "kdf-guard.js"
+    _repo_settings(rig, "settings.local.json", _hook_settings(f'node "{guard.as_posix()}" || exit 2'))
+    done = _launch(rig)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert ".claude/settings.local.json" not in done.stderr
+
+
+def _launcher_copy(rig: Rig, *more: str, reference: bool = True) -> Path:
+    """
+    The launcher and its helpers copied to a folder of the rig, its reference list holding these names more, or none.
+    """
+    folder = rig.tmp / "tools"
+    folder.mkdir(exist_ok = True)
+    for name in ("kdf-review.sh", "check-wiring.js", "kdf-brief.js", "kdf-guard.js"):
+        shutil.copy(TOOLS / name, folder / name)
+    listed = folder / "kdf-review-tools.txt"
+    if reference:
+        text = (TOOLS / "kdf-review-tools.txt").read_text(encoding = "utf-8")
+        listed.write_text(text + "".join(f"{name}\n" for name in more), encoding = "utf-8", newline = "\n")
+    return folder / "kdf-review.sh"
+
+
+def test_the_reviewer_starts_with_its_subagent_and_resource_tools_denied(rig: Rig) -> None:
+    """
+    A read is one session of one model and a reviewer uses no connector, so claude starts with the subagent tool and
+    the tools that read a connected server's resources denied, every name after the flag and the prompt before it,
+    and the launcher's reference list holds the built in tools a reviewer is offered, none of those.
+    """
+    assert _launch(rig).returncode == 0
+    args   = next(line for line in rig.log.read_text(encoding = "utf-8").splitlines() if line.startswith("args="))
+    prompt = (
+        "Read docs/reviews/BRIEF.md and run the review, write your report to docs/reviews/REPORT.md, edit nothing else."
+    )
+    denied = " ".join(DENIED_TOOLS)
+    assert args == f"args=-p {prompt} --output-format stream-json --verbose --disallowedTools {denied}"
+    lines  = (TOOLS / "kdf-review-tools.txt").read_text(encoding = "utf-8").splitlines()
+    names  = tuple(line.strip() for line in lines if line.strip() and not line.startswith("#"))
+    assert names == REVIEWER_TOOLS
+    assert not set(names) & {*DENIED_TOOLS, "Task"}
+    assert not [name for name in names if name.startswith("mcp__")]
+
+
+def test_the_usage_file_keeps_the_built_in_tool_names_and_counts_alone(rig: Rig) -> None:
+    """
+    The usage file holds the built in tools of the run's first event, a count of its MCP tools and of the servers it
+    shows connected, and never an MCP tool's or a server's name, and a run whose list matches warns of nothing.
+    """
+    done = _launch(rig)
+    assert done.returncode == 0, done.stdout + done.stderr
+    usage = rig.repo / "docs" / "reviews" / "REPORT.usage.json"
+    text  = usage.read_text(encoding = "utf-8")
+    assert json.loads(text)["tools"] == {"built_in": list(REVIEWER_TOOLS), "mcp_tools": 1, "mcp_servers_connected": 1}
+    for name in ("mcp__", "example", "spare"):
+        assert name not in text
+    for words in ("a tool the launcher denies", "a tool the reference list lacks", "a call of a denied tool"):
+        assert words not in done.stderr
+
+
+@pytest.mark.parametrize("name", [*DENIED_TOOLS, "Task"])
+def test_a_denied_tool_in_the_reviewer_s_list_warns_even_when_the_reference_holds_it(rig: Rig, name: str) -> None:
+    """
+    A denied tool offered to the reviewer, by the name a call uses or the name the list uses, warns after the run and
+    never blocks, even when someone has added it to the reference list.
+    """
+    copy  = _launcher_copy(rig, name)
+    start = _stream_start((*REVIEWER_TOOLS, name, MCP_TOOL))
+    done  = _launch(rig, launcher = copy, env = {"STUB_START": start})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"warning, the reviewer was offered a tool the launcher denies, {name}." in done.stderr
+
+
+def test_a_built_in_tool_the_reference_lacks_warns_and_an_omission_or_an_mcp_tool_does_not(rig: Rig) -> None:
+    """
+    The comparison runs one way. A built in tool the reference lacks warns, a tool the reference holds and the run did
+    not offer does not, and an MCP tool, read by its prefix alone, is never compared.
+    """
+    tools = (*[tool for tool in REVIEWER_TOOLS if tool != "WebFetch"], "NewTool", MCP_TOOL, "mcp__other__thing")
+    done  = _launch(rig, env = {"STUB_START": _stream_start(tools)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, the reviewer was offered a tool the reference list lacks, NewTool." in done.stderr
+    assert "WebFetch" not in done.stderr
+    assert "mcp__" not in done.stderr
+
+
+def test_a_call_of_a_denied_tool_in_the_log_warns(rig: Rig) -> None:
+    """
+    A denied tool can arrive after the first event, so a call of one anywhere in the log warns too.
+    """
+    done = _launch(rig, mode = "call")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, the log shows a call of a denied tool, ReadMcpResourceTool." in done.stderr
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        _stream_start(tools = None),
+        _stream_start(tools = "Bash"),
+        _stream_start(tools = [1, 2]),
+        '{"type":"assistant","message":{"content":[]},"session_id":"s-1"}',
+    ],
+)
+def test_a_missing_or_malformed_tool_list_warns_and_never_blocks(rig: Rig, start: str) -> None:
+    """
+    A first event with no tool list, a list that is no array of names, or no first event at all warns and blocks
+    nothing, and the usage file says it holds no list.
+    """
+    done = _launch(rig, env = {"STUB_START": start})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, the first event of the run holds no tool list the launcher can read" in done.stderr
+    usage = json.loads((rig.repo / "docs" / "reviews" / "REPORT.usage.json").read_text(encoding = "utf-8"))
+    assert usage["tools"] is None
+
+
+def test_a_reference_list_that_cannot_be_read_warns(rig: Rig) -> None:
+    """
+    With no reference list beside the launcher the comparison cannot run, which a warning says, and nothing stops.
+    """
+    done = _launch(rig, launcher = _launcher_copy(rig, reference = False))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "kdf-review-tools.txt cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize(("mode", "code"), [("tamper", 3), ("fail", 6), ("noreport", 4)])
+def test_the_tool_list_is_read_after_a_failed_or_contaminated_run_too(rig: Rig, mode: str, code: int) -> None:
+    """
+    The tool list is read from the log once the run returns and before any exit, so a contaminated run, a failed one
+    and one with no report still warn, with no usage file written.
+    """
+    done = _launch(rig, mode = mode, env = {"STUB_START": _stream_start((*REVIEWER_TOOLS, "Task"))})
+    assert done.returncode == code, done.stdout + done.stderr
+    assert "warning, the reviewer was offered a tool the launcher denies, Task." in done.stderr
+    assert not (rig.repo / "docs" / "reviews" / "REPORT.usage.json").exists()
+
+
+def test_a_repo_whose_path_holds_a_space_launches_clean(rig: Rig) -> None:
+    """
+    A path with spaces reaches the canaries, the diagnostic and the reviewer whole.
+    """
+    spaced = rig.tmp / "a folder" / "the repo"
+    shutil.copytree(rig.repo, spaced)
+    done = _run(rig, "--repo", spaced.as_posix(), "--brief", "docs/reviews/BRIEF.md", "--report", "docs/reviews/R.md")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (spaced / "docs" / "reviews" / "R.md").is_file()
+
+
+def test_a_brief_in_the_earlier_template_s_shape_still_launches_at_its_pin(rig: Rig) -> None:
+    """
+    A brief written before this release, its commit paragraph and its three column scope table and no external
+    evidence paragraph, still launches at its pin, so a review under the earlier kit closes.
+    """
+    brief = (
+        "# brief\n\n**The commit.** The pin adds this brief.\n\n"
+        "| Files | Lines | Destroys |\n| --- | --- | --- |\n| `src/app.py` | 1 | |\n"
+    )
+    (rig.repo / "docs" / "reviews" / "BRIEF.md").write_text(brief, encoding = "utf-8", newline = "\n")
+    _commit_and_push(rig, "the brief")
+    done = _launch(rig, "--pin", "HEAD")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_the_launcher_reads_no_pipe_with_grep_q() -> None:
+    """
+    grep -q leaves a pipe as soon as it matches, so its producer can die of a closed pipe under pipefail and read as a
+    failure. The launcher drains every pipe it greps.
+    """
+    assert not re.search(r"\|\s*grep\s+-q", LAUNCHER.read_text(encoding = "utf-8"))
+
+
+def test_a_collect_that_cannot_fetch_says_why_and_writes_nothing(rig: Rig) -> None:
+    """
+    A branch origin lacks and an origin that cannot be reached both print git's own error and say the launcher could
+    not fetch, exit 2, with no report written, since a transport or a login failure takes the same road.
+    """
+    missing = _collect_branch(rig, "codex/none")
+    assert missing.returncode == 2
+    assert "could not fetch" in missing.stderr and "fatal" in missing.stderr
+    assert "origin has no branch" not in missing.stderr
+    _git(rig.repo, "remote", "set-url", "origin", (rig.tmp / "gone.git").as_posix())
+    gone = _collect_branch(rig, "codex/none")
+    assert gone.returncode == 2
+    assert "could not fetch" in gone.stderr and "fatal" in gone.stderr
+    assert not (rig.repo / "docs" / "reviews" / "CODEX.md").exists()
 
 
 def _hold(rig: Rig) -> Path:
@@ -3583,6 +3934,100 @@ def test_the_retro_tool_lists_later_pin_calls_that_name_no_pin(tmp_path: Path) -
     assert any(line.startswith("2 later finding(s) whose yes or unsure") for line in lines)
     escapes = next(line for line in lines if line.startswith("Escapes,"))
     assert "`EX-S1-FIN-3`" in escapes, "a yes for the first half dropped out of the count"
+
+
+def _key_with(tmp_path: Path, *rows: str) -> Path:
+    """
+    The example slice copied, its answer key holding these rows more after its last finding.
+    """
+    slice_ = tmp_path / "s1-example"
+    shutil.copytree(RETRO_SLICE, slice_)
+    key    = slice_ / "EX_REVIEW_S1_ANSWER_KEY.md"
+    text   = key.read_text(encoding = "utf-8")
+    anchor = next(line for line in text.splitlines() if line.startswith("| EX-S1-C1 |"))
+    key.write_text(text.replace(anchor, anchor + "\n" + "\n".join(rows)), encoding = "utf-8", newline = "\n")
+    return slice_
+
+
+def _later(finding: str, sev: str, verdict: str, source: str = "Step 5 final, Claude") -> str:
+    """
+    A later finding's row, in the step 2 tree, decided at the pin.
+    """
+    return (
+        f"| {finding} | {source} | m | {sev} | no | {verdict} | `x.py:1` | before the review | `ddddddd` | yes | "
+        "read at the pin | the repo alone | A defect. | section 11 |"
+    )
+
+
+def _source_row(stdout: str, source: str) -> list[str]:
+    row = next(line for line in stdout.splitlines() if line.startswith(f"| {source} |"))
+    return [cell.strip() for cell in row.strip("|").split("|")]
+
+
+def test_a_question_the_owner_acted_on_is_placed_counted_as_other_and_never_an_escape(tmp_path: Path) -> None:
+    """
+    A question the owner acted on opens its verdict with Acted on and carries no severity. It counts in raised and
+    Other, is never an escape and is never listed to check, as the answer key template writes it.
+    """
+    asked = (
+        "| Q, a question | Step 5 final, Claude | m | | | Acted on | `l.py` | | `ddddddd` | yes | | | "
+        "Whether to bound it. | section 3 |"
+    )
+    done  = _retro_tool(_key_with(tmp_path, asked))
+    assert done.returncode == 0, done.stderr
+    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["2", "1", "0", "1"]
+    escapes = next(line for line in done.stdout.splitlines() if line.startswith("Escapes,"))
+    assert "Q, a question" not in escapes
+    assert "## Verdicts to check" in done.stdout
+    assert "Every verdict is placed." in done.stdout
+
+
+def test_a_verdict_is_read_through_its_bold_marks_and_by_its_whole_first_word(tmp_path: Path) -> None:
+    """
+    Every verdict the template allows is placed with or without its bold marks, Agreed, Agreed in part, Deferred,
+    Declined and Measured false, and a word that only begins with agreed, or one the template does not know, is never
+    taken for a verdict. It counts under Other and is listed to check by its id.
+    """
+    rows = (
+        _later("EX-S1-FIN-5", "L", "**Agreed.** a clause"),
+        _later("EX-S1-FIN-6", "L", "**Agreed in part.** the half"),
+        _later("EX-S1-FIN-7", "L", "**Deferred**, row 3"),
+        _later("EX-S1-FIN-8", "L", "**Declined.** measured"),
+        _later("EX-S1-FIN-9", "L", "Measured false"),
+        _later("EX-S1-FIN-10", "L", "Agreedish"),
+        _later("EX-S1-FIN-11", "L", "Maybe later"),
+    )
+    done = _retro_tool(_key_with(tmp_path, *rows))
+    assert done.returncode == 0, done.stderr
+    # FIN-1 agreed in part, three more agreed, two declined, two to check
+    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["8", "4", "2", "2"]
+    check = done.stdout[done.stdout.index("## Verdicts to check"):]
+    assert "| EX-S1-FIN-10 | Agreedish |" in check
+    assert "| EX-S1-FIN-11 | Maybe later |" in check
+    for placed in ("EX-S1-FIN-5", "EX-S1-FIN-6", "EX-S1-FIN-7", "EX-S1-FIN-8", "EX-S1-FIN-9"):
+        assert f"| {placed} |" not in check
+    assert "2 verdict(s) the tool could not place, counted under Other." in check
+
+
+def test_the_escape_rows_print_by_severity_with_an_unknown_bucket(tmp_path: Path) -> None:
+    """
+    The escape rows print by severity, P, M, L, E and unknown, its unit named as rows, so a step that finds many E is
+    told from one that finds an M. A later agreed finding with no severity goes to unknown, and a defect two readers
+    raised, a repeated reproduction, counts once for each row.
+    """
+    plain = _retro_tool(RETRO_SLICE)
+    assert "| 1 | 0 | 0 | 1 | 0 | 2 |" in plain.stdout
+    rows  = (
+        _later("EX-S1-FIN-5", "", "Agreed"),
+        _later("EX-S1-FIN-C5", "M", "Agreed, the same defect as EX-S1-FIN-6", source = "Step 5 final, Codex"),
+        _later("EX-S1-FIN-6", "M", "Agreed, the same defect as EX-S1-FIN-C5"),
+    )
+    done  = _retro_tool(_key_with(tmp_path, *rows))
+    assert done.returncode == 0, done.stderr
+    table = done.stdout[done.stdout.index("## Escape rows by severity"):]
+    assert "| P | M | L | E | Unknown | All |" in table
+    assert "| 1 | 2 | 0 | 1 | 1 | 5 |" in table
+    assert "counted in rows of the answer key" in table
 
 
 def test_the_retro_tool_refuses_a_folder_without_a_key_or_a_key_it_does_not_know(tmp_path: Path) -> None:

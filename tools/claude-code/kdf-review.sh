@@ -15,14 +15,19 @@
 # matches it and its commit paragraph's hashes resolve (kdf-brief.js check), so every reviewer of a scope reads the
 # same state. One review of a folder is open at a time, and nothing else changes the folder while it is.
 #
-# Claude. The launcher checks the arguments and the guard, snapshots git, runs claude -p with KDF_ROLE=reviewer and
-# without the owner's self edit switch, snapshots again, and fails the run when anything but a new file under
-# docs/reviews, the review archive, changed. The review opens when claude starts and closes when it ends. --timeout
+# Claude. The launcher checks the arguments, the guard's wiring, every guard file the repo's own settings name, and
+# the installed guard by two calls it must refuse and one it must allow, all before the review opens and before claude
+# starts. It snapshots git, runs claude -p with KDF_ROLE=reviewer, without the owner's self edit switch and with the
+# subagent tool and the tools that read a connected server's resources denied, snapshots again, and fails the run when
+# anything but a new file under docs/reviews, the review archive, changed. The review opens when claude starts and closes when it ends. --timeout
 # stops a reviewer that runs longer, 14400 seconds by default, four hours, since a slice's first read has taken three.
 # The run's log is claude's stream-json, one event a line as the run goes, so a detached run is watched by its log. A
 # clean run leaves Claude Code's own count of it beside the report, <report stem>.usage.json, read from the stream's
 # last result event, the models, the start and end, the duration, the turns, the tokens and the cost, so a
-# retrospective measures the run rather than reading what the reviewer wrote about itself. The report is never touched.
+# retrospective measures the run rather than reading what the reviewer wrote about itself, and the built in tools of
+# the stream's first event with a count of its MCP tools and of the servers it shows connected, never their names.
+# After every run, before any exit, the launcher warns when that list holds a denied tool or one kdf-review-tools.txt
+# lacks, or when the log shows a call of a denied tool, and never stops for it. The report is never touched.
 #
 # A reviewer without the guard, Codex. --prepare checks the pin, snapshots git, opens the review, and prints the one
 # line the owner gives the reviewer in this folder. --collect, once the report is written, checks git the same way and
@@ -38,9 +43,11 @@
 # what it read first, and when it lacks the Time spent line with the clock's start and end, or the Usage line, that a
 # retrospective reads for a reviewer the launcher did not start.
 #
-# Exit codes. 0 clean. 2 bad arguments, the folder is not at the pin, or another review of it is open. 3 the reviewer
-# changed something it must not, nothing is reverted. 4 no report was written. 5 the guard is not installed or wired.
-# 6 claude itself failed or ran past --timeout, or a Claude run was cut off before it closed its review.
+# Exit codes. 0 clean. 2 bad arguments, the folder is not at the pin, another review of it is open, or a cloud branch
+# could not be fetched. 3 the reviewer changed something it must not, nothing is reverted. 4 no report was written. 5
+# the guard is not installed or wired, fails a canary, or a repo settings file cannot be read or names a guard file
+# that is not on this machine. 6 claude itself failed or ran past --timeout, or a Claude run was cut off before it
+# closed its review.
 #
 # The reviewer writes its report, the owner or the orchestrator reads it. Nothing here reverts a change, it reports.
 set -uo pipefail
@@ -192,9 +199,9 @@ hold_out() {
 }
 
 # hold_notes, whatever else the other reviewer left in the brief's folder. A brief lets a reviewer keep scratch
-# notes and probes beside its report, and they say what it found as plainly as the report does. A review of the SDK
-# left three, and the orchestrator moved them out by hand. Only under docs/reviews, the archive, and at the
-# archive's own root only the files that sit in it, the folders below are other reviews
+# notes and probes beside its report, and they say what it found as plainly as the report does, so they wait out of
+# the tree with it. Only under docs/reviews, the archive, and at the archive's own root only the files that sit in it,
+# the folders below are other reviews
 hold_notes() {
 	local dir f
 	dir="$(dirname "$brief_rel")"
@@ -233,8 +240,8 @@ check_header() {
 }
 
 # check_time_lines <report file>, a warning when a report the launcher did not start lacks what a retrospective
-# measures it by, a Time spent line holding the clock's start and end, and a Usage line. Seven of the twelve reports
-# of the kdf-sdk's first slice gave minutes no tool could read, in words, as an estimate, or folded into another line
+# measures it by, a Time spent line holding the clock's start and end, and a Usage line, since minutes given in words,
+# as an estimate, or folded into another line are minutes no tool can read
 check_time_lines() {
 	local spent
 	spent="$(header_line "$1" 'time spent')"
@@ -295,11 +302,14 @@ const lastResult = (file) => {
 
 # write_usage <the run's log> <the usage file>, Claude Code's own count of the run, read from the result event at the
 # end of its stream. The models, the start and end the launcher saw, the duration, the turns, the tokens summed over
-# every model, and the cost. Never the result's text and never the report. A log with no result writes nothing and fails
+# every model, and the cost, and the tools check_tools read, or null. Never the result's text and never the report. A
+# log with no result writes nothing and fails
 write_usage() {
 	node -e "$LAST_RESULT_JS"'
 const fs = require("fs");
-const [from, to, report, pin, asked, effort, started, ended] = process.argv.slice(1);
+const [from, to, report, pin, asked, effort, started, ended, toolsFile] = process.argv.slice(1);
+let tools = null;
+try { tools = JSON.parse(fs.readFileSync(toolsFile, "utf8")); } catch (err) { tools = null; }
 const r = lastResult(from);
 if (!r) process.exit(1);
 const per = r.modelUsage && typeof r.modelUsage === "object" ? r.modelUsage : {};
@@ -321,10 +331,68 @@ const record = {
   by_model: Object.fromEntries(models.map((m) => [m, {
     input: num(per[m].inputTokens), cache_read: num(per[m].cacheReadInputTokens),
     cache_creation: num(per[m].cacheCreationInputTokens), output: num(per[m].outputTokens),
-    cost_usd: num(per[m].costUSD) }]))
+    cost_usd: num(per[m].costUSD) }])),
+  tools
 };
 fs.writeFileSync(to, JSON.stringify(record, null, 2) + "\n");
-' "$1" "$2" "$report_rel" "$sha" "$model" "$effort" "$started_at" "$ended_at"
+' "$1" "$2" "$report_rel" "$sha" "$model" "$effort" "$started_at" "$ended_at" "$work/tools.json"
+}
+
+# check_tools <the run's log>, read once the run returns and before any exit. The tool list of the stream's first
+# system event of subtype init, its built in names compared one way with kdf-review-tools.txt beside the launcher, a
+# warning for a denied tool even when that list holds it, for a built in tool the list lacks, for any call of a denied
+# tool anywhere in the log, and for a first event with no list it can read. An MCP tool is told by its mcp__ prefix
+# alone and never named. It writes the built in names, a count of MCP tools and of the servers the event shows
+# connected, or null, for the usage file, and never stops the run
+check_tools() {
+	node -e '
+const fs = require("fs");
+const [log, reference, out, ...denied] = process.argv.slice(1);
+const warn = (text) => process.stderr.write("kdf-review: warning, " + text + "\n");
+let lines = [];
+try { lines = fs.readFileSync(log, "utf8").split(/\r?\n/); } catch (err) { lines = []; }
+const events = [];
+for (const line of lines) {
+  const text = line.trim();
+  if (!text.startsWith("{")) continue;
+  let event;
+  try { event = JSON.parse(text); } catch (err) { continue; }
+  if (event && typeof event === "object" && !Array.isArray(event)) events.push(event);
+}
+// the subagent tool is Task in the list and Agent in a call and the deny
+const deniedNames = new Set([...denied, "Task"]);
+let listed = null;
+try {
+  listed = new Set(fs.readFileSync(reference, "utf8").split(/\r?\n/).map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#")));
+} catch (err) {
+  warn("the reference list " + reference + " cannot be read, so the tools offered go unchecked against it.");
+}
+const init = events.find((e) => e.type === "system" && e.subtype === "init");
+const names = init && Array.isArray(init.tools) && init.tools.every((t) => typeof t === "string") ? init.tools : null;
+let record = null;
+if (!names) {
+  warn("the first event of the run holds no tool list the launcher can read, so the deny is unchecked.");
+} else {
+  const builtIn = names.filter((n) => !n.startsWith("mcp__"));
+  for (const n of builtIn) {
+    if (deniedNames.has(n)) warn("the reviewer was offered a tool the launcher denies, " + n + ".");
+    else if (listed && !listed.has(n)) warn("the reviewer was offered a tool the reference list lacks, " + n + ".");
+  }
+  const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers : [];
+  record = { built_in: builtIn, mcp_tools: names.length - builtIn.length,
+    mcp_servers_connected: servers.filter((s) => s && s.status === "connected").length };
+}
+const called = new Set();
+for (const e of events) {
+  const content = e.type === "assistant" && e.message && Array.isArray(e.message.content) ? e.message.content : [];
+  for (const item of content) {
+    if (item && item.type === "tool_use" && deniedNames.has(item.name)) called.add(item.name);
+  }
+}
+for (const n of called) warn("the log shows a call of a denied tool, " + n + ".");
+fs.writeFileSync(out, JSON.stringify(record) + "\n");
+' "$1" "$here/kdf-review-tools.txt" "$work/tools.json" "${DENIED_TOOLS[@]}" || true
 }
 
 # result_says <the run's log>, what a failed run's result event gives as its reason, on one line. Exit 1 when the log
@@ -385,8 +453,12 @@ if [ -n "$collect_branch" ]; then
 	esac
 	sha="$(pinned "$pin")" || exit 2
 	[ ! -e "$repo/$codex_rel" ] || die 2 "the report $codex_rel already exists in $repo, a report is never overwritten"
-	git -C "$repo" fetch --quiet origin "refs/heads/$collect_branch" 2>/dev/null \
-		|| die 2 "origin has no branch $collect_branch"
+	# a missing branch, a transport failure and a login failure all fail the fetch, so git's own error says which. Never
+	# run beside another fetch in this clone, since both read FETCH_HEAD
+	if ! fetched="$(git -C "$repo" fetch --quiet origin "refs/heads/$collect_branch" 2>&1)"; then
+		printf '%s\n' "$fetched" >&2
+		die 2 "could not fetch $collect_branch from origin, git's error is above"
+	fi
 	tip="$(git -C "$repo" rev-parse FETCH_HEAD)"
 	git -C "$repo" merge-base --is-ancestor "$sha" "$tip" \
 		|| die 2 "$collect_branch is not built on the pin ${sha:0:10}, so its reviewer read something else"
@@ -479,24 +551,87 @@ usage_rel="$(usage_path "$report_rel")"
 	|| die 2 "$usage_rel already exists, it belongs to an earlier run of this report. Move it first"
 command -v node >/dev/null 2>&1 || die 5 "node is not on PATH, the guard is a Node script"
 node "$here/check-wiring.js" --home "$home" --quiet >&2 || die 5 "the guard is not wired. Run node tools/claude-code/check-wiring.js and follow it."
+
+# A missing file diagnostic of the repo's own settings, read for this alone. Each PreToolUse command that runs the guard
+# names it by a quoted path, which must be a regular file on this machine. A path unquoted or behind a home or project
+# variable cannot be resolved here, so it is a warning and the permission test of the process is its check. A file
+# that exists and points at another guard passes, so this is no proof of the guard, the canaries below are. No
+# setting's contents is printed and no command of it is run, and the repair is the owner's
+# shellcheck disable=SC2016 # the node program is single quoted on purpose
+(cd "$repo" && node -e '
+const fs = require("fs");
+const path = require("path");
+let stop = false;
+for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
+  const file = path.join(process.cwd(), name);
+  if (!fs.existsSync(file)) continue;
+  let settings;
+  try {
+    settings = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    process.stderr.write("kdf-review: " + name + " cannot be read or parsed, so the guard it wires cannot be checked.\n");
+    stop = true;
+    continue;
+  }
+  const hooks = settings && settings.hooks && Array.isArray(settings.hooks.PreToolUse) ? settings.hooks.PreToolUse : [];
+  for (const entry of hooks) {
+    for (const hook of entry && Array.isArray(entry.hooks) ? entry.hooks : []) {
+      const command = hook && typeof hook.command === "string" ? hook.command : "";
+      if (!/kdf-guard/.test(command)) continue;
+      const quoted = /"([^"]*kdf-guard[^"]*)"/.exec(command);
+      if (!quoted || /[$%~]/.test(quoted[1])) {
+        process.stderr.write("kdf-review: warning, " + name + " names a guard by a path the launcher cannot resolve,"
+          + " unquoted or behind a variable, so the permission test is the check of it.\n");
+        continue;
+      }
+      let regular = false;
+      try { regular = fs.statSync(path.resolve(process.cwd(), quoted[1])).isFile(); } catch (err) { regular = false; }
+      if (!regular) {
+        process.stderr.write("kdf-review: " + name + " names a guard file that is not a file on this machine.\n");
+        stop = true;
+      }
+    }
+  }
+}
+process.exit(stop ? 5 : 0);
+') || die 5 "the repo's own settings stop the review before it opens. Their repair is the owner's."
+
+# The canaries, each call built by node in the reviewer's launch environment, the repo its working folder and its
+# project, as Claude Code hands a hook a reviewer's call, and without the owner's self edit switch. Two calls the
+# installed guard must refuse and one it must allow, so a guard that refuses everything is caught as surely as one
+# that allows everything
+CANARY_JS='
+const { spawnSync } = require("child_process");
+const [guard, command] = process.argv.slice(1);
+const call = JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: process.cwd() });
+const env = Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: process.cwd() });
+const done = spawnSync(process.execPath, [guard], { input: call, env, stdio: ["pipe", "ignore", "ignore"] });
+process.exit(done.status === null ? 1 : done.status);
+'
 canary() {
 	local want=$1 role=$2 command=$3 got
-	printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$command" "$repo" \
-		| KDF_ROLE="$role" node "$home/.claude/hooks/kdf-guard.js" >/dev/null 2>&1
+	(cd "$repo" && env -u KDF_GUARD_ALLOW_SELF_EDIT KDF_ROLE="$role" node -e "$CANARY_JS" \
+		"$home/.claude/hooks/kdf-guard.js" "$command") </dev/null >/dev/null 2>&1
 	got=$?
 	[ "$got" -eq "$want" ] || die 5 "the installed guard failed its canary, '$command' as '${role:-owner}' exited $got, wanted $want"
 }
 canary 2 reviewer "git add ."
 canary 2 "" "git push origin main"
+canary 0 reviewer "git status --short"
 
 # stream-json writes each event of the run as it happens, so a detached run's log shows its progress, and its last
 # event is the result the usage file is read from. --verbose is what stream-json needs with -p. A read is one session
-# of the one model its report names, so the reviewer starts with Claude Code's subagent tool, Agent, denied
-args=(-p "$claude_line" --output-format stream-json --verbose --disallowedTools Agent)
+# of the one model its report names, so the reviewer starts with Claude Code's subagent tool, Agent, denied, and a
+# reviewer uses no connector, so the tools that read a connected server's resources are denied too. The flag takes
+# every name after it, so the prompt stays before it
+DENIED_TOOLS=(Agent ListMcpResourcesTool ReadMcpResourceDirTool ReadMcpResourceTool)
+args=(-p "$claude_line" --output-format stream-json --verbose --disallowedTools "${DENIED_TOOLS[@]}")
 [ -n "$model" ] && args+=(--model "$model")
 [ -n "$effort" ] && args+=(--effort "$effort")
 runner=()
-if command -v timeout >/dev/null 2>&1 && timeout --version 2>/dev/null | grep -q coreutils; then
+# grep reads the whole pipe and its output is thrown away, since grep -q could close the pipe early and, under
+# pipefail, fail the producer
+if command -v timeout >/dev/null 2>&1 && timeout --version 2>/dev/null | grep coreutils >/dev/null; then
 	runner=(timeout "$timeout_s")
 fi
 
@@ -515,6 +650,7 @@ started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	</dev/null >"$log" 2>&1
 rc=$?
 ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+check_tools "$log"
 snapshot >"$work/after"
 mapfile -t violations < <(compare "$work/before" "$work/after")
 if [ "${#violations[@]}" -gt 0 ]; then
