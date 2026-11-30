@@ -58,7 +58,8 @@ files live. Everything else in this document holds at every scale.
 
 **The same at every scale.** Two model families review, from one brief at one pinned commit. Every finding is
 reproduced before it counts and every fix is pinned by a test. The settled list, the severity scale and the Blocks
-rule hold. Reviewers are read only and write only their report. Sessions never merge or deploy, and the guard enforces
+rule hold. Reviewers are read only and write only their report and the notes and probes beside it. Sessions never
+merge or deploy, and the guard enforces
 it.
 
 **What the scale changes.** Whether there is a plan, how many slices and Sol rounds, whether Phase B runs (from the
@@ -87,7 +88,7 @@ pull request that the owner merges, when it changed anything.
 | Orchestrator | One long running session of the strongest model the owner can spend, at high effort, started in the folder that holds the repos | Runs steps 0, 1, 1b, 1c, 3 and 6, writes the briefs, or places the supporting session's drafts, and pins them, launches the fresh reviewers, adjudicates, commits, opens the pull request, watches CI, notifies the owner | Merges, approves, pushes to `main` but a `STATUS.md` commit to `kriegerdataforge-context`, tags, releases, deploys |
 | Supporting session | A second long running session the owner starts beside the orchestrator, in the same folder, of a model the owner chooses | Takes the orchestrator's handoffs for what a review finds outside the reviewed repo, in cicd, this kit, the reviewer tooling or another repo, talks each through with the owner, then writes it into a backlog for a design session and a build session, or builds it as one pull request from a worktree when the owner says so, and reports back, section 2. Turns a closed slice's retrospective into the owner's list of proposals, and builds each approved one the owner marks to build here, section 14. Drafts each slice's briefs, Sol dispatches, answer key, retrospective and pull request body, section 2 | Reviews, edits or checks out anything in the reviewed repo's folder, lets a fix take effect under an open pin, merges, approves, pushes to `main` but a `STATUS.md` commit to `kriegerdataforge-context`, tags, releases, deploys |
 | Worker | A subagent the orchestrator or the supporting session starts for one job, of the model the session names in the call, [`AGENT_ROLES.md`](AGENT_ROLES.md) sections 3 and 4 | A search, a scan, a read it need not make itself, a probe, or the same mechanical edit in many places, its answer returned to the session, which reads the evidence itself before a finding counts as reproduced, rule 10 | Reads a pin as a review's reader, answers a review's brief, makes step 1's read or the cite check's read, asks the owner, commits or pushes. While a pin is open it runs only read only git in the reviewed repo's folder, fetches nothing from its remote and makes no worktree of it |
-| Fresh Claude reviewer | A new session per review, in the repo folder at the pinned commit, with an empty memory | Reads the brief, reads and probes the code, writes one report | Edits anything but its report, commits, uses GitHub |
+| Fresh Claude reviewer | A new session per review, in the repo folder at the pinned commit, with an empty memory | Reads the brief, reads and probes the code, writes one report | Edits anything but its report and the notes and probes beside it, commits, uses GitHub |
 | Codex reviewer | ChatGPT through Codex, in the same folder on the owner's machine, or in the cloud | Reads the same brief at the same pinned commit, writes its own report | The same |
 | Sol | ChatGPT Sol dispatches, pasted by the owner | Reads the scope in rounds against a settled list | |
 | CI | The repo's own gates, and for a shared library the Merge Gate | Proves the tree green | |
@@ -113,9 +114,9 @@ whatever the handoff's kind, so the build is quick and simple and keeps to the p
 that talk does the supporting session build it itself, in a worktree of the repo that owns it, with its tests and an
 ADR where a rule changes, as one pull request whose number it reports back. A merged fix reaches a review only when
 the machine's clone of the repo that owns it is brought forward, and bringing it forward updates the review tools that
-run from it, while a change to the guard reaches a session only once the guard is installed again with `install.sh`.
-The orchestrator does both, between pins and never under an open one, so every reviewer of a pin reads one tree, and the
-supporting session does neither. The orchestrator reads what was built from a handoff before the reviewed repo relies
+run from it, while a change to the guard reaches a session only once the owner installs it again with `install.sh`.
+The orchestrator brings the clone forward, between pins and never under an open one, so every reviewer of a pin
+reads one tree, and the supporting session does not. The orchestrator reads what was built from a handoff before the reviewed repo relies
 on it, the supporting session telling it the build's pull request once it merges, and the slice's log names the
 backlog item, then the pull request, where a register row would have stood. The supporting session never reviews, and
 never edits, commits, checks out or stashes anything in the reviewed repo's folder, and while the review runs, a

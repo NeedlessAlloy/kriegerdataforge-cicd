@@ -19,8 +19,9 @@
 # the installed guard by two calls it must refuse and one it must allow, all before the review opens and before claude
 # starts. It snapshots git, runs claude -p with KDF_ROLE=reviewer, without the owner's self edit switch and with the
 # subagent tool and the tools that read a connected server's resources denied, snapshots again, and fails the run when
-# anything but a new file under docs/reviews, the review archive, changed. The review opens when claude starts and closes when it ends. --timeout
-# stops a reviewer that runs longer, 14400 seconds by default, four hours, since a slice's first read has taken three.
+# anything but a new file under docs/reviews, the review archive, changed. The review opens when claude starts and
+# closes when it ends. --timeout stops a reviewer that runs longer, 14400 seconds by default, four hours, since a
+# slice's first read has taken three.
 # The run's log is claude's stream-json, one event a line as the run goes, so a detached run is watched by its log. A
 # clean run leaves Claude Code's own count of it beside the report, <report stem>.usage.json, read from the stream's
 # last result event, the models, the start and end, the duration, the turns, the tokens and the cost, so a
@@ -456,7 +457,8 @@ if [ -n "$collect_branch" ]; then
 	# a missing branch, a transport failure and a login failure all fail the fetch, so git's own error says which. Never
 	# run beside another fetch in this clone, since both read FETCH_HEAD
 	if ! fetched="$(git -C "$repo" fetch --quiet origin "refs/heads/$collect_branch" 2>&1)"; then
-		printf '%s\n' "$fetched" >&2
+		# the user part of every URL removed before it prints, as the pre-flight's redact does, since a URL can hold a token
+		printf '%s\n' "$fetched" | sed -E 's#(https?://)[^/[:space:]@]+@#\1***@#g' >&2
 		die 2 "could not fetch $collect_branch from origin, git's error is above"
 	fi
 	tip="$(git -C "$repo" rev-parse FETCH_HEAD)"
@@ -569,7 +571,8 @@ for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
   try {
     settings = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (err) {
-    process.stderr.write("kdf-review: " + name + " cannot be read or parsed, so the guard it wires cannot be checked.\n");
+    process.stderr.write("kdf-review: " + name
+      + " cannot be read or parsed, so the guard it wires cannot be checked.\n");
     stop = true;
     continue;
   }
@@ -578,14 +581,18 @@ for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
     for (const hook of entry && Array.isArray(entry.hooks) ? entry.hooks : []) {
       const command = hook && typeof hook.command === "string" ? hook.command : "";
       if (!/kdf-guard/.test(command)) continue;
-      const quoted = /"([^"]*kdf-guard[^"]*)"/.exec(command);
-      if (!quoted || /[$%~]/.test(quoted[1])) {
+      // a path in one pair of quotes that stands as a whole argument, else no path the launcher can read
+      const quoted = /(^|\s)(["\x27])([^"\x27]*kdf-guard[^"\x27]*)\2(?=$|[\s;|&)])/.exec(command);
+      const target = quoted ? quoted[3] : "";
+      // a variable, a home, a network share or a Git Bash drive is no path to look up, a lookup of a share reaching
+      // its server before claude starts
+      if (!target || /[$%~]/.test(target) || /^(\\\\|\/\/)/.test(target) || /^\/[A-Za-z]\//.test(target)) {
         process.stderr.write("kdf-review: warning, " + name + " names a guard by a path the launcher cannot resolve,"
           + " unquoted or behind a variable, so the permission test is the check of it.\n");
         continue;
       }
       let regular = false;
-      try { regular = fs.statSync(path.resolve(process.cwd(), quoted[1])).isFile(); } catch (err) { regular = false; }
+      try { regular = fs.statSync(path.resolve(process.cwd(), target)).isFile(); } catch (err) { regular = false; }
       if (!regular) {
         process.stderr.write("kdf-review: " + name + " names a guard file that is not a file on this machine.\n");
         stop = true;
@@ -615,8 +622,9 @@ canary() {
 	got=$?
 	[ "$got" -eq "$want" ] || die 5 "the installed guard failed its canary, '$command' as '${role:-owner}' exited $got, wanted $want"
 }
+# a force push, which the guard refuses in every repo, the context repo's own push to main among them
 canary 2 reviewer "git add ."
-canary 2 "" "git push origin main"
+canary 2 "" "git push --force origin main"
 canary 0 reviewer "git status --short"
 
 # stream-json writes each event of the run as it happens, so a detached run's log shows its progress, and its last
@@ -637,9 +645,11 @@ fi
 
 open_review claude "$report_rel" "$codex_rel"
 trap close_review EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# a run stopped by a signal still has its tool list read, when claude got as far as a log
+tools_on_signal() { [ -s "$log" ] && check_tools "$log"; exit "$1"; }
+trap 'tools_on_signal 129' HUP
+trap 'tools_on_signal 130' INT
+trap 'tools_on_signal 143' TERM
 hold_out "$codex_rel"
 hold_notes
 snapshot >"$work/before"

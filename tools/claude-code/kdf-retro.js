@@ -126,9 +126,10 @@ const READ_AS = {
 // check by its id.
 function kind(verdict) {
   const v = verdict.replace(/^[\s*_]+/, '').toLowerCase();
-  if (/^acted on\b/.test(v)) return 'question';
-  if (/^(agreed in part|agreed|deferred)\b/.test(v)) return 'agreed';
-  if (/^(declined|measured false)\b/.test(v)) return 'declined';
+  // the word ends where a letter does not follow, so a closing mark, __Agreed__ or **Agreed**, still reads as one
+  if (/^acted on(?![a-z])/.test(v)) return 'question';
+  if (/^(agreed in part|agreed|deferred)(?![a-z])/.test(v)) return 'agreed';
+  if (/^(declined|measured false)(?![a-z])/.test(v)) return 'declined';
   return 'other';
 }
 

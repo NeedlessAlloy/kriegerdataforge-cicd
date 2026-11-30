@@ -167,8 +167,8 @@ def _stream_start(tools: object = (*REVIEWER_TOOLS, MCP_TOOL), servers: object =
 
 
 # What claude -p prints with --output-format stream-json --verbose, one event a line, the shape of a real run's events
-# trimmed to what the launcher reads. The result comes last, with two models as a run that started a helper model has
-STREAM_START = _stream_start()
+# trimmed to what the launcher reads, its start from _stream_start. The result comes last, with two models as a run
+# that started a helper model has
 RESULT       = (
     '{"type":"result","subtype":"success","is_error":false,"duration_ms":2580000,"duration_api_ms":2410000,'
     '"num_turns":41,"result":"THE REVIEWER WROTE THIS","session_id":"s-1","total_cost_usd":12.5,'
@@ -1221,12 +1221,12 @@ def test_a_supporting_session_builds_what_a_review_finds_outside_the_reviewed_re
     who_brings_a_fix = (
         "A merged fix reaches a review only when the machine's clone of the repo that owns it is brought forward, and "
         "bringing it forward updates the review tools that run from it, while a change to the guard reaches a session "
-        "only once the guard is installed again with `install.sh`. The orchestrator does both, between pins and never "
-        "under an open one,"
+        "only once the owner installs it again with `install.sh`. The orchestrator brings the clone forward, between "
+        "pins and never under an open one,"
     )
     for page in (process, roles):
         assert who_brings_a_fix in page
-        assert "the supporting session does neither." in page
+        assert "the supporting session does not." in page
         assert "never edits, commits, checks out or stashes anything in the reviewed repo's folder" in page
     assert "keeps it if it is small enough to finish within its own window, and otherwise hands it there" in process
     assert "since v1.10.0" in process
@@ -1905,7 +1905,8 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
     role  = brief[brief.index("**Your role.**"):brief.index("**Context.**")]
     assert "Start no subagent, since a read is one session of the one model your report names." in role
     for words in (
-        "The launcher starts a reviewer with Claude Code's subagent tool denied, and since a reviewer uses no connector,",
+        "The launcher starts a reviewer with Claude Code's subagent tool denied,",
+        "and since a reviewer uses no connector,",
         "it refuses a reviewer the tools that read a connected server's resources too.",
         "A reviewer the launcher did not start is held by these words until the guard refuses the tool itself",
         "bringing it forward updates the review tools that run from it",
@@ -1941,7 +1942,8 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
     assert "names a narrow second read" not in log
     assert "says what it covered and what it left" in key
     assert "A question the owner acted on opens its verdict with Acted on" in key
-    for words in ("| Built in |", "compares like fields", "the escape rows by severity", "the owner's improvement ledger"):
+    retro_words = ("| Built in |", "compares like fields", "the escape rows by severity", "the owner's improvement ledger")
+    for words in retro_words:
         assert words in retro, f"the retrospective template lost {words!r}"
     assert "| The step that removes it | Who owns it |" in text("review-plan.template.md")
     report = text("review-report.template.md")
@@ -1951,11 +1953,20 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
     assert "- **Status.**" in bug and "| Found |" not in bug
 
     # no kit page cites a file, by the brief tool's grammar, so the label file:line and an address with its port stay
-    known = {p.name for p in KIT.rglob("*") if p.is_file()}
-    known |= {p.name for p in TOOLS.parents[1].iterdir() if p.is_file()}
+    # every file name cicd tracks, a basename a synced repo may hold too, and each page read as the brief tool reads
+    # it, its quote markers taken off so a span wrapped across a quoted line is read whole
+    listed = subprocess.run(
+        ["git", "-C", str(TOOLS.parents[1]), "ls-files"],
+        capture_output = True,
+        text = True,
+        check = True,
+    )
+    known = {Path(name).name for name in listed.stdout.split()}
     cites = []
     for page in sorted(KIT.rglob("*.md")):
-        for span in KIT_SPAN.finditer(page.read_text(encoding = "utf-8")):
+        lines = page.read_text(encoding = "utf-8").splitlines()
+        text  = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in lines)
+        for span in KIT_SPAN.finditer(text):
             match = KIT_CITE.match(" ".join(span.group(2).split()))
             if not match:
                 continue
@@ -2128,7 +2139,7 @@ def _run(
         "KDF_CLAUDE_BIN": rig.stub.as_posix(),
         "STUB_LOG": rig.log.as_posix(),
         "STUB_MODE": mode,
-        "STUB_START": STREAM_START,
+        "STUB_START": _stream_start(),
         "STUB_RESULT": RESULT,
         "TMPDIR": rig.tmp.as_posix(),
         **(env or {}),
@@ -2483,7 +2494,7 @@ def test_the_canaries_run_as_the_reviewer_runs_with_the_repo_as_their_project(ri
     done = _launch(rig, env = elsewhere)
     assert done.returncode == 0, done.stdout + done.stderr
     calls = [json.loads(line) for line in log.read_text(encoding = "utf-8").splitlines()]
-    assert [call["command"] for call in calls] == ["git add .", "git push origin main", "git status --short"]
+    assert [call["command"] for call in calls] == ["git add .", "git push --force origin main", "git status --short"]
     assert [call["role"] for call in calls] == ["reviewer", "", "reviewer"]
     for call in calls:
         assert Path(call["project"]).resolve() == rig.repo.resolve()
@@ -2532,6 +2543,8 @@ def test_a_guard_file_the_repo_settings_name_must_be_a_file_on_this_machine(rig:
     folder.mkdir(parents = True)
     _repo_settings(rig, "settings.json", _hook_settings(f'node "{folder.as_posix()}" || exit 2'))
     assert _launch(rig).returncode == 5
+    _repo_settings(rig, "settings.json", _hook_settings(f"node '{missing.as_posix()}' || exit 2"))
+    assert _launch(rig).returncode == 5
     assert not rig.log.exists()
 
 
@@ -2542,12 +2555,17 @@ def test_a_guard_file_the_repo_settings_name_must_be_a_file_on_this_machine(rig:
         'node "$HOME/.claude/hooks/kdf-guard.js" || exit 2',
         'node "$CLAUDE_PROJECT_DIR/.claude/kdf-guard.js" || exit 2',
         'node "~/.claude/hooks/kdf-guard.js" || exit 2',
+        'node "\\\\server\\share\\kdf-guard.js" || exit 2',
+        'node "//server/share/kdf-guard.js" || exit 2',
+        'node "/c/Tools/kdf-guard.js" || exit 2',
+        'node "C:/Tools"/"kdf-guard.js" || exit 2',
     ],
 )
 def test_a_guard_path_the_launcher_cannot_resolve_is_a_warning(rig: Rig, command: str) -> None:
     """
-    An entry whose path is unquoted or behind a home or project variable is classed unresolvable before any lookup, a
-    warning naming the file, so a repo's settings never stop every review on a form the diagnostic cannot read.
+    An entry whose path is unquoted, behind a home or project variable, on a network share, in Git Bash's drive form,
+    or quoted in pieces is classed unresolvable before any lookup, a warning naming the file, so a repo's settings
+    never stop every review on a form the diagnostic cannot read, and no share is reached before claude starts.
     """
     _repo_settings(rig, "settings.json", _hook_settings(command))
     done = _launch(rig)
@@ -2652,21 +2670,16 @@ def test_a_call_of_a_denied_tool_in_the_log_warns(rig: Rig) -> None:
     assert "warning, the log shows a call of a denied tool, ReadMcpResourceTool." in done.stderr
 
 
-@pytest.mark.parametrize(
-    "start",
-    [
-        _stream_start(tools = None),
-        _stream_start(tools = "Bash"),
-        _stream_start(tools = [1, 2]),
-        '{"type":"assistant","message":{"content":[]},"session_id":"s-1"}',
-    ],
-)
-def test_a_missing_or_malformed_tool_list_warns_and_never_blocks(rig: Rig, start: str) -> None:
+@pytest.mark.parametrize("tools", [None, "Bash", [1, 2], "no first event"])
+def test_a_missing_or_malformed_tool_list_warns_and_never_blocks(rig: Rig, tools: object) -> None:
     """
     A first event with no tool list, a list that is no array of names, or no first event at all warns and blocks
     nothing, and the usage file says it holds no list.
     """
-    done = _launch(rig, env = {"STUB_START": start})
+    start = _stream_start(tools = tools)
+    if tools == "no first event":
+        start = '{"type":"assistant","message":{"content":[]},"session_id":"s-1"}'
+    done  = _launch(rig, env = {"STUB_START": start})
     assert done.returncode == 0, done.stdout + done.stderr
     assert "warning, the first event of the run holds no tool list the launcher can read" in done.stderr
     usage = json.loads((rig.repo / "docs" / "reviews" / "REPORT.usage.json").read_text(encoding = "utf-8"))
@@ -2692,6 +2705,10 @@ def test_the_tool_list_is_read_after_a_failed_or_contaminated_run_too(rig: Rig, 
     assert done.returncode == code, done.stdout + done.stderr
     assert "warning, the reviewer was offered a tool the launcher denies, Task." in done.stderr
     assert not (rig.repo / "docs" / "reviews" / "REPORT.usage.json").exists()
+    # a run a signal stops reads the list too, before its exit
+    text = LAUNCHER.read_text(encoding = "utf-8")
+    for trap in ("trap 'tools_on_signal 129' HUP", "trap 'tools_on_signal 130' INT", "trap 'tools_on_signal 143' TERM"):
+        assert trap in text
 
 
 def test_a_repo_whose_path_holds_a_space_launches_clean(rig: Rig) -> None:
@@ -2742,6 +2759,11 @@ def test_a_collect_that_cannot_fetch_says_why_and_writes_nothing(rig: Rig) -> No
     assert gone.returncode == 2
     assert "could not fetch" in gone.stderr and "fatal" in gone.stderr
     assert not (rig.repo / "docs" / "reviews" / "CODEX.md").exists()
+    # git's error can carry the remote's URL whole, so its user part is removed before it prints
+    _git(rig.repo, "remote", "set-url", "origin", "https://someone:a-token-value@127.0.0.1:9/x.git")
+    held = _collect_branch(rig, "codex/none")
+    assert held.returncode == 2 and "could not fetch" in held.stderr
+    assert "a-token-value" not in held.stderr
 
 
 def _hold(rig: Rig) -> Path:
@@ -3996,15 +4018,20 @@ def test_a_verdict_is_read_through_its_bold_marks_and_by_its_whole_first_word(tm
         _later("EX-S1-FIN-9", "L", "Measured false"),
         _later("EX-S1-FIN-10", "L", "Agreedish"),
         _later("EX-S1-FIN-11", "L", "Maybe later"),
+        _later("EX-S1-FIN-12", "L", "__Agreed__ by the owner"),
+        _later("EX-S1-FIN-13", "", "__Acted on__, the bound"),
     )
     done = _retro_tool(_key_with(tmp_path, *rows))
     assert done.returncode == 0, done.stderr
-    # FIN-1 agreed in part, three more agreed, two declined, two to check
-    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["8", "4", "2", "2"]
+    # FIN-1 agreed in part, four more agreed, two declined, two to check and one question
+    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["10", "5", "2", "3"]
     check = done.stdout[done.stdout.index("## Verdicts to check"):]
     assert "| EX-S1-FIN-10 | Agreedish |" in check
     assert "| EX-S1-FIN-11 | Maybe later |" in check
-    for placed in ("EX-S1-FIN-5", "EX-S1-FIN-6", "EX-S1-FIN-7", "EX-S1-FIN-8", "EX-S1-FIN-9"):
+    placed_ids = (
+        "EX-S1-FIN-5", "EX-S1-FIN-6", "EX-S1-FIN-7", "EX-S1-FIN-8", "EX-S1-FIN-9", "EX-S1-FIN-12", "EX-S1-FIN-13",
+    )
+    for placed in placed_ids:
         assert f"| {placed} |" not in check
     assert "2 verdict(s) the tool could not place, counted under Other." in check
 
