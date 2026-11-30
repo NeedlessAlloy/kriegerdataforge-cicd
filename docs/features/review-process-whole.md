@@ -18,7 +18,7 @@ A read scores one model, so the launcher starts a Claude reviewer with Claude Co
 reviewer uses no connector, the tools that read a connected server's resources too. The names sit in one array and
 the flag takes every name after it, so the prompt comes before it (`tools/claude-code/kdf-review.sh:649-650`).
 
-After every run the launcher reads the tool list of the stream's first event against `kdf-review-tools.txt`, the
+After every run the launcher reads the tool list of the stream's first `init` event against `kdf-review-tools.txt`, the
 built in tools a launched reviewer is offered, one name a line (`tools/claude-code/kdf-review.sh:348`). It warns of a
 denied tool that was offered, a built in tool the list lacks, a call of a denied tool in the log, or no list it can
 read, and it never blocks. The usage file beside the report keeps the built in names with a count of MCP tools and of
@@ -33,15 +33,16 @@ The roles page and the brief template's role paragraph say the same for a review
   for one diagnostic (`tools/claude-code/kdf-review.sh:558`). Each invocation of the guard, `node` then a quoted path
   that ends in `kdf-guard.js`, must name a regular file on this machine, and every invocation in a command is read. A
   file it cannot parse, or a guard path that is no file, stops the review with exit 5, naming the settings file and
-  none of its contents. A path behind a variable or a home, unquoted, in Git Bash's drive form, or on a network share
-  is a warning before any lookup, so no share is reached before claude starts.
+  none of its contents. A path behind a variable or a home, unquoted, in Git Bash's drive form, or spelled as or
+  resolved by Node to a network share is a warning before any lookup, and so is a name of the guard the launcher
+  cannot read as an invocation, beside one it can too.
 - **The canaries.** Three calls built by node in the reviewer's launch environment, the repo its project and the
   owner's self edit switch removed, go to the installed guard (`tools/claude-code/kdf-review.sh:622`). It must refuse
   `git add .` as the reviewer and a force push as the owner, and allow the reviewer's `git status --short`
   (`tools/claude-code/kdf-review.sh:640-642`). An exit of 0 that asks the owner or denies is no allow, so a guard that
   refuses everything, allows everything or asks about a plain read is caught before the review opens.
 - **The collect's error.** A cloud branch that cannot be fetched prints git's own error with every URL in it removed
-  whole, whatever its scheme or case, since a URL's user part or query can hold a token
+  up to the next whitespace, whatever its scheme, case or quotes, since a URL's user part or query can hold a token
   (`tools/claude-code/kdf-review.sh:460-463`).
 
 ## 4. Each change judged by its own kind
@@ -57,9 +58,9 @@ listed rather than hidden.
 
 `kdf-brief.js cites` lists every `file:line` cite of the living docs beside the lines it names, and flags a missing
 file, line zero, a line past the end, a backwards range and an ambiguous basename. A span into a Python file is now
-read against the file's syntax too (`tools/claude-code/kdf-brief.js:391`), and what it finds is listed apart, after
+read against the file's syntax too (`tools/claude-code/kdf-brief.js:400`), and what it finds is listed apart, after
 the hand read lists and before the summary line, so the listing and the exit status stay as they were
-(`tools/claude-code/kdf-brief.js:558`).
+(`tools/claude-code/kdf-brief.js:588`).
 
 | A span that | Warns |
 | --- | --- |
@@ -67,50 +68,55 @@ the hand read lists and before the summary line, so the listing and the exit sta
 | Runs past its definition's end, or cuts the next definition | Yes |
 | Starts on no definition's, decorator's or comment block's line, a span of statements among them | Yes |
 | Cites a definition nested in a function | Yes |
-| Holds a whole definition, a method, a block of them, or the decorators and comment block above one | No |
+| Holds a whole definition, a method, a block of them, its decorators, or a comment block that runs down to it | No |
 | Is a single line | Never read as a span |
 
-The rules are in `tools/claude-code/kdf-brief.js:357`. A cite that stops short on purpose carries the word `(partial)`
+The rules are in `tools/claude-code/kdf-brief.js:364`. A cite that stops short on purpose carries the word `(partial)`
 right after its closing backtick, outside the span, which the reader sees when the cite is found
-(`tools/claude-code/kdf-brief.js:487`), and the mark never hides a flag. A method is a class's own and never nested.
+(`tools/claude-code/kdf-brief.js:514`), and the mark never hides a flag. A method is a class's own and never nested.
 
-The syntax is read by a small program on Python's `ast` module (`tools/claude-code/kdf-brief.js:300`), given every
+The syntax is read by a small program on Python's `ast` module (`tools/claude-code/kdf-brief.js:301`), given every
 cited file's text at the pin on its input. The interpreter is the one `KDF_BRIEF_PYTHON` names, else this clone's
 `.venv`, `python3` or `python`, the first that answers with Python 3.8 or later
-(`tools/claude-code/kdf-brief.js:331`). A file none of them can read, or one Python cannot parse, is listed as one
-whose span analysis was unavailable. The warnings stay a list to read until fixtures show one reliable enough to
-block.
+(`tools/claude-code/kdf-brief.js:338`). A file none of them can read, one Python cannot parse, one whose lone carriage
+return Python would number otherwise than the listing, and one whose reply breaks the record's form are listed as
+files whose span analysis was unavailable, and any failure in the analysis leaves the listing's own exit. The warnings
+stay a list to read until fixtures show one reliable enough to block.
 
 ## 6. The pre-flight reads every pipe whole
 
 Under `pipefail`, a `grep -q` that stops at its first match leaves its writer on a closed pipe, which fails the check
-whatever matched. Every grep of a pipe in `kdf-preflight.sh` and the launcher now reads the pipe whole and throws its
-output away (`tools/claude-code/kdf-review.sh:654`), so a large Makefile whose targets come first still finds them.
+whatever matched. Every grep that tests a pipe for a match in `kdf-preflight.sh` and the launcher now reads the pipe
+whole and throws its output away (`tools/claude-code/kdf-review.sh:654`), so a large Makefile whose targets come
+first still finds them.
 
 ## 7. Security
 
-- The launcher prints no setting's contents and runs no command of it, and looks up no path that is or resolves to a
-  network share.
-- The span reader runs its interpreter with `-I`, which keeps the working folder, the environment's Python settings
-  and the user's packages off its path, from node's own folder, so no file of the reviewed repo is run. It reads the
-  files at the pin from git's objects and writes nothing.
+- The launcher prints no setting's contents and runs no command of it, and looks up no path whose spelling, or Node's
+  resolution of it, names a network share. A link on the machine that leads to one is followed, as the hook itself
+  would follow it once the reviewer starts.
+- The span reader runs its interpreter from node's own folder with `-I`, `-S` and `-B`, which keep the working folder,
+  the environment's Python settings and the user's packages off its path, load no site module, so no startup hook
+  runs, and write no bytecode. The program needs nothing beyond Python's own library. It reads the files at the pin
+  from git's objects, and a reply it cannot trust leaves the file unavailable.
 - The tool list check keeps every MCP server's and tool's name out of the usage file, which sits in the reviewed repo.
 
 ## 8. Tests
 
 `scripts/tests/test_claude_code_tools.py` holds them.
 
-- The deny and its arguments, each read apart (`scripts/tests/test_claude_code_tools.py:2732`), the tool list
-  warnings (`scripts/tests/test_claude_code_tools.py:2808`, `:2833`).
-- The settings diagnostic (`scripts/tests/test_claude_code_tools.py:2643`, `:2693`), the canaries and a guard that
-  asks (`scripts/tests/test_claude_code_tools.py:2570`, `:2593`), and the collect's error
-  (`scripts/tests/test_claude_code_tools.py:2883`).
-- The retro tool's verdicts and severities (`scripts/tests/test_claude_code_tools.py:4269`, `:4309`).
-- The cite warnings, each case of the table above (`scripts/tests/test_claude_code_tools.py:4057`), the listing and
-  exit status unchanged with no interpreter (`scripts/tests/test_claude_code_tools.py:4089`), and a partial mark that
-  never hides a range flag (`scripts/tests/test_claude_code_tools.py:4106`).
+- The deny and its arguments, each read apart (`scripts/tests/test_claude_code_tools.py:2767`), the tool list
+  warnings (`scripts/tests/test_claude_code_tools.py:2843`, `:2868`).
+- The settings diagnostic (`scripts/tests/test_claude_code_tools.py:2667`, `:2717`), the canaries and a guard that
+  asks (`scripts/tests/test_claude_code_tools.py:2594`, `:2617`), and the collect's error
+  (`scripts/tests/test_claude_code_tools.py:2918`).
+- The retro tool's verdicts and severities (`scripts/tests/test_claude_code_tools.py:4319`, `:4359`).
+- The cite warnings, each case of the table above (`scripts/tests/test_claude_code_tools.py:4098`), the listing and
+  exit status unchanged with no interpreter, a clean doc and a flagged one
+  (`scripts/tests/test_claude_code_tools.py:4136`), and a partial mark that never hides a range flag
+  (`scripts/tests/test_claude_code_tools.py:4156`).
 - The members test, which pins each change's key sentence in the kit and runs the cite check itself over the kit's
-  pages so none cites a file a synced repo may lack (`scripts/tests/test_claude_code_tools.py:1942`).
+  pages so none cites a file a synced repo may lack (`scripts/tests/test_claude_code_tools.py:1966`).
 
 `scripts/tests/test_kdf_preflight.py:1596` holds the large Makefile.
 

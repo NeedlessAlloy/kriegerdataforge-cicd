@@ -36,8 +36,8 @@
  *        past it or cuts the next, one that starts on no definition's, decorator's or comment block's line, and a
  *        definition nested in a function each warn. The word (partial) right after a cite's closing backtick says it
  *        stops short on purpose, and never hides a flag. The syntax is read by the interpreter KDF_BRIEF_PYTHON names,
- *        else this clone's .venv, python3 or python, Python 3.8 or later, and a file none can read is listed as one
- *        whose span analysis was unavailable
+ *        else this clone's .venv, python3 or python, Python 3.8 or later, with -I, -S and -B, and a file none can
+ *        read, or whose lines Python would number otherwise, is listed as one whose span analysis was unavailable
  *
  * A line count is the number of lines as an editor numbers them, so a last line without a newline counts. A table row
  * holds its paths in backticks and its counts in the same order, "| `a.py`, `b.py` | 120, 1,203 |", or one count for
@@ -295,20 +295,26 @@ function blocksOf(lines) {
 
 // The program that reads a Python file's syntax for the span warnings. It takes every cited file's text whole on its
 // input and prints each file's classes and functions at any depth, each by its name, its own line, its decorators'
-// lines, its last line and whether a function encloses it, or why the file could not be read. A Python older than 3.8
-// has no last lines, so it says so and the next interpreter is tried.
+// lines, its last line and whether a function encloses it, or why the file could not be read. A decorator's line is
+// the line of its @, which the syntax tree does not keep when the decorator takes more than one line. A Python older
+// than 3.8 has no last lines, so it says so and the next interpreter is tried.
 const SPAN_PROGRAM = [
   'import ast, json, sys',
   'if sys.version_info < (3, 8):',
   '    sys.stdout.write(json.dumps({"kdf": 1, "error": "Python 3.8 or later is needed"}))',
   '    sys.exit(0)',
   'KINDS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)',
-  'def definitions(tree):',
+  'def at_sign(lines, n):',
+  '    for k in range(n, max(n - 20, 0), -1):',
+  '        if lines[k - 1].lstrip().startswith("@"):',
+  '            return k',
+  '    return n',
+  'def definitions(tree, lines):',
   '    found, stack = [], [(tree, False)]',
   '    while stack:',
   '        node, enclosed = stack.pop()',
   '        if isinstance(node, KINDS):',
-  '            heads = [d.lineno for d in node.decorator_list] + [node.lineno]',
+  '            heads = [at_sign(lines, d.lineno) for d in node.decorator_list] + [node.lineno]',
   '            found.append({"name": node.name, "line": node.lineno, "heads": heads,',
   '                          "end": node.end_lineno or node.lineno, "nested": enclosed})',
   '            enclosed = not isinstance(node, ast.ClassDef)',
@@ -317,7 +323,7 @@ const SPAN_PROGRAM = [
   'files = {}',
   'for name, text in json.loads(sys.stdin.buffer.read().decode("utf-8"))["files"].items():',
   '    try:',
-  '        files[name] = {"defs": definitions(ast.parse(text))}',
+  '        files[name] = {"defs": definitions(ast.parse(text), text.split("\\n"))}',
   '    except SyntaxError as err:',
   '        files[name] = {"error": "Python cannot parse it, line %s, %s" % (err.lineno, err.msg)}',
   '    except (ValueError, RecursionError, MemoryError) as err:',
@@ -327,7 +333,8 @@ const SPAN_PROGRAM = [
 
 // Each file's definitions, read by KDF_BRIEF_PYTHON when it is set, else by this clone's own venv, python3 or python,
 // the first that answers, or null when none does. -I keeps the working folder, the environment's Python settings and
-// the user's packages off its path, and it runs in node's own folder, so no file of the reviewed repo is run.
+// the user's packages off its path, -S loads no site module, so no startup hook of any environment runs, and -B
+// writes no bytecode. It runs in node's own folder, and the program needs nothing beyond Python's own library.
 function pythonDefinitions(texts) {
   const input = JSON.stringify({ files: Object.fromEntries(texts) });
   const venv = path.join(__dirname, '..', '..', '.venv',
@@ -337,7 +344,7 @@ function pythonDefinitions(texts) {
   for (const python of tries) {
     let answer;
     try {
-      const out = execFileSync(python, ['-I', '-c', SPAN_PROGRAM], {
+      const out = execFileSync(python, ['-I', '-S', '-B', '-c', SPAN_PROGRAM], {
         input, cwd: path.dirname(process.execPath), maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'ignore'],
         timeout: 120000, windowsHide: true,
       });
@@ -351,18 +358,20 @@ function pythonDefinitions(texts) {
 }
 
 // Why a span from first to last is not a whole definition, a block of them or a comment block that heads one, each a
-// warning for the reader. A span starts at a definition's own line or a decorator's, or at the first line of the
-// comment block above one, and holds every definition that starts within it whole, ending where one ends. A cite
-// marked partial stops short on purpose, which says nothing of the rest.
+// warning for the reader. A span starts at a definition's own line or a decorator's, or at the first line of a comment
+// block that runs down to the definition it reaches, and holds every definition that starts within it whole, ending
+// where one of them ends. A cite marked partial stops short on purpose, which says nothing of the rest.
 function spanReasons(defs, lines, first, last, partial) {
   const why = [];
-  const top = (d) => Math.min(...d.heads);
+  const top = (d) => d.heads.reduce((low, h) => (h < low ? h : low), d.line);
   const isComment = (n) => n >= 1 && /^\s*#/.test(lines[n - 1] || '');
   let anchor = defs.find((d) => d.heads.includes(first));
   if (!anchor) {
     const reached = defs.filter((d) => d.heads.some((h) => h > first && h <= last)).sort((a, b) => top(a) - top(b));
     anchor = reached[0];
-    if (!isComment(first) || isComment(first - 1)) {
+    const heads = anchor && !isComment(first - 1)
+      && lines.slice(first - 1, top(anchor) - 1).every((line) => /^\s*#/.test(line));
+    if (!heads) {
       why.push(anchor
         ? 'starts ' + (top(anchor) - first) + ' line(s) above ' + anchor.name + ' at ' + top(anchor)
           + ', on no definition\'s, decorator\'s or comment block\'s line'
@@ -380,7 +389,7 @@ function spanReasons(defs, lines, first, last, partial) {
     }
   } else if (cut.length) {
     why.push('cuts ' + cut[0].name + ' at ' + top(cut[0]) + ', which ends at ' + cut[0].end);
-  } else if (!defs.some((d) => d.end === last)) {
+  } else if (!defs.some((d) => d.end === last && top(d) >= first)) {
     why.push('runs past ' + anchor.name + ', which ends at ' + anchor.end);
   }
   return why;
@@ -401,20 +410,38 @@ function spanWarnings(shown, sources) {
   }
   const rows = [];
   const unavailable = [];
-  const files = [...new Set(spans.map((s) => s.file))];
+  // Python reads a lone carriage return as a line break, which the listing does not, so its numbers would differ
+  const files = [];
+  for (const file of new Set(spans.map((s) => s.file))) {
+    if (sources.get(file).some((line) => line.includes('\r'))) {
+      unavailable.push(file + '  a lone carriage return numbers its lines otherwise than the listing');
+    } else files.push(file);
+  }
   if (!files.length) return { rows, unavailable };
-  const read = pythonDefinitions(files.map((f) => [f, sources.get(f).join('\n').replace(/^﻿/, '') + '\n']));
-  for (const file of files) {
+  const text = (lines) => {
+    const whole = lines.join('\n') + '\n';
+    return whole.charCodeAt(0) === 0xfeff ? whole.slice(1) : whole;
+  };
+  const read = pythonDefinitions(files.map((f) => [f, text(sources.get(f))]));
+  // a record is read only when every field the rules use has its type, so a reply that breaks that is no answer
+  const isLine = (n) => Number.isInteger(n) && n >= 1;
+  const sound = (d) => d !== null && typeof d === 'object' && typeof d.name === 'string' && isLine(d.line)
+    && isLine(d.end) && Array.isArray(d.heads) && d.heads.length > 0 && d.heads.every(isLine)
+    && typeof d.nested === 'boolean';
+  const defsOf = (file) => {
     const answer = read && read[file];
-    if (!answer || !Array.isArray(answer.defs)) {
-      unavailable.push(file + '  ' + (read ? (answer && answer.error) || 'its syntax could not be read'
-        : 'no Python 3.8 or later found'));
-    }
+    return answer && Array.isArray(answer.defs) && answer.defs.every(sound) ? answer.defs : null;
+  };
+  for (const file of files) {
+    if (defsOf(file)) continue;
+    const answer = read && read[file];
+    const error = answer && typeof answer.error === 'string' ? answer.error : 'its syntax could not be read';
+    unavailable.push(file + '  ' + (read ? error : 'no Python 3.8 or later found'));
   }
   for (const s of spans) {
-    const answer = read && read[s.file];
-    if (!answer || !Array.isArray(answer.defs)) continue;
-    for (const why of spanReasons(answer.defs, sources.get(s.file), s.first, s.last, s.c.partial)) {
+    const defs = files.includes(s.file) && defsOf(s.file);
+    if (!defs) continue;
+    for (const why of spanReasons(defs, sources.get(s.file), s.first, s.last, s.c.partial)) {
       rows.push(s.c.doc + ':' + s.c.at + '  ' + s.file + ':' + s.part + '  ' + why);
     }
   }
@@ -554,14 +581,24 @@ if (command === 'cites') {
   };
   list('another repository\'s', elsewhere);
   list('a line named with no file', noFile);
-  // after the listing and before its last line, so neither changes, and never a flag
-  const spans = spanWarnings(shown, sources);
+  // after the listing and before its last line, so neither changes, and never a flag. Whatever goes wrong in them
+  // leaves the listing's own exit
+  let spans;
+  try {
+    spans = spanWarnings(shown, sources);
+  } catch (err) {
+    const name = (err && err.name) || 'an error';
+    spans = { rows: [], unavailable: ['every Python file  span analysis failed, ' + name] };
+  }
   list('span warnings for Python', spans.rows);
   list('span analysis unavailable', spans.unavailable);
   process.stdout.write('kdf-brief: ' + format(shown.length) + ' cites listed from ' + format(docs.length) + ' docs at '
     + pin.slice(0, 10) + ', ' + format(flagged) + ' flagged, ' + format(elsewhere.length) + ' of another repository, '
     + format(noFile.length) + ' with no file\n');
-  process.exit(flagged ? 1 : 0);
+  // the listing can be long, so the process ends once stdout has taken all of it rather than at once, which on a pipe
+  // could drop its last lines. A module's code may return, and nothing below is for cites
+  process.exitCode = flagged ? 1 : 0;
+  return;
 }
 
 // ------------------------------------------------------------ check

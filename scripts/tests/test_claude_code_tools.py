@@ -281,7 +281,8 @@ process.stdin.on('end', () => {
 """
 
 # a module the span warnings read, invented, a commented function at 9 to 12, a decorated one at 15 to 17, a class at 20
-# to 25 with its methods at 21 and 24, and a function at 28 with a closure at 29 to 30
+# to 25 with its methods at 21 and 24, a function at 28 with a closure at 29 to 30, a comment heading a constant at 35,
+# a class at 39 to 42 whose attribute follows its method, and a decorator over three lines at 45
 SPAN_MODULE = '''"""A module the span warnings read."""
 import functools
 
@@ -314,9 +315,28 @@ def outer():
         return 3
 
     return inner
+
+
+# module settings
+SETTING = 1
+
+
+class Settings:
+    def read(self):
+        return 1
+    flag = True
+
+
+@(
+    functools.cache
+)
+def wrapped(c):
+    return c
 '''
 # a file no Python parses
 BAD_MODULE = "def broken(:\n    return 1\n"
+# a file whose lone carriage return Python reads as a line break and the listing does not
+CR_MODULE = "x = 1\rdef f():\n    return 1\n"
 # a doc citing each case on a line of its own, the doc's line 3 the first
 SPAN_DOC = """# Span cases
 
@@ -334,6 +354,10 @@ SPAN_DOC = """# Span cases
 - a file no Python parses `src/bad.py:1-2`
 - a span that cuts the next definition `src/mod.py:9-16`
 - a method, no nested definition `src/mod.py:21-22`
+- a comment that heads no definition `src/mod.py:35-36`
+- a method run on to its class's last line `src/mod.py:40-42`
+- a decorator over three lines `src/mod.py:45-49`
+- a lone carriage return `src/cr.py:1-2`
 """
 # a doc where a partial mark and a parse failure meet a range flag
 MIXED_DOC = """# Mixed
@@ -2712,6 +2736,17 @@ def test_a_guard_file_on_this_machine_passes_the_diagnostic(rig: Rig) -> None:
     (rig.repo / "docs" / "reviews" / "REPORT.usage.json").unlink()
     prose = _launch(rig)
     assert prose.returncode == 0, prose.stdout + prose.stderr
+    # an invocation the launcher cannot read beside one it can still warns
+    _repo_settings(
+        rig,
+        "settings.json",
+        _hook_settings(f'node "{guard.as_posix()}" && node ~/.claude/hooks/kdf-guard.js'),
+    )
+    (rig.repo / "docs" / "reviews" / "REPORT.md").unlink()
+    (rig.repo / "docs" / "reviews" / "REPORT.usage.json").unlink()
+    both = _launch(rig)
+    assert both.returncode == 0, both.stdout + both.stderr
+    assert "warning, .claude/settings.json names a guard by a path the launcher cannot resolve" in both.stderr
 
 
 def _launcher_copy(rig: Rig, *more: str, reference: bool = True) -> Path:
@@ -2908,6 +2943,7 @@ def test_a_collect_that_cannot_fetch_says_why_and_writes_nothing(rig: Rig) -> No
     for url, value in (
         ("HTTPS://127.0.0.1:99999/x.git?access_token=an-upper-value", "an-upper-value"),
         ("ftp://127.0.0.1:99999/x.git?access_token=an-ftp-value", "an-ftp-value"),
+        ("https://127.0.0.1:99999/it's/x.git?access_token=an-apostrophe-value", "an-apostrophe-value"),
     ):
         _git(rig.repo, "remote", "set-url", "origin", url)
         other = _collect_branch(rig, "codex/none")
@@ -4012,14 +4048,19 @@ def _span_repo(rig: Rig) -> None:
     numbers checked so an edit to it cannot move every case at once.
     """
     lines = SPAN_MODULE.splitlines()
-    assert (lines[8], lines[14], lines[19], lines[28]) == (
+    assert (lines[8], lines[14], lines[19], lines[28], lines[34], lines[38], lines[44], len(lines)) == (
         "def plain(a):",
         "@functools.cache",
         "class Holder:",
         "    def inner():",
+        "# module settings",
+        "class Settings:",
+        "@(",
+        49,
     )
     (rig.repo / "src" / "mod.py").write_text(SPAN_MODULE, encoding = "utf-8", newline = "\n")
     (rig.repo / "src" / "bad.py").write_text(BAD_MODULE, encoding = "utf-8", newline = "\n")
+    (rig.repo / "src" / "cr.py").write_text(CR_MODULE, encoding = "utf-8", newline = "\n")
     (rig.repo / "docs" / "SPANS.md").write_text(SPAN_DOC, encoding = "utf-8", newline = "\n")
     (rig.repo / "docs" / "MIXED.md").write_text(MIXED_DOC, encoding = "utf-8", newline = "\n")
     _commit_and_push(rig, "a module and its cites")
@@ -4076,12 +4117,18 @@ def test_the_cite_check_warns_of_a_python_span_that_is_not_its_whole_definition(
         "docs/SPANS.md:7  src/mod.py:29-30  cites inner, a definition nested in a function",
         "docs/SPANS.md:12  src/mod.py:10-11  starts on no definition's, decorator's or comment block's line",
         "docs/SPANS.md:15  src/mod.py:9-16  cuts decorated at 15, which ends at 17",
+        # a comment heads a definition only when the span reaches one right below it
+        "docs/SPANS.md:17  src/mod.py:35-36  starts on no definition's, decorator's or comment block's line",
+        # the class around a method ends no span the method starts
+        "docs/SPANS.md:18  src/mod.py:40-42  runs past read, which ends at 41",
         "#### span analysis unavailable, read by hand",
         "src/bad.py  ",
+        "src/cr.py  a lone carriage return numbers its lines otherwise than the listing",
     ):
         assert row in warnings, f"missing {row!r} in\n{out}"
-    # a method is a class's own and never nested, the owner's "Closures only" of 2026-11-30
-    for quiet in (":6  ", ":8  ", ":9  ", ":10  ", ":11  ", ":13  ", ":16  "):
+    # a method is a class's own and never nested, the owner's "Closures only" of 2026-11-30, and a decorator starts at
+    # its @ however many lines it takes
+    for quiet in (":6  ", ":8  ", ":9  ", ":10  ", ":11  ", ":13  ", ":16  ", ":19  ", ":20  "):
         assert f"docs/SPANS.md{quiet}" not in warnings, f"docs/SPANS.md{quiet} should warn of nothing in\n{out}"
     assert "0 flagged" in out
 
@@ -4089,18 +4136,21 @@ def test_the_cite_check_warns_of_a_python_span_that_is_not_its_whole_definition(
 def test_the_span_warnings_change_neither_the_listing_nor_the_exit_status(rig: Rig, tmp_path: Path) -> None:
     """
     With no interpreter, or a program that is no Python, every Python file cited says its span analysis was
-    unavailable, and the listing and the exit status are those of a run that read the syntax, its warnings apart.
+    unavailable, and the listing and the exit status are those of a run that read the syntax, its warnings apart, a
+    clean doc passing and a flagged one failing as they do with Python.
     """
     _span_repo(rig)
-    read = _cites(rig, sys.executable, "docs/SPANS.md", "docs/MIXED.md")
-    for python in ((tmp_path / "no-python").as_posix(), str(NODE)):
-        none = _cites(rig, python, "docs/SPANS.md", "docs/MIXED.md")
-        assert none.returncode == read.returncode == 1, none.stdout + none.stderr
-        assert _without_span_sections(none.stdout) == _without_span_sections(read.stdout)
-        assert "#### span warnings for Python" not in none.stdout
-        unavailable = none.stdout[none.stdout.index("#### span analysis unavailable, read by hand"):]
-        for file in ("src/bad.py", "src/mod.py"):
-            assert f"       {file}  no Python 3.8 or later found" in unavailable, none.stdout
+    for docs, code in ((("docs/SPANS.md",), 0), (("docs/SPANS.md", "docs/MIXED.md"), 1)):
+        read = _cites(rig, sys.executable, *docs)
+        assert read.returncode == code, read.stdout + read.stderr
+        for python in ((tmp_path / "no-python").as_posix(), str(NODE)):
+            none = _cites(rig, python, *docs)
+            assert none.returncode == code, none.stdout + none.stderr
+            assert _without_span_sections(none.stdout) == _without_span_sections(read.stdout)
+            assert "#### span warnings for Python" not in none.stdout
+            unavailable = none.stdout[none.stdout.index("#### span analysis unavailable, read by hand"):]
+            for file in ("src/bad.py", "src/mod.py"):
+                assert f"       {file}  no Python 3.8 or later found" in unavailable, none.stdout
 
 
 def test_a_partial_mark_never_hides_a_range_flag_and_a_parse_failure_is_named(rig: Rig) -> None:
@@ -4112,7 +4162,7 @@ def test_a_partial_mark_never_hides_a_range_flag_and_a_parse_failure_is_named(ri
     done = _cites(rig, sys.executable, "docs/MIXED.md")
     out  = done.stdout
     assert done.returncode == 1, out + done.stderr
-    assert "PAST THE END 9-99, src/mod.py has 32 lines" in out
+    assert "PAST THE END 9-99, src/mod.py has 49 lines" in out
     assert "1 flagged" in out
     assert "#### span warnings for Python" not in out
     unavailable = out[out.index("#### span analysis unavailable, read by hand"):]

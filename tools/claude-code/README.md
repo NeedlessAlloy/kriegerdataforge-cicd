@@ -353,12 +353,16 @@ A span into a Python file is also read against the file's syntax, and what it fi
 which flag nothing and change neither the listing nor the exit status (D-116). A span warns when it starts at a class
 or a function and stops short of its end, runs past that end, or cuts the next definition, when its first line is no
 definition's, decorator's or comment block's own, and when it cites a definition nested in a function. A span that
-holds a whole definition, a method, a block of them, or the comment block and decorators above one warns of nothing,
-and a single line is never a span. A cite that stops short on purpose carries the word `(partial)` right after its
-closing backtick, outside the span, as in `` `src/a.py:12-20` (partial) ``, and the mark never hides a flag. The
-syntax is read by the interpreter `KDF_BRIEF_PYTHON` names, else this clone's `.venv`, `python3` or `python`, Python
-3.8 or later, with `-I` from node's own folder, and a file none of them can read is listed as one whose span analysis
-was unavailable. The warnings stay a list to read until fixtures show one reliable enough to block.
+holds a whole definition, a method, a block of them, its decorators from their `@`, or a comment block that runs down
+to it warns of nothing, and a single line is never a span. A cite that stops short on purpose carries the word
+`(partial)` right after its closing backtick, outside the span, as in `` `src/a.py:12-20` (partial) ``, and the mark
+never hides a flag. The syntax is read by the interpreter `KDF_BRIEF_PYTHON` names, else this clone's `.venv`,
+`python3` or `python`, Python 3.8 or later, with `-I`, `-S` and `-B` from node's own folder, so no startup hook runs
+and no bytecode is written. A
+file none of them can read, one whose lone carriage return Python would number otherwise than the listing, and one
+whose reply breaks the record's form are listed as files whose span analysis was unavailable, and any failure in the
+analysis leaves the listing's own exit. The warnings stay a list to read until fixtures show one reliable enough to
+block.
 
 ## A slice's retrospective numbers
 
