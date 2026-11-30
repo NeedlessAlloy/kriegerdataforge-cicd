@@ -590,9 +590,11 @@ for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
       // every invocation is read, so a message that quotes the file name is none and a second guard is never hidden
       // behind the first, and a name of the guard the launcher cannot read as one is a warning, beside one it can too
       const calls = [...command.matchAll(INVOKED)];
-      // a name of the guard is kdf-guard.js where no letter, digit, dot or dash runs on, so a folder named for it is
-      // none
-      if ((command.match(/kdf-guard\.js(?![\w.-])/g) || []).length > calls.length) unresolved();
+      // a guard the launcher cannot read is what node is handed that names the guard, so a folder named for it or a
+      // message that names it is none, and a command with no invocation it can read warns too
+      const handed = [...command.matchAll(/(?:^|[\s;&|(])node(?:\.exe)?\s+(\S+)/g)];
+      const named = handed.filter((m) => /kdf-guard\.js/.test(m[1])).length;
+      if (!calls.length || named > calls.length) unresolved();
       for (const call of calls) {
         const target = call[2];
         // a variable, a home, a network share or a Git Bash drive is no path to look up, a lookup of a share

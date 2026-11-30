@@ -354,7 +354,9 @@ function pythonDefinitions(texts) {
   const input = JSON.stringify({ files: Object.fromEntries(texts) });
   const venv = path.join(__dirname, '..', '..', '.venv',
     ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
-  const own = process.env.KDF_BRIEF_PYTHON;
+  // an interpreter named by a path is read from the folder the check runs from, since the child runs in node's own
+  const named = process.env.KDF_BRIEF_PYTHON;
+  const own = named && /[\\/]/.test(named) ? path.resolve(named) : named;
   const tries = own ? [own] : [...(fs.existsSync(venv) ? [venv] : []), 'python3', 'python'];
   for (const python of tries) {
     let answer;
@@ -374,20 +376,24 @@ function pythonDefinitions(texts) {
 
 // Why a span from first to last is not a whole definition, a block of them or a comment block that heads one, each a
 // warning for the reader. A span starts at a definition's own line or a decorator's, or at the first line of a comment
-// block that runs down to the definition it reaches, a comment being a line Python's tokenizer reads as one, and holds
-// every definition that starts within it whole, ending where one of them ends. A cite marked partial stops short on
-// purpose, which says nothing of the rest. A name is clipped as the listing clips a line.
-function spanReasons(defs, comments, first, last, partial) {
+// block that runs down to the definition it reaches at that definition's own indentation, a comment being a line
+// Python's tokenizer reads as one, and holds every definition that starts within it whole, ending where one of them
+// ends. A cite marked partial stops short of the definition it starts at on purpose, which says nothing of another it
+// cuts. A name is clipped as the listing clips a line.
+function spanReasons(defs, comments, lines, first, last, partial) {
   const why = [];
   const top = (d) => d.heads.reduce((low, h) => (h < low ? h : low), d.line);
   const name = (d) => (d.name.length > 60 ? d.name.slice(0, 59) + '…' : d.name);
   const starts = (d) => d.heads.some((h) => h >= first && h <= last);
+  const indent = (n) => /^[ \t]*/.exec(lines[n - 1] || '')[0].length;
   let anchor = defs.find((d) => d.heads.includes(first));
   if (!anchor) {
     const reached = defs.filter((d) => d.heads.some((h) => h > first && h <= last)).sort((a, b) => top(a) - top(b));
     anchor = reached[0];
-    let heads = Boolean(anchor) && top(anchor) > first && !comments.has(first - 1);
-    for (let n = first; heads && n < top(anchor); n++) heads = comments.has(n);
+    // a block's comments sit at the indentation of the definition they head, so another's comment above is no part
+    const own = (n) => comments.has(n) && indent(n) === indent(top(anchor));
+    let heads = Boolean(anchor) && top(anchor) > first && !own(first - 1);
+    for (let n = first; heads && n < top(anchor); n++) heads = own(n);
     if (anchor && top(anchor) < first) {
       why.push('starts inside the decorators of ' + name(anchor) + ', which start at ' + top(anchor));
     } else if (!heads) {
@@ -400,14 +406,14 @@ function spanReasons(defs, comments, first, last, partial) {
   if (!anchor) return why;
   if (anchor.nested) why.push('cites ' + name(anchor) + ', a definition nested in a function');
   const cut = defs.filter((d) => starts(d) && d.end > last).sort((a, b) => top(a) - top(b));
-  if (cut.includes(anchor)) {
-    if (!partial) {
-      why.push('stops short of ' + name(anchor) + ', which ends at ' + anchor.end
-        + ', so mark the cite (partial) if meant');
-    }
-  } else if (cut.length) {
-    why.push('cuts ' + name(cut[0]) + ' at ' + top(cut[0]) + ', which ends at ' + cut[0].end);
-  } else if (!defs.some((d) => d.end === last && starts(d))) {
+  const others = cut.filter((d) => d !== anchor);
+  if (cut.includes(anchor) && !partial) {
+    why.push('stops short of ' + name(anchor) + ', which ends at ' + anchor.end
+      + ', so mark the cite (partial) if meant');
+  }
+  if (others.length) {
+    why.push('cuts ' + name(others[0]) + ' at ' + top(others[0]) + ', which ends at ' + others[0].end);
+  } else if (!cut.includes(anchor) && !defs.some((d) => d.end === last && starts(d))) {
     why.push('runs past ' + name(anchor) + ', which ends at ' + anchor.end);
   }
   return why;
@@ -461,7 +467,7 @@ function spanWarnings(shown, sources) {
   for (const s of spans) {
     const answer = files.includes(s.file) && answerOf(s.file);
     if (!answer) continue;
-    for (const why of spanReasons(answer.defs, answer.comments, s.first, s.last, s.c.partial)) {
+    for (const why of spanReasons(answer.defs, answer.comments, sources.get(s.file), s.first, s.last, s.c.partial)) {
       rows.push(s.c.doc + ':' + s.c.at + '  ' + s.file + ':' + s.part + '  ' + why);
     }
   }
