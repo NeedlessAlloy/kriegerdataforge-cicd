@@ -428,7 +428,7 @@ for lane in "${lanes[@]}"; do
 	case "$seen" in *" $lane "*) die 2 "--lane $lane is named twice" ;; esac
 	seen="$seen$lane "
 	if [ "$lane" = actionlint ]; then
-		git -C "$top" ls-tree --name-only "$commit" -- .github/workflows/ 2>/dev/null | grep -q -E '\.ya?ml$' \
+		git -C "$top" ls-tree --name-only "$commit" -- .github/workflows/ 2>/dev/null | grep -E '\.ya?ml$' >/dev/null \
 			|| die 2 "--lane actionlint, but $short has no workflows in .github/workflows"
 		continue
 	fi
@@ -441,7 +441,7 @@ for lane in "${lanes[@]}"; do
 	! owner_lane "$lane" \
 		|| die 2 "--lane $lane names a deploy, a release or DEV or PROD, which is the owner's, as a typed make of it is"
 	[ -n "$makefile" ] || die 2 "$given has no Makefile at $short, so $lane is no target"
-	printf '%s\n' "$makefile" | grep -q -E "^$lane:([^=]|$)" \
+	printf '%s\n' "$makefile" | grep -E "^$lane:([^=]|$)" >/dev/null \
 		|| die 2 "$lane is no target on its own line in the Makefile at $short"
 done
 
@@ -463,11 +463,11 @@ elif [ "$setup_named" -eq 1 ]; then
 		|| die 2 "--setup $setup names a deploy, a release or DEV or PROD, which is the owner's, as a typed make of it is"
 	case " ${lanes[*]} " in *" $setup "*) die 2 "--setup $setup is named as a lane too" ;; esac
 	[ -n "$makefile" ] || die 2 "$given has no Makefile at $short, so $setup is no target"
-	printf '%s\n' "$makefile" | grep -q -E "^$setup:([^=]|$)" \
+	printf '%s\n' "$makefile" | grep -E "^$setup:([^=]|$)" >/dev/null \
 		|| die 2 "$setup is no target on its own line in the Makefile at $short"
 elif [ "$make_lane" -eq 0 ]; then
 	setup_said="no setup, actionlint alone needs none"
-elif printf '%s\n' "$makefile" | grep -q -E '^setup:([^=]|$)'; then
+elif printf '%s\n' "$makefile" | grep -E '^setup:([^=]|$)' >/dev/null; then
 	setup=setup
 else
 	setup_said="no setup, the Makefile at $short has no setup target"
@@ -1017,7 +1017,7 @@ step="$(printf '%s\n' "$plain" \
 	| sed -n -E "s/^#([0-9]+) \[[^]]*\] RUN .*KDF-PREFLIGHT-END ($id|\\\$RUN_ID)\".*/\1/p" | tail -n 1)"
 [ -n "$step" ] || incomplete "the step that prints run $id's results is not in its log, docker exited $status"
 marks="$(printf '%s\n' "$plain" | grep -E "^#$step [0-9.]+ KDF-PREFLIGHT-(RESULT|SETUP|END|TAIL|SETUP-TAIL) $id( |$)")"
-printf '%s\n' "$marks" | grep -q -E "^#$step [0-9.]+ KDF-PREFLIGHT-END $id$" \
+printf '%s\n' "$marks" | grep -E "^#$step [0-9.]+ KDF-PREFLIGHT-END $id$" >/dev/null \
 	|| incomplete "no marker line of run $id ended its log, docker exited $status"
 declare -A results=()
 setup_lines=0 setup_status=""
@@ -1113,7 +1113,7 @@ if [ "$failed" -gt 0 ] || [ "$setup_red" -eq 1 ]; then
 				"defect to find, so the run failed and the pull request reports a failed pre-flight"
 		fi
 	fi
-	if grep -E 'npm\.pkg\.github\.com' "$log" | grep -q -E '(^|[^0-9.])(401|403)([^0-9.]|$)'; then
+	if grep -E 'npm\.pkg\.github\.com' "$log" | grep -E '(^|[^0-9.])(401|403)([^0-9.]|$)' >/dev/null; then
 		if [ "$visibility" = false ]; then
 			say "$named is public on GitHub, so nothing private is served, and a lane that needs a private npm package" \
 				"runs on the host, which the pull request reports so"

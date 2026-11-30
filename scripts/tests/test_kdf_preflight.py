@@ -1593,6 +1593,32 @@ def test_setup_names_another_target(rig: Rig) -> None:
     assert _setup_arg(rig) == "install" and "setup first, make install, then the lanes" in done.stdout
 
 
+# a Makefile's rest past any pipe's buffer, so a reader that stops at its first match leaves its writer on a closed pipe
+FILLER = "".join(f"# filler line {n}\n" for n in range(200000))
+
+
+def test_a_large_makefile_whose_targets_come_first_still_finds_them(rig: Rig) -> None:
+    """
+    The lane and setup checks read the Makefile through a pipe. Under pipefail a grep that stops at its first match
+    leaves the writer on a closed pipe, which fails the check whatever matched, so each grep reads the whole pipe. A
+    target found early is found, and a target the file lacks is still refused.
+    """
+    _commit(rig.repo, {"Makefile": "setup:\n\t@echo setup\n" + MAKEFILE + FILLER}, "a large Makefile")
+    done = _preflight(rig, "ci-lint")
+    assert done.returncode == 0, done.stderr
+    assert _setup_arg(rig) == "setup"
+    refused = _preflight(rig, "ci-lint", extra = ("--setup", "missing"))
+    assert refused.returncode == 2 and "missing is no target on its own line" in refused.stderr
+
+
+def test_the_pre_flight_reads_no_pipe_with_grep_q() -> None:
+    """
+    Every grep that reads a pipe reads it whole, its output thrown away, so no producer dies of a closed pipe. A grep
+    of a file may stop early, since no writer waits on it.
+    """
+    assert not re.search(r"\|\s*grep\s+-q", TOOL.read_text(encoding = "utf-8"))
+
+
 @pytest.mark.parametrize("lanes, extra, says", [
     (("ci-lint",), ("--setup", "install", "--no-setup"), "cannot both be given"),
     (("ci-lint",), ("--no-setup", "--setup", "install"), "cannot both be given"),
