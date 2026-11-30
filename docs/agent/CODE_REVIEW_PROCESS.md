@@ -116,12 +116,12 @@ ADR where a rule changes, as one pull request whose number it reports back. A me
 the machine's clone of the repo that owns it is brought forward, and bringing it forward updates the review tools that
 run from it, while a change to the guard reaches a session only once the owner installs it again with `install.sh`.
 The orchestrator brings the clone forward, between pins and never under an open one, so every reviewer of a pin
-reads one tree, and the supporting session does not. The orchestrator reads what was built from a handoff before the reviewed repo relies
-on it, the supporting session telling it the build's pull request once it merges, and the slice's log names the
-backlog item, then the pull request, where a register row would have stood. The supporting session never reviews, and
-never edits, commits, checks out or stashes anything in the reviewed repo's folder, and while the review runs, a
-design or build session started for one of its handoffs keeps the same limits, its plan's "Stop and ask" naming the
-open review. A review without one runs as before, the orchestrator does that work itself, between pins the same way,
+reads one tree, and the supporting session does not. The orchestrator reads what was built from a handoff before the
+reviewed repo relies on it, the supporting session telling it the build's pull request once it merges, and the slice's
+log names the backlog item, then the pull request, where a register row would have stood. The supporting session never
+reviews, and never edits, commits, checks out or stashes anything in the reviewed repo's folder, and while the review
+runs, a design or build session started for one of its handoffs keeps the same limits, its plan's "Stop and ask" naming
+the open review. A review without one runs as before, the orchestrator does that work itself, between pins the same way,
 and talks each item larger than its window through with the owner as this paragraph says. In a review that has one,
 the supporting session also drafts each slice's write ups, the briefs, the Sol dispatches with their page and
 bundles, the answer key, the retrospective and the pull request's body, each on the owner's yes in its own session,
@@ -342,8 +342,9 @@ watcher, build or dev server uses that tree, their evidence recorded in the log 
 mutant its brief names, through a runner that mutates a worktree of its own, and through an in place runner a single
 mutant by its id, in the foreground, never a whole lane and never in the background while it reads. It may also test
 a test's strength by an in memory variant in a probe file beside its report, which writes no tracked file. The
-launcher's snapshot at close, or `--collect` for Codex, fails any read that left a change behind, and one review of a
-folder is open at a time, so the next reader meets the pinned tree. After a run that was stopped or interrupted, the
+launcher's snapshot at close, or `--collect` for a local Codex read, fails any read that left a change in the tree, a
+cloud read's checkout never reaching it, and one review of a folder is open at a time, so the next reader meets the
+pinned tree. After a run that was stopped or interrupted, the
 orchestrator sees its processes ended and the tree restored to the pin before the next reader, and to the baseline
 before the next pin. Two runs that share a target worktree, a report path or a test database never run at once,
 cleanup and retries included.

@@ -457,9 +457,9 @@ if [ -n "$collect_branch" ]; then
 	# a missing branch, a transport failure and a login failure all fail the fetch, so git's own error says which. Never
 	# run beside another fetch in this clone, since both read FETCH_HEAD
 	if ! fetched="$(git -C "$repo" fetch --quiet origin "refs/heads/$collect_branch" 2>&1)"; then
-		# the user part and the query of every URL removed before it prints, since either can hold a token
-		printf '%s\n' "$fetched" \
-			| sed -E -e 's#(https?://)[^/[:space:]@]+@#\1***@#g' -e 's|(https?://[^[:space:]?]*)[?][^[:space:]]*|\1?***|g' >&2
+		# every URL removed whole before it prints, whatever its scheme or its case, since its user part or its query
+		# can hold a token
+		printf '%s\n' "$fetched" | sed -E "s#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]'\"]*#<url>#g" >&2
 		die 2 "could not fetch $collect_branch from origin, git's error is above"
 	fi
 	tip="$(git -C "$repo" rev-parse FETCH_HEAD)"
@@ -556,16 +556,20 @@ command -v node >/dev/null 2>&1 || die 5 "node is not on PATH, the guard is a No
 node "$here/check-wiring.js" --home "$home" --quiet >&2 || die 5 "the guard is not wired. Run node tools/claude-code/check-wiring.js and follow it."
 
 # A missing file diagnostic of the repo's own settings, read for this alone. Each PreToolUse command that runs the guard
-# names it by a quoted path, which must be a regular file on this machine. A path unquoted or behind a home or project
-# variable cannot be resolved here, so it is a warning and the permission test of the process is its check. A file
-# that exists and points at another guard passes, so this is no proof of the guard, the canaries below are. No
+# names it by a quoted path after node, which must be a regular file on this machine. A path unquoted or behind a home
+# or project variable cannot be resolved here, so it is a warning and the permission test of the process is its check.
+# A file that exists and points at another guard passes, so this is no proof of the guard, the canaries below are. No
 # setting's contents is printed and no command of it is run, and the repair is the owner's
 # shellcheck disable=SC2016 # the node program is single quoted on purpose
 (cd "$repo" && node -e '
 const fs = require("fs");
 const path = require("path");
+// an invocation of the guard, node and then a path in one pair of quotes that stands as a whole argument
+const INVOKED = /(?:^|[\s;&|(])node(?:\.exe)?\s+(["\x27])([^"\x27]*kdf-guard\.js)\1(?=$|[\s;|&)])/g;
 let stop = false;
 for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
+  const unresolved = () => process.stderr.write("kdf-review: warning, " + name + " names a guard by a path the"
+    + " launcher cannot resolve, unquoted or behind a variable, so the permission test is the check of it.\n");
   const file = path.join(process.cwd(), name);
   if (!fs.existsSync(file)) continue;
   let settings;
@@ -583,23 +587,26 @@ for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
       const command = hook && typeof hook.command === "string" ? hook.command : "";
       // the guard is a path that ends in kdf-guard.js, so a command that only names the guard in words is none
       if (!/kdf-guard\.js/.test(command)) continue;
-      // a path in one pair of quotes that stands as a whole argument, else no path the launcher can read
-      const quoted = /(^|\s)(["\x27])([^"\x27]*kdf-guard\.js)\2(?=$|[\s;|&)])/.exec(command);
-      const target = quoted ? quoted[3] : "";
-      // a variable, a home, a network share or a Git Bash drive is no path to look up, a lookup of a share reaching
-      // its server before claude starts, and so is any path the resolver makes a share of
-      const resolved = target ? path.resolve(process.cwd(), target) : "";
-      if (!target || /[$%~]/.test(target) || /^[\\/]{2}/.test(target.replace(/\\/g, "/"))
-        || /^\/[A-Za-z]\//.test(target) || /^[\\/]{2}/.test(resolved)) {
-        process.stderr.write("kdf-review: warning, " + name + " names a guard by a path the launcher cannot resolve,"
-          + " unquoted or behind a variable, so the permission test is the check of it.\n");
-        continue;
-      }
-      let regular = false;
-      try { regular = fs.statSync(resolved).isFile(); } catch (err) { regular = false; }
-      if (!regular) {
-        process.stderr.write("kdf-review: " + name + " names a guard file that is not a file on this machine.\n");
-        stop = true;
+      // every invocation is read, so a message that quotes the file name is none and a second guard is never hidden
+      // behind the first, and a command with none the launcher can read is a warning
+      const calls = [...command.matchAll(INVOKED)];
+      if (!calls.length) unresolved();
+      for (const call of calls) {
+        const target = call[2];
+        // a variable, a home, a network share or a Git Bash drive is no path to look up, a lookup of a share
+        // reaching its server before claude starts, and so is any path the resolver makes a share of
+        const resolved = path.resolve(process.cwd(), target);
+        if (/[$%~]/.test(target) || /^[\\/]{2}/.test(target.replace(/\\/g, "/"))
+          || /^\/[A-Za-z]\//.test(target) || /^[\\/]{2}/.test(resolved)) {
+          unresolved();
+          continue;
+        }
+        let regular = false;
+        try { regular = fs.statSync(resolved).isFile(); } catch (err) { regular = false; }
+        if (!regular) {
+          process.stderr.write("kdf-review: " + name + " names a guard file that is not a file on this machine.\n");
+          stop = true;
+        }
       }
     }
   }
@@ -610,21 +617,24 @@ process.exit(stop ? 5 : 0);
 # The canaries, each call built by node in the reviewer's launch environment, the repo its working folder and its
 # project, as Claude Code hands a hook a reviewer's call, and without the owner's self edit switch. Two calls the
 # installed guard must refuse and one it must allow, so a guard that refuses everything is caught as surely as one
-# that allows everything
+# that allows everything. An exit of 0 that asks the owner or denies is no allow, by the guard's own protocol, and an
+# unattended reviewer cannot answer an ask, so it reads as 3
 CANARY_JS='
 const { spawnSync } = require("child_process");
 const [guard, command] = process.argv.slice(1);
 const call = JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: process.cwd() });
 const env = Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: process.cwd() });
-const done = spawnSync(process.execPath, [guard], { input: call, env, stdio: ["pipe", "ignore", "ignore"] });
-process.exit(done.status === null ? 1 : done.status);
+const done = spawnSync(process.execPath, [guard], { input: call, env, stdio: ["pipe", "pipe", "ignore"] });
+const decided = /"permissionDecision"\s*:\s*"(ask|deny)"/.test(String(done.stdout || ""));
+process.exit(done.status === null ? 1 : done.status === 0 && decided ? 3 : done.status);
 '
 canary() {
 	local want=$1 role=$2 command=$3 got
 	(cd "$repo" && env -u KDF_GUARD_ALLOW_SELF_EDIT KDF_ROLE="$role" node -e "$CANARY_JS" \
 		"$home/.claude/hooks/kdf-guard.js" "$command") </dev/null >/dev/null 2>&1
 	got=$?
-	[ "$got" -eq "$want" ] || die 5 "the installed guard failed its canary, '$command' as '${role:-owner}' exited $got, wanted $want"
+	[ "$got" -eq "$want" ] || die 5 "the installed guard failed its canary, '$command' as '${role:-owner}' exited" \
+		"$got, wanted $want, 3 being an exit of 0 that asks the owner or denies"
 }
 # a force push, which the guard refuses in every repo, the context repo's own push to main among them
 canary 2 reviewer "git add ."

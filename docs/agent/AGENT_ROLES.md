@@ -162,8 +162,8 @@ orchestrator reads it before the reviewed repo relies on it. A merged fix reache
 clone of the repo that owns it is brought forward, and bringing it forward updates the review tools that run from it,
 while a change to the guard reaches a session only once the owner installs it again with `install.sh`. The
 orchestrator brings the clone forward, between pins and never under an open one, and the supporting session does not.
-In a review that has one, the supporting session also drafts each slice's write ups, the briefs, the Sol dispatches
-with their page and bundles, the answer key, the retrospective and the pull request's body, each on the owner's yes in its
+In a review that has one, the supporting session also drafts each slice's write ups, the briefs, the Sol dispatches with
+their page and bundles, the answer key, the retrospective and the pull request's body, each on the owner's yes in its
 own session, from the orchestrator's handoff and the slice's log, and writes each draft into the workspace's temp
 folder, never into the reviewed repo's folder. It never reviews, and never edits, commits, checks out or stashes
 anything in the reviewed repo's folder, which is the orchestrator's for the whole review. Its workers keep these

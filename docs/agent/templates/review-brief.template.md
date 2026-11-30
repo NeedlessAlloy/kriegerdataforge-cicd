@@ -141,8 +141,8 @@ before and after it, and stop if they differ. You may also test a test's strengt
 file beside your report. Custom probe code goes in a file beside your report, with its command and what it may
 change, while the repo's tests, git, Docker and loopback commands run directly. In the cloud, where your one commit
 holds your report alone, write each probe's file name and contents in your report instead, and the orchestrator reads
-each before it runs it. You may not run {make ci, make bump, an install, anything that rewrites a tracked file}, and
-you create nothing in the tree but your report, any scratch note and any probe file, all in this brief's folder,
+each before it runs it. You may not run {make ci, make bump, an install, anything else that rewrites a tracked file},
+and you create nothing in the tree but your report, any scratch note and any probe file, all in this brief's folder,
 `{step folder}`.
 
 **The live stack.** {How the running stack is reached, its URLs on `localhost` and its container names, what to probe

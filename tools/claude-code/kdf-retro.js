@@ -126,16 +126,18 @@ const READ_AS = {
 // check by its id.
 function kind(verdict) {
   const v = verdict.replace(/^[\s*_]+/, '').toLowerCase();
-  // the word ends where a letter does not follow, so a closing mark, __Agreed__ or **Agreed**, still reads as one
-  if (/^acted on(?![a-z])/.test(v)) return 'question';
-  if (/^(agreed in part|agreed|deferred)(?![a-z])/.test(v)) return 'agreed';
-  if (/^(declined|measured false)(?![a-z])/.test(v)) return 'declined';
+  // the word ends where no letter or digit follows, so a closing mark, __Agreed__ or **Agreed**, still reads as one
+  // and Agreed2 does not
+  if (/^acted on(?![a-z0-9])/.test(v)) return 'question';
+  if (/^(agreed in part|agreed|deferred)(?![a-z0-9])/.test(v)) return 'agreed';
+  if (/^(declined|measured false)(?![a-z0-9])/.test(v)) return 'declined';
   return 'other';
 }
 
-// A severity by its letter, P, M, L or E, read through the marks a verdict is read through, else unknown
+// A severity by its letter, P, M, L or E, read through the marks a verdict is read through and ended as a verdict's
+// word is, so P2 is unknown
 const severity = (sev) => {
-  const m = /^([PMLE])(?![a-z])/i.exec(sev.replace(/^[\s*_]+/, ''));
+  const m = /^([PMLE])(?![a-z0-9])/i.exec(sev.replace(/^[\s*_]+/, ''));
   return m ? m[1].toUpperCase() : 'unknown';
 };
 

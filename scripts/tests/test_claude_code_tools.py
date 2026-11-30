@@ -209,6 +209,7 @@ process.exit(done.status === null ? 1 : done.status);
 STUB = """#!/usr/bin/env bash
 echo "role=${KDF_ROLE:-} selfedit=${KDF_GUARD_ALLOW_SELF_EDIT:-unset}" >> "$STUB_LOG"
 echo "args=$*" >> "$STUB_LOG"
+printf 'arg=%s\\n' "$@" >> "$STUB_LOG"
 echo "pwd=$(pwd)" >> "$STUB_LOG"
 echo "app=$(head -n 1 src/app.py 2>/dev/null)" >> "$STUB_LOG"
 echo "saw=$(ls docs/reviews | tr '\\n' ' ')" >> "$STUB_LOG"
@@ -1824,18 +1825,7 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
         assert words in skills, f"skills.md lost {words!r}"
 
 
-# A code span that the brief tool's cites command reads as a cite, kdf-brief.js's own grammar, so a synced page never
-# cites a file a product repo lacks and stops that repo's first pin. An address with its port is no cite
-KIT_CITE = re.compile(r"^(?:\./)?([\w./-]+):(\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*)$")
-KIT_HOST = re.compile(
-    r"^(localhost|\d+(\.\d+){3}|[\w-]+(\.[\w-]+)*"
-    r"\.(com|org|net|io|dev|app|ai|co|us|uk|eu|de|local|internal|test|example|invalid|cloud))$",
-    re.IGNORECASE,
-)
-KIT_SPAN = re.compile(r"(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)")
-
-
-def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
+def test_the_whole_process_review_s_members_are_in_the_kit(tmp_path: Path) -> None:
     """
     The owner approved the review process reviewed whole (D-116), each change in the words of its approved member. A
     worker inventories the rules no mutant row proves and a break is written for each within an hour, a worker lists
@@ -1942,7 +1932,9 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
     assert "names a narrow second read" not in log
     assert "says what it covered and what it left" in key
     assert "A question the owner acted on opens its verdict with Acted on" in key
-    retro_words = ("| Built in |", "compares like fields", "the escape rows by severity", "the owner's improvement ledger")
+    retro_words = (
+        "| Built in |", "compares like fields", "the escape rows by severity", "the owner's improvement ledger",
+    )
     for words in retro_words:
         assert words in retro, f"the retrospective template lost {words!r}"
     assert "| The step that removes it | Who owns it |" in text("review-plan.template.md")
@@ -1952,31 +1944,34 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
     bug = text("bug-report.template.md")
     assert "- **Status.**" in bug and "| Found |" not in bug
 
-    # no kit page cites a file, by the brief tool's grammar, so the label file:line and an address with its port stay
-    # every file name cicd tracks, a basename a synced repo may hold too, and each page read as the brief tool reads
-    # it, its quote markers taken off so a span wrapped across a quoted line is read whole
+    # no kit page cites a file, read by the brief tool's own cites command so the test and the tool never differ, the
+    # label file:line and an address with its port staying. The pages as they stand sit in a repo that tracks every
+    # path cicd tracks, each other file empty, so a cite of a name a synced repo may hold is read as the tool reads it
+    root   = TOOLS.parents[1]
     listed = subprocess.run(
-        ["git", "-C", str(TOOLS.parents[1]), "ls-files"],
+        ["git", "-C", str(root), "ls-files", "-z"],
         capture_output = True,
         text = True,
         check = True,
     )
-    known = {Path(name).name for name in listed.stdout.split()}
-    cites = []
-    for page in sorted(KIT.rglob("*.md")):
-        lines  = page.read_text(encoding = "utf-8").splitlines()
-        text   = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in lines)
-        # a span never crosses a blank line, where the brief tool starts a new block
-        spans  = [span for block in re.split(r"\n\s*\n", text) for span in KIT_SPAN.finditer(block)]
-        for span in spans:
-            match = KIT_CITE.match(" ".join(span.group(2).split()))
-            if not match:
-                continue
-            cited = match.group(1)
-            named = bool(re.search(r"\.[A-Za-z][A-Za-z0-9]*$", cited)) and not KIT_HOST.match(cited)
-            if "/" in cited or named or cited in known:
-                cites.append(f"{page.relative_to(KIT)}: {span.group(0)}")
-    assert not cites, f"a kit page cites a file a synced repo may lack, {cites}"
+    pages  = sorted(page.relative_to(root).as_posix() for page in KIT.rglob("*.md"))
+    copy   = tmp_path / "kit-cites"
+    for name in {*filter(None, listed.stdout.split("\0")), *pages}:
+        target = copy / name
+        target.parent.mkdir(parents = True, exist_ok = True)
+        target.write_bytes((root / name).read_bytes() if name in pages else b"")
+    _git(copy, "init", "-q")
+    _git(copy, "add", "-A")
+    _git(copy, "-c", "user.name=kit", "-c", "user.email=kit@example.invalid", "commit", "-q", "-m", "the kit")
+    done   = subprocess.run(
+        [str(NODE), str(TOOLS / "kdf-brief.js"), "cites", "--repo", str(copy), "--pin", "HEAD", *pages],
+        capture_output = True,
+        text = True,
+    )
+    said   = done.stdout + done.stderr
+    assert done.returncode == 0, said
+    assert f"0 cites listed from {len(pages)} docs at " in said, said
+    assert ", 0 flagged, 0 of another repository, 0 with no file" in said, said
 
 
 def test_a_worker_keeps_its_session_s_role_and_never_reads_as_a_reviewer() -> None:
@@ -2453,6 +2448,33 @@ def test_a_guard_that_refuses_everything_is_caught_by_the_allowed_canary(rig: Ri
     assert not (_hold(rig) / "open").exists()
 
 
+# a stand in for the installed guard that refuses git add and git push and asks the owner about every other call, an
+# exit of 0 that is no allow by the guard's own protocol
+ASKING_GUARD = r"""
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; });
+process.stdin.on('end', () => {
+  if (/^git (add|push)/.test(JSON.parse(input).tool_input.command)) process.exit(2);
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'a test' }
+  }));
+  process.exit(0);
+});
+"""
+
+
+def test_a_guard_that_asks_about_the_allowed_canary_is_caught(rig: Rig) -> None:
+    """
+    A copy that refuses both calls and asks the owner about the reviewer's git status exits 0, and an unattended
+    reviewer cannot answer an ask, so the allowed canary reads the decision as well as the exit and nothing starts.
+    """
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text(ASKING_GUARD, encoding = "utf-8")
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert "canary" in done.stderr and "git status --short" in done.stderr
+    assert not rig.log.exists()
+
+
 def test_a_guard_that_cannot_run_is_caught_by_the_canaries(rig: Rig) -> None:
     """
     An installed copy that is present and that node cannot run fails every canary, and nothing starts.
@@ -2533,7 +2555,8 @@ def test_a_repo_settings_file_that_cannot_be_parsed_stops_the_launch(rig: Rig, n
 def test_a_guard_file_the_repo_settings_name_must_be_a_file_on_this_machine(rig: Rig) -> None:
     """
     An entry that names a path the launcher can resolve, a missing file or a folder, is exit 5 naming the settings file
-    and never the path, so no review runs under a guard that is not there.
+    and never the path, so no review runs under a guard that is not there. Every invocation in a command is read, so a
+    missing guard is never hidden behind one that is there.
     """
     missing = rig.tmp / "elsewhere" / "kdf-guard.js"
     _repo_settings(rig, "settings.json", _hook_settings(f'node "{missing.as_posix()}" || exit 2'))
@@ -2546,6 +2569,9 @@ def test_a_guard_file_the_repo_settings_name_must_be_a_file_on_this_machine(rig:
     _repo_settings(rig, "settings.json", _hook_settings(f'node "{folder.as_posix()}" || exit 2'))
     assert _launch(rig).returncode == 5
     _repo_settings(rig, "settings.json", _hook_settings(f"node '{missing.as_posix()}' || exit 2"))
+    assert _launch(rig).returncode == 5
+    guard = rig.home / ".claude" / "hooks" / "kdf-guard.js"
+    _repo_settings(rig, "settings.json", _hook_settings(f'node "{guard.as_posix()}" && node "{missing.as_posix()}"'))
     assert _launch(rig).returncode == 5
     assert not rig.log.exists()
 
@@ -2579,7 +2605,8 @@ def test_a_guard_path_the_launcher_cannot_resolve_is_a_warning(rig: Rig, command
 def test_a_guard_file_on_this_machine_passes_the_diagnostic(rig: Rig) -> None:
     """
     An entry that quotes the installed guard's own path passes with no word about the settings file, and so does a
-    hook that only names the guard in words, which is no path to the guard.
+    hook that only names the guard in words, which is no path to the guard. A message that quotes the guard's file name
+    is no invocation of it, so it never stops a review.
     """
     guard = rig.home / ".claude" / "hooks" / "kdf-guard.js"
     _repo_settings(rig, "settings.local.json", _hook_settings(f'node "{guard.as_posix()}" || exit 2'))
@@ -2592,6 +2619,11 @@ def test_a_guard_file_on_this_machine_passes_the_diagnostic(rig: Rig) -> None:
     words = _launch(rig)
     assert words.returncode == 0, words.stdout + words.stderr
     assert ".claude/settings.json" not in words.stderr
+    _repo_settings(rig, "settings.json", _hook_settings("printf '%s' 'See \"kdf-guard.js\" for details'"))
+    (rig.repo / "docs" / "reviews" / "REPORT.md").unlink()
+    (rig.repo / "docs" / "reviews" / "REPORT.usage.json").unlink()
+    prose = _launch(rig)
+    assert prose.returncode == 0, prose.stdout + prose.stderr
 
 
 def _launcher_copy(rig: Rig, *more: str, reference: bool = True) -> Path:
@@ -2616,12 +2648,16 @@ def test_the_reviewer_starts_with_its_subagent_and_resource_tools_denied(rig: Ri
     and the launcher's reference list holds the built in tools a reviewer is offered, none of those.
     """
     assert _launch(rig).returncode == 0
-    args   = next(line for line in rig.log.read_text(encoding = "utf-8").splitlines() if line.startswith("args="))
+    lines  = rig.log.read_text(encoding = "utf-8").splitlines()
+    args   = next(line for line in lines if line.startswith("args="))
     prompt = (
         "Read docs/reviews/BRIEF.md and run the review, write your report to docs/reviews/REPORT.md, edit nothing else."
     )
     denied = " ".join(DENIED_TOOLS)
     assert args == f"args=-p {prompt} --output-format stream-json --verbose --disallowedTools {denied}"
+    # each argument apart, so a deny passed as one string of names is told from four names
+    each   = [line.removeprefix("arg=") for line in lines if line.startswith("arg=")]
+    assert each == ["-p", prompt, "--output-format", "stream-json", "--verbose", "--disallowedTools", *DENIED_TOOLS]
     lines  = (TOOLS / "kdf-review-tools.txt").read_text(encoding = "utf-8").splitlines()
     names  = tuple(line.strip() for line in lines if line.strip() and not line.startswith("#"))
     assert names == REVIEWER_TOOLS
@@ -2780,6 +2816,15 @@ def test_a_collect_that_cannot_fetch_says_why_and_writes_nothing(rig: Rig) -> No
     queried = _collect_branch(rig, "codex/none")
     assert queried.returncode == 2 and "could not fetch" in queried.stderr
     assert "a-query-value" not in queried.stderr
+    # a scheme in capitals, and one that is not http, are read alike, every URL removed whole
+    for url, value in (
+        ("HTTPS://127.0.0.1:99999/x.git?access_token=an-upper-value", "an-upper-value"),
+        ("ftp://127.0.0.1:99999/x.git?access_token=an-ftp-value", "an-ftp-value"),
+    ):
+        _git(rig.repo, "remote", "set-url", "origin", url)
+        other = _collect_branch(rig, "codex/none")
+        assert other.returncode == 2 and "could not fetch" in other.stderr
+        assert value not in other.stderr
 
 
 def _hold(rig: Rig) -> Path:
@@ -4036,20 +4081,22 @@ def test_a_verdict_is_read_through_its_bold_marks_and_by_its_whole_first_word(tm
         _later("EX-S1-FIN-11", "L", "Maybe later"),
         _later("EX-S1-FIN-12", "L", "__Agreed__ by the owner"),
         _later("EX-S1-FIN-13", "", "__Acted on__, the bound"),
+        _later("EX-S1-FIN-14", "L", "Agreed2"),
     )
     done = _retro_tool(_key_with(tmp_path, *rows))
     assert done.returncode == 0, done.stderr
-    # FIN-1 agreed in part, four more agreed, two declined, two to check and one question
-    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["10", "5", "2", "3"]
+    # FIN-1 agreed in part, four more agreed, two declined, three to check and one question
+    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["11", "5", "2", "4"]
     check = done.stdout[done.stdout.index("## Verdicts to check"):]
     assert "| EX-S1-FIN-10 | Agreedish |" in check
     assert "| EX-S1-FIN-11 | Maybe later |" in check
+    assert "| EX-S1-FIN-14 | Agreed2 |" in check
     placed_ids = (
         "EX-S1-FIN-5", "EX-S1-FIN-6", "EX-S1-FIN-7", "EX-S1-FIN-8", "EX-S1-FIN-9", "EX-S1-FIN-12", "EX-S1-FIN-13",
     )
     for placed in placed_ids:
         assert f"| {placed} |" not in check
-    assert "2 verdict(s) the tool could not place, counted under Other." in check
+    assert "3 verdict(s) the tool could not place, counted under Other." in check
 
 
 def test_the_escape_rows_print_by_severity_with_an_unknown_bucket(tmp_path: Path) -> None:
@@ -4065,13 +4112,14 @@ def test_the_escape_rows_print_by_severity_with_an_unknown_bucket(tmp_path: Path
         _later("EX-S1-FIN-C5", "M", "Agreed, the same defect as EX-S1-FIN-6", source = "Step 5 final, Codex"),
         _later("EX-S1-FIN-6", "M", "Agreed, the same defect as EX-S1-FIN-C5"),
         _later("EX-S1-FIN-7", "__M__", "__Agreed__"),
+        _later("EX-S1-FIN-8", "P2", "Agreed"),
     )
     done  = _retro_tool(_key_with(tmp_path, *rows))
     assert done.returncode == 0, done.stderr
     table = done.stdout[done.stdout.index("## Escape rows by severity"):]
     assert "| P | M | L | E | Unknown | All |" in table
-    # a severity marked with underscores is read through them, as its verdict is
-    assert "| 1 | 3 | 0 | 1 | 1 | 6 |" in table
+    # a severity marked with underscores is read through them, as its verdict is, and a letter a digit follows is none
+    assert "| 1 | 3 | 0 | 1 | 2 | 7 |" in table
     assert "counted in rows of the answer key" in table
 
 
