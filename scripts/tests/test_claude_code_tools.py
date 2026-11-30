@@ -1849,6 +1849,7 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
         "a hook that times out lets the call through",
         "for that diagnostic alone",
         "with Claude Code's subagent tool denied",
+        "the tools that read a connected server's resources refused, since a reviewer uses no connector",
         "bringing it forward updates the review tools that run from it",
         "where the repo's published environment is shown to run the suites the brief names",
         "A consumer's clone is a repo of its own",
@@ -1875,7 +1876,8 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
     role  = brief[brief.index("**Your role.**"):brief.index("**Context.**")]
     assert "Start no subagent, since a read is one session of the one model your report names." in role
     for words in (
-        "the launcher starts a reviewer with Claude Code's subagent tool denied",
+        "The launcher starts a reviewer with Claude Code's subagent tool denied, and since a reviewer uses no connector,",
+        "it refuses a reviewer the tools that read a connected server's resources too.",
         "A reviewer the launcher did not start is held by these words until the guard refuses the tool itself",
         "bringing it forward updates the review tools that run from it",
         "through an in place runner a single mutant by its id, in the foreground",

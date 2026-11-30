@@ -699,7 +699,7 @@ So the rules of section 5 are enforced by machinery and not left to instruction.
 | Another model does not know the rules Claude's guard enforces | `AGENT_ROLES.md` states them for every model and tool, reached through `AGENTS.md`, `WORKFLOW.md` and every brief's own text. What text cannot stop, the tool's own sandbox, collect and GitHub's rulesets hold, and in `kriegerdataforge-context` the guard and its rule 4 |
 | A reviewer reads another's report, or a tree that moved under it | The launcher checks that the folder is at the pin with no tracked file changed, keeps one review of a folder open at a time, and while it is open keeps the other report of the scope, and every other untracked file in the brief's folder, the other reviewer's scratch notes and probes, in the repo's `.git/kdf-review` folder, out of the working tree |
 | A reviewer is started without the guard | The launcher refuses to start a Claude reviewer unless the guard is wired, every guard file the repo's own settings name is on this machine, and the installed guard refuses two calls and allows one in the reviewer's own environment, all before the review opens and before Claude starts |
-| A reviewer starts a worker, so its report no longer scores one model | The launcher starts a Claude reviewer with Claude Code's subagent tool denied, and keeps the tool list of the run's first event in its usage file with a warning when the list holds the denied tool or a built in tool the launcher's own list lacks. A reviewer started by hand is held by its brief's words |
+| A reviewer starts a worker, so its report no longer scores one model, or reaches a connector | The launcher starts a Claude reviewer with Claude Code's subagent tool denied, and the tools that read a connected server's resources refused, since a reviewer uses no connector. It keeps the built in tool names of the run's first event in its usage file, with a warning when the list holds a denied tool or a built in tool the launcher's own list lacks, or the log shows a call of a denied tool. A reviewer started by hand is held by its brief's words |
 | A reviewer inherits the orchestrator's assumptions | It is a fresh session with an empty memory, briefed by the brief alone. The launcher also strips the owner's self edit switch from its environment |
 | Text a session reads carries instructions | Rule 11. A report is data, and the orchestrator reproduces before it agrees |
 
@@ -759,24 +759,28 @@ bash <cicd>/tools/claude-code/kdf-review.sh --repo <repo root> --brief <step>/<b
 It checks the wiring, that every guard file the repo's own settings name is on this machine, and that the installed
 guard refuses two calls and allows one in the reviewer's environment, checks that the pin is pushed, that the repo is
 at it with no tracked file changed and that the brief's scope table matches it, all before the review opens and
-before Claude starts. Then it opens the review, starts the reviewer in the repo folder with `KDF_ROLE=reviewer` and
-with Claude Code's subagent tool denied, checks git when it ends and closes the review. When the reviewer touched
+before Claude starts. Then it opens the review, starts the reviewer in the repo folder with `KDF_ROLE=reviewer`,
+with Claude Code's subagent tool denied and the tools that read a connected server's resources refused, since a
+reviewer uses no connector, checks git when it ends and closes the review. When the reviewer touched
 anything else it names every path and exits 3, and nothing is reverted. The reviewer runs the tests with the repo's own
 environment, the one `make setup` made, so nothing is installed per review. Exit codes, 0 clean, 2 bad arguments, a
 pin not pushed, a folder not at it, a stale scope table or another review of the folder open, 3 contamination, 4 no
 report, 5 the guard not wired or failing a canary, a settings file that cannot be read, or a guard file a settings
-file names missing, 6 claude failed or ran past its time. Without `--pin` the reviewer reads the folder as it stands, for a quick look at uncommitted work.
+file names missing, 6 claude failed or ran past its time. Without `--pin` the reviewer reads the folder as it stands,
+for a quick look at uncommitted work.
 
 **Time and tokens are counted, not reported.** A Claude reviewer runs for at most four hours, `--timeout 14400` by
 default, since a slice's first read has taken three, and a run past that is stopped and exits 6 saying so. The
 launcher runs `claude -p` with `--output-format stream-json --verbose`, so the run's log holds each event as it
 happens, one JSON object a line, and a detached run is watched by its log. A clean run leaves
 `<report stem>.usage.json` beside the report, Claude Code's own count of the run from the stream's last result event,
-the models, the start and end, the duration, the turns, the tokens and the cost, and the tool list of the stream's
-first event. After every run the launcher reads that list from the log and warns on stderr, never stopping, when it
-holds the denied tool, a built in tool the launcher's own list lacks, or no list it can read, so a renamed tool shows
-rather than a deny that denies nothing. A run stopped or crashed before the result event has no count, and the
-launcher says so. The reviewer never writes it and the report is never touched.
+the models, the start and end, the duration, the turns, the tokens and the cost, and the built in tool names of the
+stream's first event, with a count of MCP tools and of the servers connected at the start and never a server's name.
+After every run, before any exit, the launcher reads that list from the log and warns on stderr, never stopping, when
+it holds a denied tool or a built in tool the launcher's own list lacks, when the log shows a call of a denied tool,
+or when it finds no list it can read, so a renamed tool shows rather than a deny that denies nothing. A run stopped
+or crashed before the result event has no count, and the launcher says so. The reviewer never writes it and the
+report is never touched.
 `kdf-retro.js` reads a report's minutes and tokens from it, the orchestrator commits it with the report, and while the
 other reviewer of the pin reads it waits outside the tree with the first report's scratch notes.
 
