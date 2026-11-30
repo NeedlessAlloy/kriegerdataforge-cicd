@@ -44,7 +44,9 @@ report it to me (the fix lands in `cicd/kit/common/`). Don't patch it here.
 consequences.
 
 **For `kriegerdataforge-cicd` specifically. What to prioritize (from the ecosystem doc assessment):**
-Follow the existing design note + paired impl LOG + ADR (D-NNN) convention and the kit templates in docs/agent/templates/. Force cross repo blast radius, consumer-coordination/breaking-change ordering, and fail-closed/least-privilege/tenant-agnostic analysis.
+Follow the existing design note + ADR (D-NNN) convention and the kit templates in docs/agent/templates/, the work's
+log kept in the ecosystem's private context as the output above says. Force cross repo blast radius,
+consumer-coordination/breaking-change ordering, and fail-closed/least-privilege/tenant-agnostic analysis.
 
 **Accuracy discipline.** Document what the code ACTUALLY does today, verified by reading the real
 files. Never what you assume or what an older doc/comment claims. Cite `file:line`. Distinguish

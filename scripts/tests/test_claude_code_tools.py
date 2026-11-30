@@ -2993,9 +2993,8 @@ def _names(folder: Path) -> list[str]:
 def test_the_first_reviewer_s_notes_wait_outside_the_tree_with_its_report(rig: Rig) -> None:
     """
     A brief lets a reviewer keep scratch notes beside its report, and they say what it found as plainly as the report
-    does. A review of the SDK left three probes there and the orchestrator moved them out by hand. Every other
-    untracked file in the brief's folder waits with the report and comes back with it, byte for byte, the launcher's
-    count of the run among them.
+    does. Every other untracked file in the brief's folder waits with the report and comes back with it, byte for
+    byte, the launcher's count of the run among them.
     """
     archive = rig.repo / "docs" / "reviews"
     first   = _launch(rig, "--pin", "HEAD", "--codex-report", "docs/reviews/CODEX.md", mode = "scratch")
@@ -3376,8 +3375,9 @@ def test_collect_warns_when_a_codex_report_gives_its_time_without_the_clock(
     warned: bool,
 ) -> None:
     """
-    Seven of the kdf-sdk's first twelve reports gave minutes no tool could read. A collect of a report the launcher did
-    not start warns when its Time spent line holds no two clock times, and is quiet when it holds them, whatever label.
+    Minutes given in words, as an estimate or folded into another line are minutes no tool can read. A collect of a
+    report the launcher did not start warns when its Time spent line holds no two clock times, and is quiet when it
+    holds them, whatever label.
     """
     assert _prepare(rig).returncode == 0
     (rig.repo / "docs" / "reviews" / "CODEX.md").write_text(
@@ -4101,8 +4101,8 @@ def test_the_retro_tool_reads_a_stated_duration_marked_and_leaves_words_unknown(
 )
 def test_the_retro_tool_clocks_the_ways_reports_wrote_their_time(tmp_path: Path, line: str, expected: str) -> None:
     """
-    The kdf-sdk's first slice wrote its times seven ways, and five of its twelve reports printed unknown minutes. Two
-    clock times joined by "to" or a dash are clocked without From, a bare end after a dated start is that day's, a
+    Reports write their times in many ways, and one the tool cannot clock prints unknown minutes. Two clock times
+    joined by "to" or a dash are clocked without From, a bare end after a dated start is that day's, a
     label closed by a colon or shared with another, "Time/reviewer", is read, and a duration in digits stays stated.
     """
     slice_ = tmp_path / "s1-example"

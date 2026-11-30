@@ -14,7 +14,8 @@ from a clone of this repo.
 | `guard-cases.json` | The table the guard is held to, one case per tool call with its role and whether it is allowed, refused or asked. Every rule change adds cases |
 | `kdf-review.sh` | Starts one fresh Claude reviewer with the reviewer role in the repo folder itself, for at most four hours by default, or opens and closes the folder for Codex, checking first that the pin is pushed, the folder is at it and the brief's counts match it. Compares git before and after and fails the review if the reviewer changed anything but a new file under `docs/reviews`, the review archive. A Claude run's log is claude's stream, one JSON event a line as the run goes, so a detached run is watched by its log, and after a clean run the launcher writes Claude Code's own count of it beside the report, `<report stem>.usage.json`, from the stream's last result event. Brings a report Codex wrote in the cloud in from its branch, and warns when a report it did not start lacks its time or usage line |
 | `kdf-brief.js` | Read only. The facts a brief states, measured at the pin, the commit line and the scope table's line counts, a check of a written brief's table and of every commit hash it names, and every `file:line` cite of the living docs beside the lines it names |
-| `kdf-retro.js` | Read only. The numbers a slice's retrospective starts from, counted from its answer key, the launcher's counts beside its reports or else their headers, and its Sol rounds, the escapes first, then the later pin calls that name no pin |
+| `kdf-review-tools.txt` | The built in tools a reviewer the launcher starts is offered, one name a line, which the launcher reads after every run to warn of a tool added or renamed |
+| `kdf-retro.js` | Read only. The numbers a slice's retrospective starts from, counted from its answer key, the launcher's counts beside its reports or else their headers, and its Sol rounds, the escapes and their rows by severity, the later pin calls that name no pin, and the verdicts it cannot place |
 | `kdf-ask-codex.sh` | Asks Codex for a read only review of a change, a plan or a decision, the one way every session does (D-052, D-053). Gives Codex a detached worktree of a commit, or a throwaway repo of a folder of patches with no secret file, link or token in it, sets the session's question in the standard frame, runs Codex with the verified flags and archives its answer in the workspace's `codex-archive`, never in a repo or in `temp` (D-069). Refuses a reviewer, and fails when Codex changed its folder or wrote no answer |
 | `kdf-preflight.sh` | Runs a repo's CI lanes on Linux in a container, the one way a session runs a Linux pre-flight (D-072). Exports a commit as an LF tar, builds the image in `preflight/` with `docker build` alone and options on the guard's list, and reads each lane's result and setup's from marker lines a last step prints. Runs the repo's `setup` first, and serves the owner's private Python packages through bare git mirrors this machine's git fetches, only for a repo GitHub calls private (D-078). Refuses a docker pointed at another machine, a dirty tree with no `--at`, a tracked secret file, an owner only lane and a pin off CI's allowlist |
 | `preflight/` | The pre-flight's image, `Dockerfile`, Python 3.14.7 slim by digest with git, make, ShellCheck, curl, Node and actionlint, and `lanes.sh`, which runs setup and the lanes inside it |
@@ -25,8 +26,8 @@ from a clone of this repo.
 | `install.sh` | Stages the guard in `~/.claude/hooks/`, smoke tests the staged copy, then puts it in place and keeps the previous one, copies `kdf-compact.js`, and prints the settings block. It edits no settings and refuses to run inside a Claude Code session |
 
 `../codex-cloud/kdf-codex-install.sh` and `../codex-cloud/kdf-codex-start-skill.md` are not run here. The owner pastes
-them into a repo's Codex cloud environment as its Install script and Start skill, on trial for the kdf-sdk's S2 (ADRs
-D-039 and D-048), and the process's section 11 says how.
+them into a repo's Codex cloud environment as its Install script and Start skill, for a repo whose published
+environment is shown to run the suites a brief names (ADRs D-039 and D-048), and the process's section 11 says how.
 
 ## Set up a machine
 
@@ -221,9 +222,9 @@ The role comes from the environment the session was started in, so it works in a
 cd <workspace>/<repo>
 KDF_ROLE=reviewer claude rc --spawn=same-dir      # sessions opened from a phone
 bash <workspace>/kriegerdataforge-cicd/tools/claude-code/kdf-review.sh --repo . \
-     --brief docs/reviews/2026-09-28-sdk/s1-foundation/step-2-review/SDK_REVIEW_S1_PROMPT.md \
-     --report docs/reviews/2026-09-28-sdk/s1-foundation/step-2-review/SDK_REVIEW_S1_REPORT.md \
-     --codex-report docs/reviews/2026-09-28-sdk/s1-foundation/step-2-review/SDK_REVIEW_S1_CODEX_REPORT.md \
+     --brief docs/reviews/2026-01-12-ledger/s1-foundation/step-2-review/LDG_REVIEW_S1_PROMPT.md \
+     --report docs/reviews/2026-01-12-ledger/s1-foundation/step-2-review/LDG_REVIEW_S1_REPORT.md \
+     --codex-report docs/reviews/2026-01-12-ledger/s1-foundation/step-2-review/LDG_REVIEW_S1_CODEX_REPORT.md \
      --pin <pin> --model <model> --effort max
 ```
 
@@ -237,14 +238,24 @@ test from the process, section 10, in the first session it opens.
 
 ## The launcher
 
-`kdf-review.sh` checks its arguments, refuses to start a Claude reviewer unless `check-wiring.js` passes and the
-installed guard passes two canary calls, snapshots git, runs `claude -p` with `KDF_ROLE=reviewer` and without the
-owner's self edit switch, and snapshots again. The snapshot holds HEAD, the branch, every local ref, the stash count,
-the index and the hash of every modified or untracked file. Remote tracking refs are left out, an editor's background
-fetch moves them.
+`kdf-review.sh` checks its arguments and refuses to start a Claude reviewer unless `check-wiring.js` passes, every
+guard file the repo's own `.claude/settings.json` and `.claude/settings.local.json` name is a file on this machine,
+read for that one diagnostic and never printed, and the installed guard refuses two canary calls and allows a third,
+each built by node in the reviewer's environment with the repo as its project, all before the review opens. It then
+snapshots git, runs `claude -p` with `KDF_ROLE=reviewer`, without the owner's self edit switch, with the subagent tool
+denied, since a read is one session of one model, and with the tools that read a connected server's resources denied,
+since a reviewer uses no connector, and snapshots again. The snapshot holds HEAD, the branch, every local ref, the
+stash count, the index and the hash of every modified or untracked file. Remote tracking refs are left out, an editor's
+background fetch moves them.
+
+Once the run returns, before any exit, the launcher reads the tool list of the stream's first event and compares its
+built in names one way with `kdf-review-tools.txt` beside it. It warns on stderr when the list holds a denied tool,
+even one that list holds, or a built in tool that list lacks, when the log shows a call of a denied tool, or when it
+holds no list it can read, and never stops for it. An MCP tool is told by its `mcp__` prefix alone and never named.
 
 Every reviewer reads the repo folder itself, with no copy and no second environment, and runs the tests with the
-repo's own environment. At a pinned commit, the way the process runs every review.
+repo's own environment, or Codex in the cloud reads the pushed pin by the one fetch, branch, commit and push its one
+line names. At a pinned commit, the way the process runs every review.
 
 ```bash
 # Claude
@@ -283,10 +294,10 @@ first.
 | Exit | Meaning |
 | --- | --- |
 | 0 | Clean. Only the report, and any new file under `docs/reviews`, changed |
-| 2 | Bad arguments, a report path outside `docs/reviews`, a pin no branch of `origin` holds, a folder not at the pin, a brief the pin lacks or whose counts differ from it, a report that already exists, a cloud branch not built on the pin, or another review of the folder open |
+| 2 | Bad arguments, a report path outside `docs/reviews`, a pin no branch of `origin` holds, a folder not at the pin, a brief the pin lacks or whose counts differ from it, a report that already exists, a cloud branch that could not be fetched, git's own error printed above, or one not built on the pin, or another review of the folder open |
 | 3 | Contamination. The reviewer changed something it must not, every path is listed, nothing is reverted |
 | 4 | The reviewer wrote no report |
-| 5 | The guard is not wired, the installed guard failed its canary, or node, which a pinned review needs for the brief check, is missing |
+| 5 | The guard is not wired, the installed guard failed a canary, a repo settings file cannot be read or parsed or names a guard file that is not on this machine, the file named and none of its contents, or node, which a pinned review needs for the brief check, is missing |
 | 6 | `claude` itself failed, or a Claude run was cut off before it closed its review |
 
 `--dry-run` prints the one line prompt for Claude and for Codex, and the pin, and starts nothing. Without `--pin` a
