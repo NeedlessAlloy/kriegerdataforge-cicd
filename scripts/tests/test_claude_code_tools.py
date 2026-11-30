@@ -1964,9 +1964,11 @@ def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
     known = {Path(name).name for name in listed.stdout.split()}
     cites = []
     for page in sorted(KIT.rglob("*.md")):
-        lines = page.read_text(encoding = "utf-8").splitlines()
-        text  = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in lines)
-        for span in KIT_SPAN.finditer(text):
+        lines  = page.read_text(encoding = "utf-8").splitlines()
+        text   = "\n".join(re.sub(r"^\s*>\s?", "", line) for line in lines)
+        # a span never crosses a blank line, where the brief tool starts a new block
+        spans  = [span for block in re.split(r"\n\s*\n", text) for span in KIT_SPAN.finditer(block)]
+        for span in spans:
             match = KIT_CITE.match(" ".join(span.group(2).split()))
             if not match:
                 continue
@@ -2557,6 +2559,7 @@ def test_a_guard_file_the_repo_settings_name_must_be_a_file_on_this_machine(rig:
         'node "~/.claude/hooks/kdf-guard.js" || exit 2',
         'node "\\\\server\\share\\kdf-guard.js" || exit 2',
         'node "//server/share/kdf-guard.js" || exit 2',
+        'node "/\\server\\share\\kdf-guard.js" || exit 2',
         'node "/c/Tools/kdf-guard.js" || exit 2',
         'node "C:/Tools"/"kdf-guard.js" || exit 2',
     ],
@@ -2575,13 +2578,20 @@ def test_a_guard_path_the_launcher_cannot_resolve_is_a_warning(rig: Rig, command
 
 def test_a_guard_file_on_this_machine_passes_the_diagnostic(rig: Rig) -> None:
     """
-    An entry that quotes the installed guard's own path passes with no word about the settings file.
+    An entry that quotes the installed guard's own path passes with no word about the settings file, and so does a
+    hook that only names the guard in words, which is no path to the guard.
     """
     guard = rig.home / ".claude" / "hooks" / "kdf-guard.js"
     _repo_settings(rig, "settings.local.json", _hook_settings(f'node "{guard.as_posix()}" || exit 2'))
     done = _launch(rig)
     assert done.returncode == 0, done.stdout + done.stderr
     assert ".claude/settings.local.json" not in done.stderr
+    _repo_settings(rig, "settings.json", _hook_settings('printf "kdf-guard check complete"'))
+    (rig.repo / "docs" / "reviews" / "REPORT.md").unlink()
+    (rig.repo / "docs" / "reviews" / "REPORT.usage.json").unlink()
+    words = _launch(rig)
+    assert words.returncode == 0, words.stdout + words.stderr
+    assert ".claude/settings.json" not in words.stderr
 
 
 def _launcher_copy(rig: Rig, *more: str, reference: bool = True) -> Path:
@@ -2705,8 +2715,9 @@ def test_the_tool_list_is_read_after_a_failed_or_contaminated_run_too(rig: Rig, 
     assert done.returncode == code, done.stdout + done.stderr
     assert "warning, the reviewer was offered a tool the launcher denies, Task." in done.stderr
     assert not (rig.repo / "docs" / "reviews" / "REPORT.usage.json").exists()
-    # a run a signal stops reads the list too, before its exit
+    # a run a signal stops reads the list too, before its exit, an empty log warning that it holds none
     text = LAUNCHER.read_text(encoding = "utf-8")
+    assert 'tools_on_signal() { check_tools "$log"; exit "$1"; }' in text
     for trap in ("trap 'tools_on_signal 129' HUP", "trap 'tools_on_signal 130' INT", "trap 'tools_on_signal 143' TERM"):
         assert trap in text
 
@@ -2764,6 +2775,11 @@ def test_a_collect_that_cannot_fetch_says_why_and_writes_nothing(rig: Rig) -> No
     held = _collect_branch(rig, "codex/none")
     assert held.returncode == 2 and "could not fetch" in held.stderr
     assert "a-token-value" not in held.stderr
+    # an invalid port makes git print the URL whole, its query among it
+    _git(rig.repo, "remote", "set-url", "origin", "https://127.0.0.1:99999/x.git?access_token=a-query-value")
+    queried = _collect_branch(rig, "codex/none")
+    assert queried.returncode == 2 and "could not fetch" in queried.stderr
+    assert "a-query-value" not in queried.stderr
 
 
 def _hold(rig: Rig) -> Path:
@@ -4048,12 +4064,14 @@ def test_the_escape_rows_print_by_severity_with_an_unknown_bucket(tmp_path: Path
         _later("EX-S1-FIN-5", "", "Agreed"),
         _later("EX-S1-FIN-C5", "M", "Agreed, the same defect as EX-S1-FIN-6", source = "Step 5 final, Codex"),
         _later("EX-S1-FIN-6", "M", "Agreed, the same defect as EX-S1-FIN-C5"),
+        _later("EX-S1-FIN-7", "__M__", "__Agreed__"),
     )
     done  = _retro_tool(_key_with(tmp_path, *rows))
     assert done.returncode == 0, done.stderr
     table = done.stdout[done.stdout.index("## Escape rows by severity"):]
     assert "| P | M | L | E | Unknown | All |" in table
-    assert "| 1 | 2 | 0 | 1 | 1 | 5 |" in table
+    # a severity marked with underscores is read through them, as its verdict is
+    assert "| 1 | 3 | 0 | 1 | 1 | 6 |" in table
     assert "counted in rows of the answer key" in table
 
 

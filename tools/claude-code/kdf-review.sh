@@ -457,8 +457,9 @@ if [ -n "$collect_branch" ]; then
 	# a missing branch, a transport failure and a login failure all fail the fetch, so git's own error says which. Never
 	# run beside another fetch in this clone, since both read FETCH_HEAD
 	if ! fetched="$(git -C "$repo" fetch --quiet origin "refs/heads/$collect_branch" 2>&1)"; then
-		# the user part of every URL removed before it prints, as the pre-flight's redact does, since a URL can hold a token
-		printf '%s\n' "$fetched" | sed -E 's#(https?://)[^/[:space:]@]+@#\1***@#g' >&2
+		# the user part and the query of every URL removed before it prints, since either can hold a token
+		printf '%s\n' "$fetched" \
+			| sed -E -e 's#(https?://)[^/[:space:]@]+@#\1***@#g' -e 's|(https?://[^[:space:]?]*)[?][^[:space:]]*|\1?***|g' >&2
 		die 2 "could not fetch $collect_branch from origin, git's error is above"
 	fi
 	tip="$(git -C "$repo" rev-parse FETCH_HEAD)"
@@ -580,19 +581,22 @@ for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
   for (const entry of hooks) {
     for (const hook of entry && Array.isArray(entry.hooks) ? entry.hooks : []) {
       const command = hook && typeof hook.command === "string" ? hook.command : "";
-      if (!/kdf-guard/.test(command)) continue;
+      // the guard is a path that ends in kdf-guard.js, so a command that only names the guard in words is none
+      if (!/kdf-guard\.js/.test(command)) continue;
       // a path in one pair of quotes that stands as a whole argument, else no path the launcher can read
-      const quoted = /(^|\s)(["\x27])([^"\x27]*kdf-guard[^"\x27]*)\2(?=$|[\s;|&)])/.exec(command);
+      const quoted = /(^|\s)(["\x27])([^"\x27]*kdf-guard\.js)\2(?=$|[\s;|&)])/.exec(command);
       const target = quoted ? quoted[3] : "";
       // a variable, a home, a network share or a Git Bash drive is no path to look up, a lookup of a share reaching
-      // its server before claude starts
-      if (!target || /[$%~]/.test(target) || /^(\\\\|\/\/)/.test(target) || /^\/[A-Za-z]\//.test(target)) {
+      // its server before claude starts, and so is any path the resolver makes a share of
+      const resolved = target ? path.resolve(process.cwd(), target) : "";
+      if (!target || /[$%~]/.test(target) || /^[\\/]{2}/.test(target.replace(/\\/g, "/"))
+        || /^\/[A-Za-z]\//.test(target) || /^[\\/]{2}/.test(resolved)) {
         process.stderr.write("kdf-review: warning, " + name + " names a guard by a path the launcher cannot resolve,"
           + " unquoted or behind a variable, so the permission test is the check of it.\n");
         continue;
       }
       let regular = false;
-      try { regular = fs.statSync(path.resolve(process.cwd(), target)).isFile(); } catch (err) { regular = false; }
+      try { regular = fs.statSync(resolved).isFile(); } catch (err) { regular = false; }
       if (!regular) {
         process.stderr.write("kdf-review: " + name + " names a guard file that is not a file on this machine.\n");
         stop = true;
@@ -645,8 +649,8 @@ fi
 
 open_review claude "$report_rel" "$codex_rel"
 trap close_review EXIT
-# a run stopped by a signal still has its tool list read, when claude got as far as a log
-tools_on_signal() { [ -s "$log" ] && check_tools "$log"; exit "$1"; }
+# a run stopped by a signal still has its tool list read, an empty log warning that it holds none
+tools_on_signal() { check_tools "$log"; exit "$1"; }
 trap 'tools_on_signal 129' HUP
 trap 'tools_on_signal 130' INT
 trap 'tools_on_signal 143' TERM

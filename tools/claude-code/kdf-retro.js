@@ -133,9 +133,9 @@ function kind(verdict) {
   return 'other';
 }
 
-// A severity by its letter, P, M, L or E, else unknown
+// A severity by its letter, P, M, L or E, read through the marks a verdict is read through, else unknown
 const severity = (sev) => {
-  const m = /^\s*\**\s*([PMLE])\b/i.exec(sev);
+  const m = /^([PMLE])(?![a-z])/i.exec(sev.replace(/^[\s*_]+/, ''));
   return m ? m[1].toUpperCase() : 'unknown';
 };
 
