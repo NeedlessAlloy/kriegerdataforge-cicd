@@ -9,7 +9,9 @@
 > root of the review folder, and it keeps sections 0, 1, 5, 6, 7 and 11, 7b when the fix check runs, and 8 to 10
 > when Sol runs. Each reviewer's section names the pin it read. A report is read and its findings reproduced when it
 > arrives, and its rows are written once both reports of the pin are in, or
-> when rule 15 goes on without the other family, so the second reviewer never reads them.
+> when rule 15 goes on without the other family, so the second reviewer never reads them. A claim of what a third
+> party's code does is probed, or read at its source where no probe can run, before a verdict or a question leans on
+> it, the probe recorded or the source cited, and a question to the owner names it and the settled search, rule 10.
 
 > **Status.** {Steps done, with dates and the commit or pull request that carries each. Next step.}
 
@@ -22,6 +24,9 @@
 | Lint and type check | {counts} | {counts} |
 | `make ci`, or the repo's gate | {green or red, lanes} | {the same} |
 | Mutation tests | {mutants and how many killed} | {the same} |
+| Rules no row proves | {the step 0 inventory's count and its time} | {the breaks written in the hour by priority, each outcome, the rules left, the engine time and the fixes' time} |
+| Sentences in scope | {the words worker's count} | {the drift found and fixed} |
+| Clones a check used | {each clone beside the repo, its intended ref, the commit tested, clean, behind or divergent} | {the same at the last check} |
 | Live stack | {how it was started} | {the same} |
 
 ## 1. Step 1 findings, the orchestrator's review
@@ -36,8 +41,9 @@ turns that test red, except where the row says otherwise.
 
 ## 2. Checked and fine, probed rather than read
 
-{What was probed against the running code and held, one line each with how. This section feeds the brief's settled
-list, so write each entry so a stranger can tell what is settled.}
+{What was probed against the running code and held, one line each with how, and each claim of a third party's code
+probed, or read at its source where no probe could run, with the probe or the source. This section feeds the brief's
+settled list, so write each entry so a stranger can tell what is settled.}
 
 ## 3. Decisions taken in this slice
 
@@ -69,10 +75,12 @@ the other's id, so the answer key restates the log row for row.}
 
 ## 7b. The fix check's findings, `{PFX}-{slice}-FC-n` and `{PFX}-{slice}-FC-Cn`, adjudicated {date}
 
-{Step 3b, when it ran. The pin both readers read, then Claude's table and Codex's, the same columns, one row per
-finding of each reader. A defect both raised, shown by one reproduction, keeps both rows, each naming the other's id.
-A regression names the fix that brought it. When step 3 landed no fix of code, one line says so. When a reader did
-not run, which and why, and the owner's words that let the other stand alone.}
+{Step 3b, when it ran, on the build with both readers, a narrow read never standing for it. The pin both readers
+read, then Claude's table and Codex's, the same columns, one row per finding of each reader. A defect both raised,
+shown by one reproduction, keeps both rows, each naming the other's id. A regression names the fix that brought it.
+When step 3 landed no fix of code, one line says so. When a reader did not run, which and why, and the owner's words
+that let the other stand alone. When neither runs, the owner's words, and that the first Sol round's bundle was built
+from step 3's adjudicated fixes.}
 
 ## 8. Step 4, the Sol dispatches
 
@@ -91,8 +99,8 @@ runs.}
 
 ## 10. The final reviews, adjudicated {date}
 
-{Claude's `{PFX}-{slice}-FIN-n` and Codex's `{PFX}-{slice}-FIN-Cn`, the same table. A Blocks finding names its narrow
-second read and the result.}
+{Claude's `{PFX}-{slice}-FIN-n` and Codex's `{PFX}-{slice}-FIN-Cn`, the same table. A Blocks finding names its
+second read of the whole build that fixed it, its fix first, and the result.}
 
 ## 11. Closing
 

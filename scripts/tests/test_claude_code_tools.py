@@ -1364,7 +1364,7 @@ def test_the_second_retrospective_s_changes_are_in_the_kit() -> None:
     )
     for line in standing:
         assert line in brief, f"the brief template lost {line!r}"
-    assert "Keep the sixteen standing bullets after the areas, word for word" in brief
+    assert "Keep the nineteen standing bullets after the areas, word for word" in brief
     assert "a loopback peer a probe needs, started inside a test" in brief
     assert brief.index("**Two parsers of one string.**") < brief.index("**What pins a constant.**")
     assert brief.index("**What pins a constant.**") < brief.index("**Whose text a message carries.**")
@@ -1433,7 +1433,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
         outcome,
         hop,
         secret,
-        "Keep the sixteen standing bullets after the areas, word for word",
+        "Keep the nineteen standing bullets after the areas, word for word",
         "a server a consumer runs, already installed in an environment the orchestrator names by its path, started",
         "inside a test on loopback, never the running stack",
         "a probe that needs what no environment holds goes under Could not settle.",
@@ -1556,7 +1556,7 @@ def test_the_fourth_retrospective_s_changes_are_in_the_kit() -> None:
         "the format's grammar permits, read from the grammar and not from its examples, since a conversion can write",
         "a character after the filter ran.",
     ))
-    for line in (value, setting, shape, boundary, "Keep the sixteen standing bullets after the areas, word for word"):
+    for line in (value, setting, shape, boundary, "Keep the nineteen standing bullets after the areas, word for word"):
         assert line in brief, f"the brief template lost {line!r}"
     order = (
         "**What a stored secret holds.**",
@@ -1650,7 +1650,7 @@ def test_the_fifth_retrospective_s_changes_are_in_the_kit() -> None:
         authority,
         "Where an area's rule names a closed set, name its authority and its version, with a citation or an excerpt",
         "the reviewer can read, since a reviewer fetches nothing.",
-        "Keep the sixteen standing bullets after the areas, word for word",
+        "Keep the nineteen standing bullets after the areas, word for word",
     ):
         assert line in brief, f"the brief template lost {line!r}"
     order = (
@@ -1771,7 +1771,7 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
     ))
     for line in (
         catch,
-        "Keep the sixteen standing bullets after the areas, word for word",
+        "Keep the nineteen standing bullets after the areas, word for word",
         "**For a second read**, section 4 step 5, the same text becomes `{PFX}_REVIEW_{slice}_SECOND_PROMPT.md`",
         "review\" opens with the Blocks fix's two questions,",
         "`review/{pfx}-{slice}-second-{n}` and `review/{pfx}-{slice}-second-{n}-codex`.",
@@ -1784,7 +1784,7 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
         assert line in brief, f"the brief template lost {line!r}"
     order = ("**A closed set and its authority.**", "**A catch wider than its read.**", "**The new tests.**")
     assert [brief.index(lead) for lead in order] == sorted(brief.index(lead) for lead in order)
-    assert "Keep the fifteen standing bullets" not in brief
+    assert "Keep the sixteen standing bullets" not in brief
     assert "with the fix check's changes and these" not in brief, "a second read inherits no fix check exception"
 
     assert "`Final Codex` and `Note, outside a read`, the last for a finding with an `<PFX>-<slice>-N<n>` id," in key

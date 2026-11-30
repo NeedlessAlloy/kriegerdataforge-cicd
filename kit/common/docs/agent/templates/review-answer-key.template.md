@@ -7,8 +7,9 @@
 > from git, and it restates the log's verdicts as one table, so a later reader, or a benchmark that scores another
 > model's report on this slice, needs nothing else. It adds no verdict of its own. Every row cites the log row it
 > restates, and a log row corrected later is corrected here in the same commit. The process is
-> [`../CODE_REVIEW_PROCESS.md`](../CODE_REVIEW_PROCESS.md) sections 3, 8 and 14. Name a secret's variable, never its
-> value. Delete this box and every hint in braces when you fill a section.
+> [`../CODE_REVIEW_PROCESS.md`](../CODE_REVIEW_PROCESS.md) sections 3, 8 and 14. A sentence here that says a check
+> was made says what it covered and what it left, and an absence a row leans on says what was searched. Name a
+> secret's variable, never its value. Delete this box and every hint in braces when you fill a section.
 
 ## 1. The commits each reader read
 
@@ -38,6 +39,8 @@ running stack and how it was started, and how long each review took.}
 
 One row per finding of every source, the orchestrator's own, both step 2 reviews, both fix check readers, each Sol
 round, the final reviews and the second reads, real or not, plus every question for the owner that was acted on. A
+question the owner acted on opens its verdict with Acted on, with no severity, and the tool counts it in raised and
+Other, never as an escape. A
 defect two readers of one step both raised, shown by one reproduction, keeps both rows, each naming the other's id in
 The defect, and the shared count lives in the retrospective alone. Severity and Blocks as adjudicated.
 **At the step 2 pin** says whether the defect was in the tree the step 2 reviewers read, yes, no or unsure, and **How

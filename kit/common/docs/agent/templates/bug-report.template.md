@@ -8,11 +8,11 @@
 > good, never in the public repo. Read the staged diff before each commit, and every outgoing commit's patch before a
 > push.
 
-| | |
-| --- | --- |
-| Found | {YYYY-MM-DD, and by what, a test, a review's row, the owner, a user} |
-| Status | {OPEN, FIXED in {the pull request's full link}, or WON'T FIX and why} |
-| Severity | {H, M or L, and what it breaks} |
+- **Status.** {OPEN, WAITING ON THE OWNER, DONE or DROPPED}, {YYYY-MM-DD}, {a few words at most}.
+- **Kind.** bug.
+- **Follows.** {The record before it, or none}.
+- **Repos.** {The repos the item changes, this one included}.
+- **Severity.** {H, M or L, and what it breaks, and by what it was found, a test, a review's row, the owner, a user}.
 
 ## What happens
 

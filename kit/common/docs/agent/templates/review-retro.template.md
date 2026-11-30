@@ -5,22 +5,25 @@
 > key is written, and at spot scale to `{PFX}_REVIEW_RETRO.md` at the root of the review folder. When the whole
 > review closes, the campaign's own retrospective is `{PFX}_REVIEW_CAMPAIGN_RETRO.md` at the root of the review
 > folder, and its section 1 sums the slices' tables. The numbers come from the tool and are pasted as it printed
-> them, never retyped or rounded. The rest is the analysis of whoever writes it, the orchestrator or the supporting
-> session's draft, short and with its evidence. Section 6 is filled only after the owner answers. The process is
+> them, never retyped or rounded. The key's read compares like fields with the tool's, the agreed rows at the step 2
+> pin and the escape rows, and every row the tool lists under Verdicts to check is placed by hand before a count is
+> used. The rest is the analysis of whoever writes it, the orchestrator or the supporting session's draft, short and
+> with its evidence. Section 6 is filled only after the owner answers. The process is
 > [`../CODE_REVIEW_PROCESS.md`](../CODE_REVIEW_PROCESS.md) section 14. Name a secret's variable, never its value.
 > Under 150 lines. Delete this box and every hint in braces when you fill a section.
 
 ## 1. The numbers
 
 {Run `node <cicd>/tools/claude-code/kdf-retro.js <slice folder>` and paste its whole output here, the findings by
-source, the escapes line, the reports and the Sol rounds. If a report's minutes or tokens print as unknown, say once
-below the tables which reports did not state them, since a later retrospective cannot measure what this one could not.}
+source, the escape rows by severity, the escapes line, the reports, the Sol rounds and the verdicts to check. If a
+report's minutes or tokens print as unknown, say once below the tables which reports did not state them, since a later
+retrospective cannot measure what this one could not.}
 
 ## 2. Escapes
 
-The escapes are the agreed findings that were in the tree the step 2 reviewers read and that a later step found. They
-are the first number this retrospective answers to, since each one is a defect the step 2 reviews had in front of
-them and missed.
+The escapes are the agreed findings that were in the tree the step 2 reviewers read and that a later step found, each
+a defect the step 2 reviews had in front of them and missed. They are read by severity and beside the step each kind
+was meant to be caught at, never as one rate alone, since the rate rises when a later step finds more.
 
 | Id | Found by | Should have been found at | Why it was not | What would have caught it |
 | --- | --- | --- | --- | --- |
@@ -41,20 +44,23 @@ message, a time stamp, a rerun.
 
 Every change an earlier retrospective proposed and the owner approved is an experiment. Read each against this slice.
 
-| Change | Approved in | The number it should move | What it did here | Keep, revert, or watch |
-| --- | --- | --- | --- | --- |
-| {D-NNN, a look for line on secret handling} | {S1's retrospective} | {escapes of that class} | {two before, none here} | {keep} |
+| Change | Approved in | Built in | The number it should move | What it did here, at step 1, at step 2 and later | Keep, revert, or watch |
+| --- | --- | --- | --- | --- | --- |
+| {a look for line on secret handling} | {S1's retrospective} | {the release or merge that carried it, or not built and its backlog item} | {escapes of that class, beside what was examined} | {two before, none here, by severity} | {keep} |
 
 {Before the first retrospective of a campaign, list the changes the kit made since the last review that this one is
 the first to run under, from the ledger. When the fix check ran, one row for each of its readers, its unique findings,
 an agreed finding the other did not raise, against its minutes and tokens, and keep or end for the rest of the review,
-or not judged when a reader did not run.}
+or not judged when a reader did not run. When this review read code an earlier review closed, a row of later
+discovered carryover, counted by hand, each defect verified at the earlier review's merged tree in that review's
+scope.}
 
 ## 5. Proposals
 
-A few at a time, so their effect can be told apart, each with the number it should move. Accuracy comes first, the
-escape rate, then the owner's time and waiting, then tokens, and no proposal saves tokens at the cost of catches. A
-thing seen once is noted in section 3 and proposed only when its cost is clear.
+A few at a time, so their effect can be told apart, each with the number it should move. Accuracy comes first, each
+change judged by the defects of its own kind at the step meant to catch them, then the owner's time and waiting, then
+tokens, and no proposal saves tokens at the cost of catches. A thing seen once is noted in section 3 and proposed only
+when its cost is clear.
 
 | # | Problem | Change | The number it should move | Cost | Where it lands |
 | --- | --- | --- | --- | --- | --- |
@@ -63,8 +69,8 @@ thing seen once is noted in section 3 and proposed only when its cost is clear.
 ## 6. The owner's decisions
 
 {Filled after the owner answers the list in the chat, never before. One line per proposal, yes or no, the owner's
-words where they gave a reason, the pull request that made each approved change, and its line in the bench repo's
-ledger.}
+words where they gave a reason, the pull request that made each approved change, and its line in the owner's
+improvement ledger.}
 
 | # | Decision | Owner's words | Pull request | Ledger |
 | --- | --- | --- | --- | --- |
