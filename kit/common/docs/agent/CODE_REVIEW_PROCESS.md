@@ -164,7 +164,7 @@ docs/reviews/
     README.md                                      the review's index, what a person reads first, its Now block on top
     LDG_REVIEW_PLAN.md                             the plan, from the feature scale up
     LDG_REVIEW_CAMPAIGN_RETRO.md                   the whole review's retrospective, written when it closes
-    s1-foundation/                                 one folder per slice, its id and a short name
+    s1-accounts/                                   one folder per slice, its id and a short name
       LDG_REVIEW_S1_ADJUDICATION.md                the slice's record, across every step
       LDG_REVIEW_S1_ANSWER_KEY.md                  the record as one table, written when the slice closes
       LDG_REVIEW_S1_RETRO.md                       the slice's measured retrospective, written after the key

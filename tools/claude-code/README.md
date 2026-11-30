@@ -222,9 +222,9 @@ The role comes from the environment the session was started in, so it works in a
 cd <workspace>/<repo>
 KDF_ROLE=reviewer claude rc --spawn=same-dir      # sessions opened from a phone
 bash <workspace>/kriegerdataforge-cicd/tools/claude-code/kdf-review.sh --repo . \
-     --brief docs/reviews/2026-01-12-ledger/s1-foundation/step-2-review/LDG_REVIEW_S1_PROMPT.md \
-     --report docs/reviews/2026-01-12-ledger/s1-foundation/step-2-review/LDG_REVIEW_S1_REPORT.md \
-     --codex-report docs/reviews/2026-01-12-ledger/s1-foundation/step-2-review/LDG_REVIEW_S1_CODEX_REPORT.md \
+     --brief docs/reviews/2026-01-12-ledger/s1-accounts/step-2-review/LDG_REVIEW_S1_PROMPT.md \
+     --report docs/reviews/2026-01-12-ledger/s1-accounts/step-2-review/LDG_REVIEW_S1_REPORT.md \
+     --codex-report docs/reviews/2026-01-12-ledger/s1-accounts/step-2-review/LDG_REVIEW_S1_CODEX_REPORT.md \
      --pin <pin> --model <model> --effort max
 ```
 
