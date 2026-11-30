@@ -159,15 +159,16 @@ section 2 says. It talks each through with the owner first, then writes it into 
 build session, or, only when the owner says so in that talk, builds the fix as one pull request from a worktree of the
 repo that owns it, cicd, this kit, the reviewer tooling or another repo, and it reports the pull request back so the
 orchestrator reads it before the reviewed repo relies on it. A merged fix reaches a review only when the machine's
-clone of the repo that owns it is brought forward and the reviewer tooling is installed again. The orchestrator does
-both, between pins and never under an open one, and the supporting session does neither. In a review that has one,
-the supporting session also drafts each slice's write ups, the briefs, the Sol dispatches with their page and
-bundles, the answer key, the retrospective and the pull request's body, each on the owner's yes in its own session,
-from the orchestrator's handoff and the slice's log, and writes each draft into the workspace's temp folder, never
-into the reviewed repo's folder. It never reviews, and never edits, commits, checks out or stashes anything in the
-reviewed repo's folder, which is the orchestrator's for the whole review. Its workers keep these limits and the
-pin's, as the orchestrator's do. A design or build session the owner starts for one of the review's handoffs keeps
-these same limits while the review runs.
+clone of the repo that owns it is brought forward, and bringing it forward updates the review tools that run from it,
+while a change to the guard reaches a session only once the guard is installed again with `install.sh`. The
+orchestrator does both, between pins and never under an open one, and the supporting session does neither. In a
+review that has one, the supporting session also drafts each slice's write ups, the briefs, the Sol dispatches with
+their page and bundles, the answer key, the retrospective and the pull request's body, each on the owner's yes in its
+own session, from the orchestrator's handoff and the slice's log, and writes each draft into the workspace's temp
+folder, never into the reviewed repo's folder. It never reviews, and never edits, commits, checks out or stashes
+anything in the reviewed repo's folder, which is the orchestrator's for the whole review. Its workers keep these
+limits and the pin's, as the orchestrator's do. A design or build session the owner starts for one of the review's
+handoffs keeps these same limits while the review runs.
 
 ## 5. Reviewer
 

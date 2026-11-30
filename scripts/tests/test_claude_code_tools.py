@@ -1190,8 +1190,10 @@ def test_a_supporting_session_builds_what_a_review_finds_outside_the_reviewed_re
     for part in parts:
         assert part in process, f"the handoff lost its part {part!r}"
     who_brings_a_fix = (
-        "A merged fix reaches a review only when the machine's clone of the repo that owns it is brought forward and "
-        "the reviewer tooling is installed again. The orchestrator does both, between pins and never under an open one,"
+        "A merged fix reaches a review only when the machine's clone of the repo that owns it is brought forward, and "
+        "bringing it forward updates the review tools that run from it, while a change to the guard reaches a session "
+        "only once the guard is installed again with `install.sh`. The orchestrator does both, between pins and never "
+        "under an open one,"
     )
     for page in (process, roles):
         assert who_brings_a_fix in page
@@ -1281,9 +1283,9 @@ def test_every_slice_closes_with_a_measured_retrospective_the_owner_decides() ->
     assert "**Every slice closes with a measured retrospective**" in section_14
     assert "`node <cicd>/tools/claude-code/kdf-retro.js <slice folder>`" in section_14
     assert "Nothing changes without the owner's yes." in section_14
-    assert "Accuracy first, the escape rate, then the owner's time and waiting, then tokens" in section_14
+    assert "Accuracy first, then the owner's time and waiting, then tokens" in section_14
     assert "no change saves tokens at the cost of catches" in section_14
-    assert "improvement ledger of the bench repo" in section_14
+    assert "Each is recorded in the owner's improvement ledger, with its date, its reason and the number" in section_14
     assert "Turns a closed slice's retrospective into the owner's list of proposals" in process
     for name in ("review-readme.template.md", "review-adjudication.template.md"):
         assert "RETRO.md" in (templates / name).read_text(encoding = "utf-8"), f"{name} does not name the retrospective"
@@ -1321,7 +1323,9 @@ def test_the_first_retrospective_s_changes_are_in_the_kit() -> None:
     assert "`{n} tokens in, {n} tokens out`" in report
     assert "runs the consumer's own parser on the check's inputs beside the check's" in report
     assert "since v1.13.0" in process
-    assert "standing questions close every list, word for word from the template, the paths a tool acts on" in process
+    # the process names the template's standing list as the one canonical list and never repeats it
+    assert "standing questions close every list, word for word, nineteen since v1.30.0, and the template" in process
+    assert "the paths a tool acts on, the environment a child is handed" not in process
     assert "A Blocks fix of the last Sol round does not get one. The final brief names it first" in process
     assert "for a fix of the last Sol round the first place in the final brief, section 4 step 5." in process
     assert "The table's Destroys column marks every tool in it that deletes, resets, cleans or overwrites" in process
@@ -1330,8 +1334,9 @@ def test_the_first_retrospective_s_changes_are_in_the_kit() -> None:
     assert "`<report stem>.usage.json`" in process
     assert "`--output-format stream-json --verbose`, so the run's log holds each event as it happens" in process
     assert "from the stream's last result event" in process
-    assert "**Codex in the cloud is on trial, for the kdf-sdk's S2 alone**, and is the fix check's road" in process
-    assert "**The first retrospective**, the kdf-sdk's S1" in process
+    assert "**Codex in the cloud is a road of its own**" in process
+    assert "It is the fix check's road the same way, step 3b," in process
+    assert "the first retrospective's in kit v1.13.0, cicd ADR D-039" in process
 
 
 def test_the_second_retrospective_s_changes_are_in_the_kit() -> None:
@@ -1365,8 +1370,7 @@ def test_the_second_retrospective_s_changes_are_in_the_kit() -> None:
     assert brief.index("**What pins a constant.**") < brief.index("**Whose text a message carries.**")
     assert brief.index("**Whose text a message carries.**") < brief.index("**The new tests.**")
     for words in (
-        "Sixteen standing questions close every list, word for word from the template",
-        "two parsers of one string, what pins a constant, whose text a message carries,",
+        "The template's standing questions close every list, word for word,",
         "with a pair for every number a rule reads, its value moved up and down by the smallest step its unit takes.",
         "Every number a rule reads, a bound, a limit or a default, gets the pair of step 0,",
         "and each mutant dies of a test that pins the value as a literal",
@@ -1384,7 +1388,7 @@ def test_the_second_retrospective_s_changes_are_in_the_kit() -> None:
         "and fix each that drifted.",
         "`cites --repo <repo> --pin HEAD [--since <commit>] [--only <paths>]` lists every `file:line` cite",
         "since v1.20.0 the second retrospective's changes",
-        "**The second retrospective**, the kdf-sdk's S2",
+        "the second's in kit v1.20.0, cicd ADR D-061",
     ):
         assert words in process, f"the process lost {words!r}"
 
@@ -1447,9 +1451,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
     )
     assert [brief.index(lead) for lead in order] == sorted(brief.index(lead) for lead in order)
     for words in (
-        "Sixteen standing questions close every list",
-        "what a success test reads of its outcome, a hop to another thread or loop, what a stored secret holds,",
-        "and its second retrospective added the next two, its third the next three,",
+        "The template's standing questions close every list",
         "**Step 3b. The fix check**, when step 3 landed a fix of code.",
         "Is every other door of its class in the slice's scope closed, at any severity,",
         "and does the fix change the rule, an allowlist or a grammar, rather than refuse the one input found.",
@@ -1478,7 +1480,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
         "When neither runs, on the owner's word, the first Sol round's bundle is built from step 3's adjudicated",
         "the other goes ahead on the owner's own word, never on a wait running out or another session's message,",
         "The orchestrator tells the owner, and on the owner's own word the other goes ahead",
-        "or on the owner's machine with `--prepare` and `--collect` where the cloud cannot install the repo,",
+        "or on the owner's machine with `--prepare` and `--collect` where it is not,",
         "the step 2 reports there are, both, or the one rule 15 went on with,",
         "but a fix check's brief puts the step 2 reports in its reading order,",
         "and at a fix check when the owner has said a read will not come, step 3b.",
@@ -1486,7 +1488,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
         "and whether the fix check of step 3b runs (when step 3 landed a fix of code, from the feature scale up,",
         "and at spot scale when the scope is a trust boundary, as a Sol round is).",
         "since v1.24.0 the third retrospective's changes",
-        "**The third retrospective**, the kdf-sdk's S3",
+        "the third's in kit v1.24.0, cicd ADR D-076",
     ):
         assert words in process, f"the process lost {words!r}"
     for words in (
@@ -1596,12 +1598,8 @@ def test_the_fourth_retrospective_s_changes_are_in_the_kit() -> None:
         now_rule,
         "The orchestrator rewrites it at each step, outside a pin's freeze. Its first bullet holds the open step",
         "then the open slice's adjudication log, its Closed steps section only where a Now line points there,",
-        "what a stored secret holds, what a value of the right type can hold, a setting applied once, a callable read",
-        "for its shape, every boundary a line's consumer honours,",
-        "and its second retrospective added the next two, its third the next three, its fourth the next four,",
         "since v1.26.0 the fourth retrospective's changes",
-        "**The fourth retrospective**, the kdf-sdk's S4",
-        "They are kit v1.26.0, cicd ADR D-083.",
+        "the fourth's in kit v1.26.0, cicd ADR D-083",
     ):
         assert words in process, f"the process lost {words!r}"
 
@@ -1705,11 +1703,8 @@ def test_the_fifth_retrospective_s_changes_are_in_the_kit() -> None:
         "`<PFX>_REVIEW_<slice>_RETRO.md`, from the supporting session's draft where there is one, from",
         "a commit hash in the commit paragraph that resolves to no commit, in the repo or a clone beside it,",
         "and warns of an unresolved hash elsewhere, where a digest or a sibling not yet pulled can stand.",
-        "every path to the same consumer, a builtin's subclass, a closed set and its authority,",
-        "its fourth the next four, its fifth the next three,",
         "since v1.27.0 the fifth retrospective's changes",
-        "**The fifth retrospective**, the kdf-sdk's S5",
-        "They are kit v1.27.0, cicd ADR D-086.",
+        "the fifth's in kit v1.27.0, cicd ADR D-086",
     ):
         assert words in process, f"the process lost {words!r}"
     for old in ("writes and pins the briefs", "and its fourth the last four."):
@@ -1759,12 +1754,9 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
         "a second read is `<PFX>-S1-SR1-3` for Claude and `<PFX>-S1-SR1-C3` for Codex",
         "gets a log row and an id of its own, `<PFX>-S1-N1`,",
         "under the source `Note, outside a read`.",
-        "Sixteen standing questions close every list",
-        "a closed set and its authority, and a catch wider than its read.",
-        "its fifth the next three, and its Phase B the last one.",
+        "The template's standing questions close every list",
         "since v1.29.0 Phase B's retrospective's changes",
-        "**Phase B's retrospective**, the kdf-sdk's, the owner's yeses of 2026-11-06.",
-        "They are kit v1.29.0, cicd ADR D-098.",
+        "Phase B's in kit v1.29.0, cicd ADR D-098",
     ):
         assert words in process, f"the process lost {words!r}"
     for old in ("a narrow second read of its fix alone", "earns a narrow second read of its fix,", "the last three."):
@@ -1801,6 +1793,146 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
         "so a failure in the escaping, check or conversion after it fails closed",
     ):
         assert words in skills, f"skills.md lost {words!r}"
+
+
+# A code span that the brief tool's cites command reads as a cite, kdf-brief.js's own grammar, so a synced page never
+# cites a file a product repo lacks and stops that repo's first pin. An address with its port is no cite
+KIT_CITE = re.compile(r"^(?:\./)?([\w./-]+):(\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*)$")
+KIT_HOST = re.compile(
+    r"^(localhost|\d+(\.\d+){3}|[\w-]+(\.[\w-]+)*"
+    r"\.(com|org|net|io|dev|app|ai|co|us|uk|eu|de|local|internal|test|example|invalid|cloud))$",
+    re.IGNORECASE,
+)
+KIT_SPAN = re.compile(r"(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)")
+
+
+def test_the_whole_process_review_s_members_are_in_the_kit() -> None:
+    """
+    The owner approved the review process reviewed whole (D-116), each change in the words of its approved member. A
+    worker inventories the rules no mutant row proves and a break is written for each within an hour, a worker lists
+    the sentences that say what the code does, a claim of a third party's code is probed or read at its source, a gate
+    fetches its clones first, a test resting on a machine's limit holds on every machine, the fix check stands, a
+    reviewer is one session of one model, and each change is judged by its own kind. The public kit names no private
+    review and cites no file a synced repo may lack. The templates, the process and the roles page name each member, so
+    a later edit cannot drop one in silence.
+    """
+    agent     = KIT / "docs" / "agent"
+    templates = agent / "templates"
+    process   = " ".join((agent / "CODE_REVIEW_PROCESS.md").read_text(encoding = "utf-8").split())
+    roles     = " ".join((agent / "AGENT_ROLES.md").read_text(encoding = "utf-8").split())
+    lines     = (templates / "review-brief.template.md").read_text(encoding = "utf-8").splitlines()
+    brief     = " ".join(" ".join(line.removeprefix(">") for line in lines).split())
+
+    def text(name: str) -> str:
+        return " ".join((templates / name).read_text(encoding = "utf-8").split())
+
+    for words in (
+        "a worker reads every success test for what it asserts and every row of the mutation tables for the removal",
+        "A rule no row proves is the unit, and the list names every one.",
+        "**A break for every rule no row proves.**",
+        "within about an hour of engine time a slice",
+        "A break killed by the assertion that states its rule proves the rule and stays a row of its lane",
+        "and credits the rule only when the assertion that states it failed",
+        "A test whose input rests on a machine's limit, a stack's depth, a path's form or a clock, holds its rule by a",
+        "through an in place runner a single mutant by its id, in the foreground, never a whole lane",
+        "Two runs that share a target worktree, a report path or a test database never run at once,",
+        "a worker lists every sentence in the scope that says what the code does",
+        "Every clone a gate, a consumer check or a sweep uses beside the reviewed repo is fetched first,",
+        "the check runs again before the next pin, recorded in the log",
+        "The read covers the sentences the build changed, or whose code it changed,",
+        "A narrow second read of a Blocks fix never stands for it.",
+        "is probed wherever a probe can run, and read at its source only where none can,",
+        "A matter is called new only after",
+        "the one canonical list",
+        "A custom probe is a file beside the report",
+        "it first reads each probe's exact code, checks where it writes and what it touches,",
+        "a hook that times out lets the call through",
+        "for that diagnostic alone",
+        "with Claude Code's subagent tool denied",
+        "bringing it forward updates the review tools that run from it",
+        "where the repo's published environment is shown to run the suites the brief names",
+        "A consumer's clone is a repo of its own",
+        "A campaign with no plan, or a plan still a draft,",
+        "An approved plan resumes from its recorded progress.",
+        "the escape rows by severity",
+        "never read alone",
+        "later discovered carryover",
+        "every verdict it cannot place",
+        "the owner's improvement ledger",
+        "kit v1.30.0, cicd ADR D-116",
+    ):
+        assert words in process, f"the process lost {words!r}"
+
+    # section 12 starts the orchestrator first, and slice 1's step 0 comes only after the owner approves the plan
+    section_12 = process.split("## 12. Starting a review", 1)[1].split("## 13.", 1)[0]
+    start      = section_12.index("Start the orchestrator, and beside it the supporting session when the owner wants")
+    approves   = section_12.index("The owner approves the plan.")
+    assert start < approves < section_12.index("step 0 of slice 1")
+
+    # the subagent bar stands in the roles page's Never paragraph and in the brief's role paragraph alike
+    never = roles[roles.index("**Never.**"):roles.index("**Finish**")]
+    assert "Start a subagent, since a read is one session of the one model its report names." in never
+    role  = brief[brief.index("**Your role.**"):brief.index("**Context.**")]
+    assert "Start no subagent, since a read is one session of the one model your report names." in role
+    for words in (
+        "the launcher starts a reviewer with Claude Code's subagent tool denied",
+        "A reviewer the launcher did not start is held by these words until the guard refuses the tool itself",
+        "bringing it forward updates the review tools that run from it",
+        "through an in place runner a single mutant by its id, in the foreground",
+    ):
+        assert words in roles, f"the roles page lost {words!r}"
+
+    for words in (
+        "- **What a third party's code does.**",
+        "- **A setting validated at construction.**",
+        "- **A test that rests on a machine's limit.**",
+        "Keep the nineteen standing bullets after the areas, word for word",
+        "**External evidence.**",
+        "every document that names the slice's code",
+        "Custom probe code goes in a file beside your report",
+        "a single mutant by its id, in the foreground",
+    ):
+        assert words in brief, f"the brief template lost {words!r}"
+    order = (
+        "**A catch wider than its read.**",
+        "**What a third party's code does.**",
+        "**A setting validated at construction.**",
+        "**A test that rests on a machine's limit.**",
+        "**The new tests.**",
+    )
+    assert [brief.index(lead) for lead in order] == sorted(brief.index(lead) for lead in order)
+
+    log   = text("review-adjudication.template.md")
+    key   = text("review-answer-key.template.md")
+    retro = text("review-retro.template.md")
+    for words in ("Rules no row proves", "Clones a check used", "When neither runs", "second read of the whole build"):
+        assert words in log, f"the adjudication template lost {words!r}"
+    assert "names a narrow second read" not in log
+    assert "says what it covered and what it left" in key
+    assert "A question the owner acted on opens its verdict with Acted on" in key
+    for words in ("| Built in |", "compares like fields", "the escape rows by severity", "the owner's improvement ledger"):
+        assert words in retro, f"the retrospective template lost {words!r}"
+    assert "| The step that removes it | Who owns it |" in text("review-plan.template.md")
+    report = text("review-report.template.md")
+    assert "Cite what your brief gives you and name what you could not settle." in report
+    assert "a custom probe's file" in report
+    bug = text("bug-report.template.md")
+    assert "- **Status.**" in bug and "| Found |" not in bug
+
+    # no kit page cites a file, by the brief tool's grammar, so the label file:line and an address with its port stay
+    known = {p.name for p in KIT.rglob("*") if p.is_file()}
+    known |= {p.name for p in TOOLS.parents[1].iterdir() if p.is_file()}
+    cites = []
+    for page in sorted(KIT.rglob("*.md")):
+        for span in KIT_SPAN.finditer(page.read_text(encoding = "utf-8")):
+            match = KIT_CITE.match(" ".join(span.group(2).split()))
+            if not match:
+                continue
+            cited = match.group(1)
+            named = bool(re.search(r"\.[A-Za-z][A-Za-z0-9]*$", cited)) and not KIT_HOST.match(cited)
+            if "/" in cited or named or cited in known:
+                cites.append(f"{page.relative_to(KIT)}: {span.group(0)}")
+    assert not cites, f"a kit page cites a file a synced repo may lack, {cites}"
 
 
 def test_a_worker_keeps_its_session_s_role_and_never_reads_as_a_reviewer() -> None:
@@ -1864,7 +1996,7 @@ def test_codex_in_the_rebuilt_cloud_needs_no_token_and_no_pull_request() -> None
         "one fetch of the review branch, one new branch at the pin, one commit of your report alone and one push of "
         "that branch, is the only"
     )
-    assert "since v1.15.0 that trial on Codex's > rebuilt cloud, with no token and no pull request" in process
+    assert "since v1.15.0 Codex's rebuilt cloud, with no > token and no pull request" in process
     assert "In /workspace/<repo>, run git fetch origin review/<pfx>-<slice>, then git switch -c" in process
     assert "review/<pfx>-<slice>-codex <pin>." in process
     assert "Then commit that report alone and run git push origin review/<pfx>-<slice>-codex." in process
