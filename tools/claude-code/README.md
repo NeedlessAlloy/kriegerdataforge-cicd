@@ -349,6 +349,17 @@ on a missing file, a line out of range, a backwards range or an ambiguous basena
 path and a line named with no file apart, for a hand read. It judges nothing, the orchestrator reads each cite against
 its line before every pin, as the process's section 4 says.
 
+A span into a Python file is also read against the file's syntax, and what it finds is listed apart as span warnings,
+which flag nothing and change neither the listing nor the exit status (D-116). A span warns when it starts at a class
+or a function and stops short of its end, runs past that end, or cuts the next definition, when its first line is no
+definition's, decorator's or comment block's own, and when it cites a definition nested in a function. A span that
+holds a whole definition, a method, a block of them, or the comment block and decorators above one warns of nothing,
+and a single line is never a span. A cite that stops short on purpose carries the word `(partial)` right after its
+closing backtick, outside the span, as in `` `src/a.py:12-20` (partial) ``, and the mark never hides a flag. The
+syntax is read by the interpreter `KDF_BRIEF_PYTHON` names, else this clone's `.venv`, `python3` or `python`, Python
+3.8 or later, with `-I` from node's own folder, and a file none of them can read is listed as one whose span analysis
+was unavailable. The warnings stay a list to read until fixtures show one reliable enough to block.
+
 ## A slice's retrospective numbers
 
 ```bash

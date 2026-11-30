@@ -4012,8 +4012,12 @@ def _span_repo(rig: Rig) -> None:
     numbers checked so an edit to it cannot move every case at once.
     """
     lines = SPAN_MODULE.splitlines()
-    assert (lines[8], lines[14], lines[19], lines[28]) == ("def plain(a):", "@functools.cache", "class Holder:",
-        "    def inner():")
+    assert (lines[8], lines[14], lines[19], lines[28]) == (
+        "def plain(a):",
+        "@functools.cache",
+        "class Holder:",
+        "    def inner():",
+    )
     (rig.repo / "src" / "mod.py").write_text(SPAN_MODULE, encoding = "utf-8", newline = "\n")
     (rig.repo / "src" / "bad.py").write_text(BAD_MODULE, encoding = "utf-8", newline = "\n")
     (rig.repo / "docs" / "SPANS.md").write_text(SPAN_DOC, encoding = "utf-8", newline = "\n")
@@ -4064,11 +4068,11 @@ def test_the_cite_check_warns_of_a_python_span_that_is_not_its_whole_definition(
     out  = done.stdout
     assert done.returncode == 0, out + done.stderr
     warnings = out[out.index("#### span warnings for Python, read by hand"):]
+    above    = "starts 4 line(s) above plain at 9, on no definition's, decorator's or comment block's line"
     for row in (
         "docs/SPANS.md:3  src/mod.py:9-11  stops short of plain, which ends at 12, so mark the cite (partial) if meant",
         "docs/SPANS.md:4  src/mod.py:9-13  runs past plain, which ends at 12",
-        "docs/SPANS.md:5  src/mod.py:5-12  starts 4 line(s) above plain at 9, on no definition's, decorator's or "
-        "comment block's line",
+        f"docs/SPANS.md:5  src/mod.py:5-12  {above}",
         "docs/SPANS.md:7  src/mod.py:29-30  cites inner, a definition nested in a function",
         "docs/SPANS.md:12  src/mod.py:10-11  starts on no definition's, decorator's or comment block's line",
         "docs/SPANS.md:15  src/mod.py:9-16  cuts decorated at 15, which ends at 17",

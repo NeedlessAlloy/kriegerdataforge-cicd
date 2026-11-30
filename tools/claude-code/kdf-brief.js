@@ -375,7 +375,8 @@ function spanReasons(defs, lines, first, last, partial) {
     .sort((a, b) => top(a) - top(b));
   if (cut.includes(anchor)) {
     if (!partial) {
-      why.push('stops short of ' + anchor.name + ', which ends at ' + anchor.end + ', so mark the cite (partial) if meant');
+      why.push('stops short of ' + anchor.name + ', which ends at ' + anchor.end
+        + ', so mark the cite (partial) if meant');
     }
   } else if (cut.length) {
     why.push('cuts ' + cut[0].name + ' at ' + top(cut[0]) + ', which ends at ' + cut[0].end);
