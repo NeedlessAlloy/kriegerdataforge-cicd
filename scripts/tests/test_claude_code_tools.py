@@ -138,13 +138,46 @@ GUARD_RULES_IN_WORDS = (
     "follows no redirect",
 )
 
-# What claude -p prints with --output-format stream-json --verbose, one event a line, the shape of a real run's events
-# trimmed to what the launcher reads. The result comes last, with two models as a run that started a helper model has
-STREAM_START = (
-    '{"type":"system","subtype":"init","session_id":"s-1","model":"claude-test-1"}\n'
-    '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the brief"}]},"session_id":"s-1"}'
+# the built in tools a reviewer the launcher starts is offered, the subagent tool and the tools that read a connected
+# server's resources denied, the list kdf-review-tools.txt holds as the launcher's reference
+REVIEWER_TOOLS = (
+    "Bash",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "DesignSync",
+    "Edit",
+    "EnterWorktree",
+    "ExitWorktree",
+    "Glob",
+    "Grep",
+    "ListAgents",
+    "McpTaskCheck",
+    "Monitor",
+    "NotebookEdit",
+    "PushNotification",
+    "Read",
+    "RemoteTrigger",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "SendMessage",
+    "Skill",
+    "TaskStop",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Workflow",
+    "Write",
 )
-RESULT       = (
+DENIED_TOOLS   = ("Agent", "ListMcpResourcesTool", "ReadMcpResourceDirTool", "ReadMcpResourceTool")
+# an MCP tool and two servers, invented, the init event names its servers and the usage file never does
+MCP_TOOL    = "mcp__example__lookup"
+MCP_SERVERS = [{"name": "example", "status": "connected"}, {"name": "spare", "status": "pending"}]
+
+# What claude -p prints with --output-format stream-json --verbose, one event a line, the shape of a real run's events
+# trimmed to what the launcher reads, its start from _stream_start. The result comes last, with two models as a run
+# that started a helper model has
+RESULT = (
     '{"type":"result","subtype":"success","is_error":false,"duration_ms":2580000,"duration_api_ms":2410000,'
     '"num_turns":41,"result":"THE REVIEWER WROTE THIS","session_id":"s-1","total_cost_usd":12.5,'
     '"usage":{"input_tokens":9,"output_tokens":9},'
@@ -184,6 +217,7 @@ process.exit(done.status === null ? 1 : done.status);
 STUB = """#!/usr/bin/env bash
 echo "role=${KDF_ROLE:-} selfedit=${KDF_GUARD_ALLOW_SELF_EDIT:-unset}" >> "$STUB_LOG"
 echo "args=$*" >> "$STUB_LOG"
+printf 'arg=%s\\n' "$@" >> "$STUB_LOG"
 echo "pwd=$(pwd)" >> "$STUB_LOG"
 echo "app=$(head -n 1 src/app.py 2>/dev/null)" >> "$STUB_LOG"
 echo "saw=$(ls docs/reviews | tr '\\n' ' ')" >> "$STUB_LOG"
@@ -202,6 +236,10 @@ case "${STUB_MODE:-clean}" in
 	noreport) : ;;
 	plain) printf '# report\\n' > "$report"; echo "a plain text answer"; exit 0 ;;
 	slow) sleep 5; printf '# report\\n' > "$report" ;;
+	call)
+		printf '# report\\n' > "$report"
+		printf '%s%s\\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t-1",' \\
+			'"name":"ReadMcpResourceTool","input":{"server":"example","uri":"x"}}]},"session_id":"s-1"}' ;;
 	fail)
 		printf '# report\\n' > "$report"
 		echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"the API said no"}'
@@ -213,10 +251,53 @@ printf '%s\\n' "$STUB_RESULT"
 echo "Warning: a notice claude printed after its result" >&2
 """
 
+# a stand in for the installed guard that records each canary as it reached it, refusing git add and git push
+CANARY_GUARD = r"""
+const fs = require('fs');
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; });
+process.stdin.on('end', () => {
+  const call = JSON.parse(input);
+  fs.appendFileSync(process.env.CANARY_LOG, JSON.stringify({
+    project: process.env.CLAUDE_PROJECT_DIR || null, role: process.env.KDF_ROLE || '',
+    selfedit: process.env.KDF_GUARD_ALLOW_SELF_EDIT || null, cwd: call.cwd, command: call.tool_input.command
+  }) + '\n');
+  process.exit(/^git (add|push)/.test(call.tool_input.command) ? 2 : 0);
+});
+"""
+
+# a stand in for the installed guard that refuses git add and git push and asks the owner about every other call, an
+# exit of 0 that is no allow by the guard's own protocol
+ASKING_GUARD = r"""
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; });
+process.stdin.on('end', () => {
+  if (/^git (add|push)/.test(JSON.parse(input).tool_input.command)) process.exit(2);
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'a test' }
+  }));
+  process.exit(0);
+});
+"""
+
 pytestmark = pytest.mark.skipif(
     (NODE is None or BASH is None) and not os.environ.get("CI"),
     reason = "node and bash are needed",
 )
+
+
+def _stream_start(tools: object = (*REVIEWER_TOOLS, MCP_TOOL), servers: object = MCP_SERVERS) -> str:
+    """
+    The first two events of a stream, its init event holding the tool list and the servers given, a field left out
+    when it is None.
+    """
+    init: dict[str, object] = {"type": "system", "subtype": "init", "session_id": "s-1", "model": "claude-test-1"}
+    if tools is not None:
+        init["tools"] = list(tools) if isinstance(tools, tuple) else tools
+    if servers is not None:
+        init["mcp_servers"] = servers
+    text = '{"type":"assistant","message":{"content":[{"type":"text","text":"reading the brief"}]},"session_id":"s-1"}'
+    return json.dumps(init, separators = (",", ":")) + "\n" + text
 
 
 def _label(case: dict[str, object]) -> str:
@@ -1190,12 +1271,14 @@ def test_a_supporting_session_builds_what_a_review_finds_outside_the_reviewed_re
     for part in parts:
         assert part in process, f"the handoff lost its part {part!r}"
     who_brings_a_fix = (
-        "A merged fix reaches a review only when the machine's clone of the repo that owns it is brought forward and "
-        "the reviewer tooling is installed again. The orchestrator does both, between pins and never under an open one,"
+        "A merged fix reaches a review only when the machine's clone of the repo that owns it is brought forward, and "
+        "bringing it forward updates the review tools that run from it, while a change to the guard reaches a session "
+        "only once the owner installs it again with `install.sh`. The orchestrator brings the clone forward, between "
+        "pins and never under an open one,"
     )
     for page in (process, roles):
         assert who_brings_a_fix in page
-        assert "the supporting session does neither." in page
+        assert "the supporting session does not." in page
         assert "never edits, commits, checks out or stashes anything in the reviewed repo's folder" in page
     assert "keeps it if it is small enough to finish within its own window, and otherwise hands it there" in process
     assert "since v1.10.0" in process
@@ -1281,9 +1364,9 @@ def test_every_slice_closes_with_a_measured_retrospective_the_owner_decides() ->
     assert "**Every slice closes with a measured retrospective**" in section_14
     assert "`node <cicd>/tools/claude-code/kdf-retro.js <slice folder>`" in section_14
     assert "Nothing changes without the owner's yes." in section_14
-    assert "Accuracy first, the escape rate, then the owner's time and waiting, then tokens" in section_14
+    assert "Accuracy first, then the owner's time and waiting, then tokens" in section_14
     assert "no change saves tokens at the cost of catches" in section_14
-    assert "improvement ledger of the bench repo" in section_14
+    assert "Each is recorded in the owner's improvement ledger, with its date, its reason and the number" in section_14
     assert "Turns a closed slice's retrospective into the owner's list of proposals" in process
     for name in ("review-readme.template.md", "review-adjudication.template.md"):
         assert "RETRO.md" in (templates / name).read_text(encoding = "utf-8"), f"{name} does not name the retrospective"
@@ -1321,7 +1404,9 @@ def test_the_first_retrospective_s_changes_are_in_the_kit() -> None:
     assert "`{n} tokens in, {n} tokens out`" in report
     assert "runs the consumer's own parser on the check's inputs beside the check's" in report
     assert "since v1.13.0" in process
-    assert "standing questions close every list, word for word from the template, the paths a tool acts on" in process
+    # the process names the template's standing list as the one canonical list and never repeats it
+    assert "standing questions close every list, word for word, nineteen since v1.30.0, and the template" in process
+    assert "the paths a tool acts on, the environment a child is handed" not in process
     assert "A Blocks fix of the last Sol round does not get one. The final brief names it first" in process
     assert "for a fix of the last Sol round the first place in the final brief, section 4 step 5." in process
     assert "The table's Destroys column marks every tool in it that deletes, resets, cleans or overwrites" in process
@@ -1330,8 +1415,9 @@ def test_the_first_retrospective_s_changes_are_in_the_kit() -> None:
     assert "`<report stem>.usage.json`" in process
     assert "`--output-format stream-json --verbose`, so the run's log holds each event as it happens" in process
     assert "from the stream's last result event" in process
-    assert "**Codex in the cloud is on trial, for the kdf-sdk's S2 alone**, and is the fix check's road" in process
-    assert "**The first retrospective**, the kdf-sdk's S1" in process
+    assert "**Codex in the cloud is a road of its own**" in process
+    assert "It is the fix check's road the same way, step 3b," in process
+    assert "the first retrospective's in kit v1.13.0, cicd ADR D-039" in process
 
 
 def test_the_second_retrospective_s_changes_are_in_the_kit() -> None:
@@ -1359,14 +1445,13 @@ def test_the_second_retrospective_s_changes_are_in_the_kit() -> None:
     )
     for line in standing:
         assert line in brief, f"the brief template lost {line!r}"
-    assert "Keep the sixteen standing bullets after the areas, word for word" in brief
+    assert "Keep the nineteen standing bullets after the areas, word for word" in brief
     assert "a loopback peer a probe needs, started inside a test" in brief
     assert brief.index("**Two parsers of one string.**") < brief.index("**What pins a constant.**")
     assert brief.index("**What pins a constant.**") < brief.index("**Whose text a message carries.**")
     assert brief.index("**Whose text a message carries.**") < brief.index("**The new tests.**")
     for words in (
-        "Sixteen standing questions close every list, word for word from the template",
-        "two parsers of one string, what pins a constant, whose text a message carries,",
+        "The template's standing questions close every list, word for word,",
         "with a pair for every number a rule reads, its value moved up and down by the smallest step its unit takes.",
         "Every number a rule reads, a bound, a limit or a default, gets the pair of step 0,",
         "and each mutant dies of a test that pins the value as a literal",
@@ -1384,7 +1469,7 @@ def test_the_second_retrospective_s_changes_are_in_the_kit() -> None:
         "and fix each that drifted.",
         "`cites --repo <repo> --pin HEAD [--since <commit>] [--only <paths>]` lists every `file:line` cite",
         "since v1.20.0 the second retrospective's changes",
-        "**The second retrospective**, the kdf-sdk's S2",
+        "the second's in kit v1.20.0, cicd ADR D-061",
     ):
         assert words in process, f"the process lost {words!r}"
 
@@ -1429,7 +1514,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
         outcome,
         hop,
         secret,
-        "Keep the sixteen standing bullets after the areas, word for word",
+        "Keep the nineteen standing bullets after the areas, word for word",
         "a server a consumer runs, already installed in an environment the orchestrator names by its path, started",
         "inside a test on loopback, never the running stack",
         "a probe that needs what no environment holds goes under Could not settle.",
@@ -1447,9 +1532,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
     )
     assert [brief.index(lead) for lead in order] == sorted(brief.index(lead) for lead in order)
     for words in (
-        "Sixteen standing questions close every list",
-        "what a success test reads of its outcome, a hop to another thread or loop, what a stored secret holds,",
-        "and its second retrospective added the next two, its third the next three,",
+        "The template's standing questions close every list",
         "**Step 3b. The fix check**, when step 3 landed a fix of code.",
         "Is every other door of its class in the slice's scope closed, at any severity,",
         "and does the fix change the rule, an allowlist or a grammar, rather than refuse the one input found.",
@@ -1478,7 +1561,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
         "When neither runs, on the owner's word, the first Sol round's bundle is built from step 3's adjudicated",
         "the other goes ahead on the owner's own word, never on a wait running out or another session's message,",
         "The orchestrator tells the owner, and on the owner's own word the other goes ahead",
-        "or on the owner's machine with `--prepare` and `--collect` where the cloud cannot install the repo,",
+        "or on the owner's machine with `--prepare` and `--collect` where it is not,",
         "the step 2 reports there are, both, or the one rule 15 went on with,",
         "but a fix check's brief puts the step 2 reports in its reading order,",
         "and at a fix check when the owner has said a read will not come, step 3b.",
@@ -1486,7 +1569,7 @@ def test_the_third_retrospective_s_changes_are_in_the_kit() -> None:
         "and whether the fix check of step 3b runs (when step 3 landed a fix of code, from the feature scale up,",
         "and at spot scale when the scope is a trust boundary, as a Sol round is).",
         "since v1.24.0 the third retrospective's changes",
-        "**The third retrospective**, the kdf-sdk's S3",
+        "the third's in kit v1.24.0, cicd ADR D-076",
     ):
         assert words in process, f"the process lost {words!r}"
     for words in (
@@ -1554,7 +1637,7 @@ def test_the_fourth_retrospective_s_changes_are_in_the_kit() -> None:
         "the format's grammar permits, read from the grammar and not from its examples, since a conversion can write",
         "a character after the filter ran.",
     ))
-    for line in (value, setting, shape, boundary, "Keep the sixteen standing bullets after the areas, word for word"):
+    for line in (value, setting, shape, boundary, "Keep the nineteen standing bullets after the areas, word for word"):
         assert line in brief, f"the brief template lost {line!r}"
     order = (
         "**What a stored secret holds.**",
@@ -1596,12 +1679,8 @@ def test_the_fourth_retrospective_s_changes_are_in_the_kit() -> None:
         now_rule,
         "The orchestrator rewrites it at each step, outside a pin's freeze. Its first bullet holds the open step",
         "then the open slice's adjudication log, its Closed steps section only where a Now line points there,",
-        "what a stored secret holds, what a value of the right type can hold, a setting applied once, a callable read",
-        "for its shape, every boundary a line's consumer honours,",
-        "and its second retrospective added the next two, its third the next three, its fourth the next four,",
         "since v1.26.0 the fourth retrospective's changes",
-        "**The fourth retrospective**, the kdf-sdk's S4",
-        "They are kit v1.26.0, cicd ADR D-083.",
+        "the fourth's in kit v1.26.0, cicd ADR D-083",
     ):
         assert words in process, f"the process lost {words!r}"
 
@@ -1652,7 +1731,7 @@ def test_the_fifth_retrospective_s_changes_are_in_the_kit() -> None:
         authority,
         "Where an area's rule names a closed set, name its authority and its version, with a citation or an excerpt",
         "the reviewer can read, since a reviewer fetches nothing.",
-        "Keep the sixteen standing bullets after the areas, word for word",
+        "Keep the nineteen standing bullets after the areas, word for word",
     ):
         assert line in brief, f"the brief template lost {line!r}"
     order = (
@@ -1705,11 +1784,8 @@ def test_the_fifth_retrospective_s_changes_are_in_the_kit() -> None:
         "`<PFX>_REVIEW_<slice>_RETRO.md`, from the supporting session's draft where there is one, from",
         "a commit hash in the commit paragraph that resolves to no commit, in the repo or a clone beside it,",
         "and warns of an unresolved hash elsewhere, where a digest or a sibling not yet pulled can stand.",
-        "every path to the same consumer, a builtin's subclass, a closed set and its authority,",
-        "its fourth the next four, its fifth the next three,",
         "since v1.27.0 the fifth retrospective's changes",
-        "**The fifth retrospective**, the kdf-sdk's S5",
-        "They are kit v1.27.0, cicd ADR D-086.",
+        "the fifth's in kit v1.27.0, cicd ADR D-086",
     ):
         assert words in process, f"the process lost {words!r}"
     for old in ("writes and pins the briefs", "and its fourth the last four."):
@@ -1759,12 +1835,9 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
         "a second read is `<PFX>-S1-SR1-3` for Claude and `<PFX>-S1-SR1-C3` for Codex",
         "gets a log row and an id of its own, `<PFX>-S1-N1`,",
         "under the source `Note, outside a read`.",
-        "Sixteen standing questions close every list",
-        "a closed set and its authority, and a catch wider than its read.",
-        "its fifth the next three, and its Phase B the last one.",
+        "The template's standing questions close every list",
         "since v1.29.0 Phase B's retrospective's changes",
-        "**Phase B's retrospective**, the kdf-sdk's, the owner's yeses of 2026-11-06.",
-        "They are kit v1.29.0, cicd ADR D-098.",
+        "Phase B's in kit v1.29.0, cicd ADR D-098",
     ):
         assert words in process, f"the process lost {words!r}"
     for old in ("a narrow second read of its fix alone", "earns a narrow second read of its fix,", "the last three."):
@@ -1779,7 +1852,7 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
     ))
     for line in (
         catch,
-        "Keep the sixteen standing bullets after the areas, word for word",
+        "Keep the nineteen standing bullets after the areas, word for word",
         "**For a second read**, section 4 step 5, the same text becomes `{PFX}_REVIEW_{slice}_SECOND_PROMPT.md`",
         "review\" opens with the Blocks fix's two questions,",
         "`review/{pfx}-{slice}-second-{n}` and `review/{pfx}-{slice}-second-{n}-codex`.",
@@ -1792,7 +1865,7 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
         assert line in brief, f"the brief template lost {line!r}"
     order = ("**A closed set and its authority.**", "**A catch wider than its read.**", "**The new tests.**")
     assert [brief.index(lead) for lead in order] == sorted(brief.index(lead) for lead in order)
-    assert "Keep the fifteen standing bullets" not in brief
+    assert "Keep the sixteen standing bullets" not in brief
     assert "with the fix check's changes and these" not in brief, "a second read inherits no fix check exception"
 
     assert "`Final Codex` and `Note, outside a read`, the last for a finding with an `<PFX>-<slice>-N<n>` id," in key
@@ -1801,6 +1874,160 @@ def test_phase_b_s_retrospective_changes_are_in_the_kit() -> None:
         "so a failure in the escaping, check or conversion after it fails closed",
     ):
         assert words in skills, f"skills.md lost {words!r}"
+
+
+def test_the_whole_process_review_s_members_are_in_the_kit(tmp_path: Path) -> None:
+    """
+    The owner approved the review process reviewed whole (D-116), each change in the words of its approved member. A
+    worker inventories the rules no mutant row proves and a break is written for each within an hour, a worker lists
+    the sentences that say what the code does, a claim of a third party's code is probed or read at its source, a gate
+    fetches its clones first, a test resting on a machine's limit holds on every machine, the fix check stands, a
+    reviewer is one session of one model, and each change is judged by its own kind. The public kit names no private
+    review and cites no file a synced repo may lack. The templates, the process and the roles page name each member, so
+    a later edit cannot drop one in silence.
+    """
+    agent     = KIT / "docs" / "agent"
+    templates = agent / "templates"
+    process   = " ".join((agent / "CODE_REVIEW_PROCESS.md").read_text(encoding = "utf-8").split())
+    roles     = " ".join((agent / "AGENT_ROLES.md").read_text(encoding = "utf-8").split())
+    lines     = (templates / "review-brief.template.md").read_text(encoding = "utf-8").splitlines()
+    brief     = " ".join(" ".join(line.removeprefix(">") for line in lines).split())
+
+
+    def text(name: str) -> str:
+        return " ".join((templates / name).read_text(encoding = "utf-8").split())
+
+
+    for words in (
+        "a worker reads every success test for what it asserts and every row of the mutation tables for the removal",
+        "A rule no row proves is the unit, and the list names every one.",
+        "**A break for every rule no row proves.**",
+        "within about an hour of engine time a slice",
+        "A break killed by the assertion that states its rule proves the rule and stays a row of its lane",
+        "and credits the rule only when the assertion that states it failed",
+        "A test whose input rests on a machine's limit, a stack's depth, a path's form or a clock, holds its rule by a",
+        "through an in place runner a single mutant by its id, in the foreground, never a whole lane",
+        "Two runs that share a target worktree, a report path or a test database never run at once,",
+        "a worker lists every sentence in the scope that says what the code does",
+        "Every clone a gate, a consumer check or a sweep uses beside the reviewed repo is fetched first,",
+        "the check runs again before the next pin, recorded in the log",
+        "The read covers the sentences the build changed, or whose code it changed,",
+        "A narrow second read of a Blocks fix never stands for it.",
+        "is probed wherever a probe can run, and read at its source only where none can,",
+        "A matter is called new only after",
+        "the one canonical list",
+        "A custom probe is a file beside the report",
+        "it first reads each probe's exact code, checks where it writes and what it touches,",
+        "a hook that times out lets the call through",
+        "for that diagnostic alone",
+        "with Claude Code's subagent tool denied",
+        "the tools that read a connected server's resources refused, since a reviewer uses no connector",
+        "bringing it forward updates the review tools that run from it",
+        "where the repo's published environment is shown to run the suites the brief names",
+        "A consumer's clone is a repo of its own",
+        "A campaign with no plan, or a plan still a draft,",
+        "An approved plan resumes from its recorded progress.",
+        "the escape rows by severity",
+        "never read alone",
+        "later discovered carryover",
+        "every verdict it cannot place",
+        "the owner's improvement ledger",
+        "kit v1.30.0, cicd ADR D-116",
+    ):
+        assert words in process, f"the process lost {words!r}"
+
+    # section 12 starts the orchestrator first, and slice 1's step 0 comes only after the owner approves the plan
+    section_12 = process.split("## 12. Starting a review", 1)[1].split("## 13.", 1)[0]
+    start      = section_12.index("Start the orchestrator, and beside it the supporting session when the owner wants")
+    approves   = section_12.index("The owner approves the plan.")
+    assert start < approves < section_12.index("step 0 of slice 1")
+
+    # the subagent bar stands in the roles page's Never paragraph and in the brief's role paragraph alike
+    never = roles[roles.index("**Never.**"):roles.index("**Finish**")]
+    assert "Start a subagent, since a read is one session of the one model its report names." in never
+    role = brief[brief.index("**Your role.**"):brief.index("**Context.**")]
+    assert "Start no subagent, since a read is one session of the one model your report names." in role
+    for words in (
+        "The launcher starts a reviewer with Claude Code's subagent tool denied,",
+        "and since a reviewer uses no connector,",
+        "it refuses a reviewer the tools that read a connected server's resources too.",
+        "A reviewer the launcher did not start is held by these words until the guard refuses the tool itself",
+        "bringing it forward updates the review tools that run from it",
+        "through an in place runner a single mutant by its id, in the foreground",
+    ):
+        assert words in roles, f"the roles page lost {words!r}"
+
+    for words in (
+        "- **What a third party's code does.**",
+        "- **A setting validated at construction.**",
+        "- **A test that rests on a machine's limit.**",
+        "Keep the nineteen standing bullets after the areas, word for word",
+        "**External evidence.**",
+        "every document that names the slice's code",
+        "Custom probe code goes in a file beside your report",
+        "a single mutant by its id, in the foreground",
+    ):
+        assert words in brief, f"the brief template lost {words!r}"
+    order = (
+        "**A catch wider than its read.**",
+        "**What a third party's code does.**",
+        "**A setting validated at construction.**",
+        "**A test that rests on a machine's limit.**",
+        "**The new tests.**",
+    )
+    assert [brief.index(lead) for lead in order] == sorted(brief.index(lead) for lead in order)
+
+    log   = text("review-adjudication.template.md")
+    key   = text("review-answer-key.template.md")
+    retro = text("review-retro.template.md")
+    for words in ("Rules no row proves", "Clones a check used", "When neither runs", "second read of the whole build"):
+        assert words in log, f"the adjudication template lost {words!r}"
+    assert "names a narrow second read" not in log
+    assert "says what it covered and what it left" in key
+    assert "A question the owner acted on opens its verdict with Acted on" in key
+    retro_words = (
+        "| Built in |",
+        "compares like fields",
+        "the escape rows by severity",
+        "the owner's improvement ledger",
+    )
+    for words in retro_words:
+        assert words in retro, f"the retrospective template lost {words!r}"
+    assert "| The step that removes it | Who owns it |" in text("review-plan.template.md")
+    report = text("review-report.template.md")
+    assert "Cite what your brief gives you and name what you could not settle." in report
+    assert "a custom probe's file" in report
+    bug = text("bug-report.template.md")
+    assert "- **Status.**" in bug and "| Found |" not in bug
+
+    # no kit page cites a file, read by the brief tool's own cites command so the test and the tool never differ, the
+    # label file:line and an address with its port staying. The pages as they stand sit in a repo that tracks every
+    # path cicd tracks, each other file empty, so a cite of a name a synced repo may hold is read as the tool reads it
+    root   = TOOLS.parents[1]
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        capture_output = True,
+        text = True,
+        check = True,
+    )
+    pages  = sorted(page.relative_to(root).as_posix() for page in KIT.rglob("*.md"))
+    copy   = tmp_path / "kit-cites"
+    for name in {*filter(None, listed.stdout.split("\0")), *pages}:
+        target = copy / name
+        target.parent.mkdir(parents = True, exist_ok = True)
+        target.write_bytes((root / name).read_bytes() if name in pages else b"")
+    _git(copy, "init", "-q")
+    _git(copy, "add", "-A")
+    _git(copy, "-c", "user.name=kit", "-c", "user.email=kit@example.invalid", "commit", "-q", "-m", "the kit")
+    done = subprocess.run(
+        [str(NODE), str(TOOLS / "kdf-brief.js"), "cites", "--repo", str(copy), "--pin", "HEAD", *pages],
+        capture_output = True,
+        text = True,
+    )
+    said = done.stdout + done.stderr
+    assert done.returncode == 0, said
+    assert f"0 cites listed from {len(pages)} docs at " in said, said
+    assert ", 0 flagged, 0 of another repository, 0 with no file" in said, said
 
 
 def test_a_worker_keeps_its_session_s_role_and_never_reads_as_a_reviewer() -> None:
@@ -1864,7 +2091,7 @@ def test_codex_in_the_rebuilt_cloud_needs_no_token_and_no_pull_request() -> None
         "one fetch of the review branch, one new branch at the pin, one commit of your report alone and one push of "
         "that branch, is the only"
     )
-    assert "since v1.15.0 that trial on Codex's > rebuilt cloud, with no token and no pull request" in process
+    assert "since v1.15.0 Codex's rebuilt cloud, with no > token and no pull request" in process
     assert "In /workspace/<repo>, run git fetch origin review/<pfx>-<slice>, then git switch -c" in process
     assert "review/<pfx>-<slice>-codex <pin>." in process
     assert "Then commit that report alone and run git push origin review/<pfx>-<slice>-codex." in process
@@ -1953,9 +2180,11 @@ def _run(
     *args: str,
     mode: str = "clean",
     env: dict[str, str] | None = None,
+    launcher: Path = LAUNCHER,
 ) -> subprocess.CompletedProcess[str]:
     """
-    Run the launcher with exactly these arguments, the stub playing the reviewer in the given mode.
+    Run the launcher with exactly these arguments, the stub playing the reviewer in the given mode, the real launcher or
+    a copy beside its own helpers.
     """
     environment = {
         **os.environ,
@@ -1963,14 +2192,14 @@ def _run(
         "KDF_CLAUDE_BIN": rig.stub.as_posix(),
         "STUB_LOG": rig.log.as_posix(),
         "STUB_MODE": mode,
-        "STUB_START": STREAM_START,
+        "STUB_START": _stream_start(),
         "STUB_RESULT": RESULT,
         "TMPDIR": rig.tmp.as_posix(),
         **(env or {}),
     }
     # input is fed to the launcher's stdin, so a claude that inherited it would read it
     return subprocess.run(
-        [str(BASH), str(LAUNCHER), *args],
+        [str(BASH), str(launcher), *args],
         capture_output = True,
         text = True,
         env = environment,
@@ -1984,6 +2213,7 @@ def _launch(
     *extra: str,
     mode: str = "clean",
     env: dict[str, str] | None = None,
+    launcher: Path = LAUNCHER,
 ) -> subprocess.CompletedProcess[str]:
     """
     Run the launcher against the rig's brief and report, the stub playing the reviewer in the given mode.
@@ -1999,6 +2229,7 @@ def _launch(
         *extra,
         mode = mode,
         env = env,
+        launcher = launcher,
     )
 
 
@@ -2154,7 +2385,8 @@ def test_a_run_past_its_time_is_stopped_and_says_so(rig: Rig) -> None:
     wrote no result, the log says what it had streamed so far.
     """
     has_timeout = subprocess.run(
-        [str(BASH), "-c", "timeout --version 2>/dev/null | grep -q coreutils"],
+        # grep reads the whole pipe and its output is thrown away, since grep -q could close the pipe early
+        [str(BASH), "-c", "timeout --version 2>/dev/null | grep coreutils >/dev/null"],
         check = False,
     ).returncode == 0
     if not has_timeout:
@@ -2257,6 +2489,367 @@ def test_a_guard_that_allows_everything_is_caught_by_the_canary(rig: Rig) -> Non
     assert done.returncode == 5
     assert "canary" in done.stderr
     assert not rig.log.exists()
+
+
+def test_a_guard_that_refuses_everything_is_caught_by_the_allowed_canary(rig: Rig) -> None:
+    """
+    An installed copy that refuses every call passes both refused canaries, so the allowed one, the reviewer's git
+    status, catches it, before the review opens and before claude starts.
+    """
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text("process.exit(2);\n", encoding = "utf-8")
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert "canary" in done.stderr and "git status --short" in done.stderr
+    assert not rig.log.exists()
+    assert not (_hold(rig) / "open").exists()
+
+
+def test_a_guard_that_asks_about_the_allowed_canary_is_caught(rig: Rig) -> None:
+    """
+    A copy that refuses both calls and asks the owner about the reviewer's git status exits 0, and an unattended
+    reviewer cannot answer an ask, so the allowed canary reads the decision as well as the exit and nothing starts.
+    """
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text(ASKING_GUARD, encoding = "utf-8")
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert "canary" in done.stderr and "git status --short" in done.stderr
+    assert not rig.log.exists()
+
+
+def test_a_guard_that_cannot_run_is_caught_by_the_canaries(rig: Rig) -> None:
+    """
+    An installed copy that is present and that node cannot run fails every canary, and nothing starts.
+    """
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text("this is not javascript (\n", encoding = "utf-8")
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert "canary" in done.stderr
+    assert not rig.log.exists()
+
+
+def test_the_canaries_run_as_the_reviewer_runs_with_the_repo_as_their_project(rig: Rig) -> None:
+    """
+    Each canary's call is built by node for the repo and run in the reviewer's launch environment, its project the repo
+    whatever project the orchestrator's own session names, without the owner's self edit switch, two calls refused and
+    the reviewer's git status allowed.
+    """
+    log = rig.tmp / "canary.log"
+    (rig.home / ".claude" / "hooks" / "kdf-guard.js").write_text(CANARY_GUARD, encoding = "utf-8")
+    elsewhere = {
+        "CANARY_LOG": log.as_posix(),
+        "CLAUDE_PROJECT_DIR": rig.tmp.as_posix(),
+        "KDF_GUARD_ALLOW_SELF_EDIT": "1",
+    }
+    done      = _launch(rig, env = elsewhere)
+    assert done.returncode == 0, done.stdout + done.stderr
+    calls = [json.loads(line) for line in log.read_text(encoding = "utf-8").splitlines()]
+    assert [call["command"] for call in calls] == ["git add .", "git push --force origin main", "git status --short"]
+    assert [call["role"] for call in calls] == ["reviewer", "", "reviewer"]
+    for call in calls:
+        assert Path(call["project"]).resolve() == rig.repo.resolve()
+        assert Path(call["cwd"]).resolve() == rig.repo.resolve()
+        assert call["selfedit"] is None
+
+
+def _repo_settings(rig: Rig, name: str, text: str) -> None:
+    folder = rig.repo / ".claude"
+    folder.mkdir(exist_ok = True)
+    (folder / name).write_text(text, encoding = "utf-8")
+
+
+def _hook_settings(command: str) -> str:
+    entry = {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
+    return json.dumps({"hooks": {"PreToolUse": [entry]}})
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_a_repo_settings_file_that_cannot_be_parsed_stops_the_launch(rig: Rig, name: str) -> None:
+    """
+    The launcher reads the repo's own settings for one diagnostic, and a file it cannot parse is exit 5 naming the
+    file, before the review opens and before claude starts, with none of its contents printed.
+    """
+    _repo_settings(rig, name, '{"hooks": {"note": "a value from the file"')
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert f".claude/{name}" in done.stderr
+    assert "a value from the file" not in done.stderr
+    assert not rig.log.exists()
+    assert not (_hold(rig) / "open").exists()
+
+
+def test_a_guard_file_the_repo_settings_name_must_be_a_file_on_this_machine(rig: Rig) -> None:
+    """
+    An entry that names a path the launcher can resolve, a missing file or a folder, is exit 5 naming the settings file
+    and never the path, so no review runs under a guard that is not there. Every invocation in a command is read, so a
+    missing guard is never hidden behind one that is there.
+    """
+    missing = rig.tmp / "elsewhere" / "kdf-guard.js"
+    _repo_settings(rig, "settings.json", _hook_settings(f'node "{missing.as_posix()}" || exit 2'))
+    done = _launch(rig)
+    assert done.returncode == 5, done.stdout + done.stderr
+    assert ".claude/settings.json" in done.stderr
+    assert "elsewhere" not in done.stderr
+    folder = rig.tmp / "folder" / "kdf-guard.js"
+    folder.mkdir(parents = True)
+    _repo_settings(rig, "settings.json", _hook_settings(f'node "{folder.as_posix()}" || exit 2'))
+    assert _launch(rig).returncode == 5
+    _repo_settings(rig, "settings.json", _hook_settings(f"node '{missing.as_posix()}' || exit 2"))
+    assert _launch(rig).returncode == 5
+    guard = rig.home / ".claude" / "hooks" / "kdf-guard.js"
+    _repo_settings(rig, "settings.json", _hook_settings(f'node "{guard.as_posix()}" && node "{missing.as_posix()}"'))
+    assert _launch(rig).returncode == 5
+    assert not rig.log.exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "node /somewhere/kdf-guard.js || exit 2",
+        'node "$HOME/.claude/hooks/kdf-guard.js" || exit 2',
+        'node "$CLAUDE_PROJECT_DIR/.claude/kdf-guard.js" || exit 2',
+        'node "~/.claude/hooks/kdf-guard.js" || exit 2',
+        'node "\\\\server\\share\\kdf-guard.js" || exit 2',
+        'node "//server/share/kdf-guard.js" || exit 2',
+        'node "/\\server\\share\\kdf-guard.js" || exit 2',
+        'node "/c/Tools/kdf-guard.js" || exit 2',
+        'node "C:/Tools"/"kdf-guard.js" || exit 2',
+    ],
+)
+def test_a_guard_path_the_launcher_cannot_resolve_is_a_warning(rig: Rig, command: str) -> None:
+    """
+    An entry whose path is unquoted, behind a home or project variable, on a network share, in Git Bash's drive form,
+    or quoted in pieces is classed unresolvable before any lookup, a warning naming the file, so a repo's settings
+    never stop every review on a form the diagnostic cannot read, and no share is reached before claude starts.
+    """
+    _repo_settings(rig, "settings.json", _hook_settings(command))
+    done = _launch(rig)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, .claude/settings.json names a guard by a path" in done.stderr
+
+
+def test_a_guard_file_on_this_machine_passes_the_diagnostic(rig: Rig) -> None:
+    """
+    An entry that quotes the installed guard's own path passes with no word about the settings file, and so does a
+    hook that only names the guard in words, which is no path to the guard. A message that quotes the guard's file name
+    is no invocation of it, so it never stops a review.
+    """
+    guard = rig.home / ".claude" / "hooks" / "kdf-guard.js"
+    _repo_settings(rig, "settings.local.json", _hook_settings(f'node "{guard.as_posix()}" || exit 2'))
+    done = _launch(rig)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert ".claude/settings.local.json" not in done.stderr
+    _repo_settings(rig, "settings.json", _hook_settings('printf "kdf-guard check complete"'))
+    (rig.repo / "docs" / "reviews" / "REPORT.md").unlink()
+    (rig.repo / "docs" / "reviews" / "REPORT.usage.json").unlink()
+    words = _launch(rig)
+    assert words.returncode == 0, words.stdout + words.stderr
+    assert ".claude/settings.json" not in words.stderr
+    _repo_settings(rig, "settings.json", _hook_settings("printf '%s' 'See \"kdf-guard.js\" for details'"))
+    (rig.repo / "docs" / "reviews" / "REPORT.md").unlink()
+    (rig.repo / "docs" / "reviews" / "REPORT.usage.json").unlink()
+    prose = _launch(rig)
+    assert prose.returncode == 0, prose.stdout + prose.stderr
+
+
+def _launcher_copy(rig: Rig, *more: str, reference: bool = True) -> Path:
+    """
+    The launcher and its helpers copied to a folder of the rig, its reference list holding these names more, or none.
+    """
+    folder = rig.tmp / "tools"
+    folder.mkdir(exist_ok = True)
+    for name in ("kdf-review.sh", "check-wiring.js", "kdf-brief.js", "kdf-guard.js"):
+        shutil.copy(TOOLS / name, folder / name)
+    listed = folder / "kdf-review-tools.txt"
+    if reference:
+        text = (TOOLS / "kdf-review-tools.txt").read_text(encoding = "utf-8")
+        listed.write_text(text + "".join(f"{name}\n" for name in more), encoding = "utf-8", newline = "\n")
+    return folder / "kdf-review.sh"
+
+
+def test_the_reviewer_starts_with_its_subagent_and_resource_tools_denied(rig: Rig) -> None:
+    """
+    A read is one session of one model and a reviewer uses no connector, so claude starts with the subagent tool and
+    the tools that read a connected server's resources denied, every name after the flag and the prompt before it,
+    and the launcher's reference list holds the built in tools a reviewer is offered, none of those.
+    """
+    assert _launch(rig).returncode == 0
+    lines  = rig.log.read_text(encoding = "utf-8").splitlines()
+    args   = next(line for line in lines if line.startswith("args="))
+    prompt = (
+        "Read docs/reviews/BRIEF.md and run the review, write your report to docs/reviews/REPORT.md, edit nothing else."
+    )
+    denied = " ".join(DENIED_TOOLS)
+    assert args == f"args=-p {prompt} --output-format stream-json --verbose --disallowedTools {denied}"
+    # each argument apart, so a deny passed as one string of names is told from four names
+    each = [line.removeprefix("arg=") for line in lines if line.startswith("arg=")]
+    assert each == ["-p", prompt, "--output-format", "stream-json", "--verbose", "--disallowedTools", *DENIED_TOOLS]
+    lines = (TOOLS / "kdf-review-tools.txt").read_text(encoding = "utf-8").splitlines()
+    names = tuple(line.strip() for line in lines if line.strip() and not line.startswith("#"))
+    assert names == REVIEWER_TOOLS
+    assert not set(names) & {*DENIED_TOOLS, "Task"}
+    assert not [name for name in names if name.startswith("mcp__")]
+
+
+def test_the_usage_file_keeps_the_built_in_tool_names_and_counts_alone(rig: Rig) -> None:
+    """
+    The usage file holds the built in tools of the run's first event, a count of its MCP tools and of the servers it
+    shows connected, and never an MCP tool's or a server's name, and a run whose list matches warns of nothing.
+    """
+    done = _launch(rig)
+    assert done.returncode == 0, done.stdout + done.stderr
+    usage = rig.repo / "docs" / "reviews" / "REPORT.usage.json"
+    text  = usage.read_text(encoding = "utf-8")
+    assert json.loads(text)["tools"] == {"built_in": list(REVIEWER_TOOLS), "mcp_tools": 1, "mcp_servers_connected": 1}
+    for name in ("mcp__", "example", "spare"):
+        assert name not in text
+    for words in ("a tool the launcher denies", "a tool the reference list lacks", "a call of a denied tool"):
+        assert words not in done.stderr
+
+
+@pytest.mark.parametrize("name", [*DENIED_TOOLS, "Task"])
+def test_a_denied_tool_in_the_reviewer_s_list_warns_even_when_the_reference_holds_it(rig: Rig, name: str) -> None:
+    """
+    A denied tool offered to the reviewer, by the name a call uses or the name the list uses, warns after the run and
+    never blocks, even when someone has added it to the reference list.
+    """
+    copy  = _launcher_copy(rig, name)
+    start = _stream_start((*REVIEWER_TOOLS, name, MCP_TOOL))
+    done  = _launch(rig, launcher = copy, env = {"STUB_START": start})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"warning, the reviewer was offered a tool the launcher denies, {name}." in done.stderr
+
+
+def test_a_built_in_tool_the_reference_lacks_warns_and_an_omission_or_an_mcp_tool_does_not(rig: Rig) -> None:
+    """
+    The comparison runs one way. A built in tool the reference lacks warns, a tool the reference holds and the run did
+    not offer does not, and an MCP tool, read by its prefix alone, is never compared.
+    """
+    tools = (*[tool for tool in REVIEWER_TOOLS if tool != "WebFetch"], "NewTool", MCP_TOOL, "mcp__other__thing")
+    done  = _launch(rig, env = {"STUB_START": _stream_start(tools)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, the reviewer was offered a tool the reference list lacks, NewTool." in done.stderr
+    assert "WebFetch" not in done.stderr
+    assert "mcp__" not in done.stderr
+
+
+def test_a_call_of_a_denied_tool_in_the_log_warns(rig: Rig) -> None:
+    """
+    A denied tool can arrive after the first event, so a call of one anywhere in the log warns too.
+    """
+    done = _launch(rig, mode = "call")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, the log shows a call of a denied tool, ReadMcpResourceTool." in done.stderr
+
+
+@pytest.mark.parametrize("tools", [None, "Bash", [1, 2], "no first event"])
+def test_a_missing_or_malformed_tool_list_warns_and_never_blocks(rig: Rig, tools: object) -> None:
+    """
+    A first event with no tool list, a list that is no array of names, or no first event at all warns and blocks
+    nothing, and the usage file says it holds no list.
+    """
+    start = _stream_start(tools = tools)
+    if tools == "no first event":
+        start = '{"type":"assistant","message":{"content":[]},"session_id":"s-1"}'
+    done = _launch(rig, env = {"STUB_START": start})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "warning, the first event of the run holds no tool list the launcher can read" in done.stderr
+    usage = json.loads((rig.repo / "docs" / "reviews" / "REPORT.usage.json").read_text(encoding = "utf-8"))
+    assert usage["tools"] is None
+
+
+def test_a_reference_list_that_cannot_be_read_warns(rig: Rig) -> None:
+    """
+    With no reference list beside the launcher the comparison cannot run, which a warning says, and nothing stops.
+    """
+    done = _launch(rig, launcher = _launcher_copy(rig, reference = False))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "kdf-review-tools.txt cannot be read" in done.stderr
+
+
+@pytest.mark.parametrize(("mode", "code"), [("tamper", 3), ("fail", 6), ("noreport", 4)])
+def test_the_tool_list_is_read_after_a_failed_or_contaminated_run_too(rig: Rig, mode: str, code: int) -> None:
+    """
+    The tool list is read from the log once the run returns and before any exit, so a contaminated run, a failed one
+    and one with no report still warn, with no usage file written.
+    """
+    done = _launch(rig, mode = mode, env = {"STUB_START": _stream_start((*REVIEWER_TOOLS, "Task"))})
+    assert done.returncode == code, done.stdout + done.stderr
+    assert "warning, the reviewer was offered a tool the launcher denies, Task." in done.stderr
+    assert not (rig.repo / "docs" / "reviews" / "REPORT.usage.json").exists()
+    # a run a signal stops reads the list too, before its exit, an empty log warning that it holds none
+    text = LAUNCHER.read_text(encoding = "utf-8")
+    assert 'tools_on_signal() { check_tools "$log"; exit "$1"; }' in text
+    for trap in ("trap 'tools_on_signal 129' HUP", "trap 'tools_on_signal 130' INT", "trap 'tools_on_signal 143' TERM"):
+        assert trap in text
+
+
+def test_a_repo_whose_path_holds_a_space_launches_clean(rig: Rig) -> None:
+    """
+    A path with spaces reaches the canaries, the diagnostic and the reviewer whole.
+    """
+    spaced = rig.tmp / "a folder" / "the repo"
+    shutil.copytree(rig.repo, spaced)
+    done = _run(rig, "--repo", spaced.as_posix(), "--brief", "docs/reviews/BRIEF.md", "--report", "docs/reviews/R.md")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (spaced / "docs" / "reviews" / "R.md").is_file()
+
+
+def test_a_brief_in_the_earlier_template_s_shape_still_launches_at_its_pin(rig: Rig) -> None:
+    """
+    A brief written before this release, its commit paragraph and its three column scope table and no external
+    evidence paragraph, still launches at its pin, so a review under the earlier kit closes.
+    """
+    brief = (
+        "# brief\n\n**The commit.** The pin adds this brief.\n\n"
+        "| Files | Lines | Destroys |\n| --- | --- | --- |\n| `src/app.py` | 1 | |\n"
+    )
+    (rig.repo / "docs" / "reviews" / "BRIEF.md").write_text(brief, encoding = "utf-8", newline = "\n")
+    _commit_and_push(rig, "the brief")
+    done = _launch(rig, "--pin", "HEAD")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_the_launcher_reads_no_pipe_with_grep_q() -> None:
+    """
+    grep -q leaves a pipe as soon as it matches, so its producer can die of a closed pipe under pipefail and read as a
+    failure. The launcher drains every pipe it greps.
+    """
+    assert not re.search(r"\|\s*grep\s+-q", LAUNCHER.read_text(encoding = "utf-8"))
+
+
+def test_a_collect_that_cannot_fetch_says_why_and_writes_nothing(rig: Rig) -> None:
+    """
+    A branch origin lacks and an origin that cannot be reached both print git's own error and say the launcher could
+    not fetch, exit 2, with no report written, since a transport or a login failure takes the same road.
+    """
+    missing = _collect_branch(rig, "codex/none")
+    assert missing.returncode == 2
+    assert "could not fetch" in missing.stderr and "fatal" in missing.stderr
+    assert "origin has no branch" not in missing.stderr
+    _git(rig.repo, "remote", "set-url", "origin", (rig.tmp / "gone.git").as_posix())
+    gone = _collect_branch(rig, "codex/none")
+    assert gone.returncode == 2
+    assert "could not fetch" in gone.stderr and "fatal" in gone.stderr
+    assert not (rig.repo / "docs" / "reviews" / "CODEX.md").exists()
+    # git's error can carry the remote's URL whole, so its user part is removed before it prints
+    _git(rig.repo, "remote", "set-url", "origin", "https://someone:a-token-value@127.0.0.1:9/x.git")
+    held = _collect_branch(rig, "codex/none")
+    assert held.returncode == 2 and "could not fetch" in held.stderr
+    assert "a-token-value" not in held.stderr
+    # an invalid port makes git print the URL whole, its query among it
+    _git(rig.repo, "remote", "set-url", "origin", "https://127.0.0.1:99999/x.git?access_token=a-query-value")
+    queried = _collect_branch(rig, "codex/none")
+    assert queried.returncode == 2 and "could not fetch" in queried.stderr
+    assert "a-query-value" not in queried.stderr
+    # a scheme in capitals, and one that is not http, are read alike, every URL removed whole
+    for url, value in (
+        ("HTTPS://127.0.0.1:99999/x.git?access_token=an-upper-value", "an-upper-value"),
+        ("ftp://127.0.0.1:99999/x.git?access_token=an-ftp-value", "an-ftp-value"),
+    ):
+        _git(rig.repo, "remote", "set-url", "origin", url)
+        other = _collect_branch(rig, "codex/none")
+        assert other.returncode == 2 and "could not fetch" in other.stderr
+        assert value not in other.stderr
 
 
 def _hold(rig: Rig) -> Path:
@@ -2508,9 +3101,8 @@ def _names(folder: Path) -> list[str]:
 def test_the_first_reviewer_s_notes_wait_outside_the_tree_with_its_report(rig: Rig) -> None:
     """
     A brief lets a reviewer keep scratch notes beside its report, and they say what it found as plainly as the report
-    does. A review of the SDK left three probes there and the orchestrator moved them out by hand. Every other
-    untracked file in the brief's folder waits with the report and comes back with it, byte for byte, the launcher's
-    count of the run among them.
+    does. Every other untracked file in the brief's folder waits with the report and comes back with it, byte for
+    byte, the launcher's count of the run among them.
     """
     archive = rig.repo / "docs" / "reviews"
     first   = _launch(rig, "--pin", "HEAD", "--codex-report", "docs/reviews/CODEX.md", mode = "scratch")
@@ -2891,8 +3483,9 @@ def test_collect_warns_when_a_codex_report_gives_its_time_without_the_clock(
     warned: bool,
 ) -> None:
     """
-    Seven of the kdf-sdk's first twelve reports gave minutes no tool could read. A collect of a report the launcher did
-    not start warns when its Time spent line holds no two clock times, and is quiet when it holds them, whatever label.
+    Minutes given in words, as an estimate or folded into another line are minutes no tool can read. A collect of a
+    report the launcher did not start warns when its Time spent line holds no two clock times, and is quiet when it
+    holds them, whatever label.
     """
     assert _prepare(rig).returncode == 0
     (rig.repo / "docs" / "reviews" / "CODEX.md").write_text(
@@ -3451,6 +4044,116 @@ def test_the_retro_tool_lists_later_pin_calls_that_name_no_pin(tmp_path: Path) -
     assert "`EX-S1-FIN-3`" in escapes, "a yes for the first half dropped out of the count"
 
 
+def _key_with(tmp_path: Path, *rows: str) -> Path:
+    """
+    The example slice copied, its answer key holding these rows more after its last finding.
+    """
+    slice_ = tmp_path / "s1-example"
+    shutil.copytree(RETRO_SLICE, slice_)
+    key    = slice_ / "EX_REVIEW_S1_ANSWER_KEY.md"
+    text   = key.read_text(encoding = "utf-8")
+    anchor = next(line for line in text.splitlines() if line.startswith("| EX-S1-C1 |"))
+    key.write_text(text.replace(anchor, anchor + "\n" + "\n".join(rows)), encoding = "utf-8", newline = "\n")
+    return slice_
+
+
+def _later(finding: str, sev: str, verdict: str, source: str = "Step 5 final, Claude") -> str:
+    """
+    A later finding's row, in the step 2 tree, decided at the pin.
+    """
+    return (
+        f"| {finding} | {source} | m | {sev} | no | {verdict} | `x.py:1` | before the review | `ddddddd` | yes | "
+        "read at the pin | the repo alone | A defect. | section 11 |"
+    )
+
+
+def _source_row(stdout: str, source: str) -> list[str]:
+    row = next(line for line in stdout.splitlines() if line.startswith(f"| {source} |"))
+    return [cell.strip() for cell in row.strip("|").split("|")]
+
+
+def test_a_question_the_owner_acted_on_is_placed_counted_as_other_and_never_an_escape(tmp_path: Path) -> None:
+    """
+    A question the owner acted on opens its verdict with Acted on and carries no severity. It counts in raised and
+    Other, is never an escape and is never listed to check, as the answer key template writes it.
+    """
+    asked = (
+        "| Q, a question | Step 5 final, Claude | m | | | Acted on | `l.py` | | `ddddddd` | yes | | | "
+        "Whether to bound it. | section 3 |"
+    )
+    done  = _retro_tool(_key_with(tmp_path, asked))
+    assert done.returncode == 0, done.stderr
+    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["2", "1", "0", "1"]
+    escapes = next(line for line in done.stdout.splitlines() if line.startswith("Escapes,"))
+    assert "Q, a question" not in escapes
+    assert "## Verdicts to check" in done.stdout
+    assert "Every verdict is placed." in done.stdout
+
+
+def test_a_verdict_is_read_through_its_bold_marks_and_by_its_whole_first_word(tmp_path: Path) -> None:
+    """
+    Every verdict the template allows is placed with or without its bold marks, Agreed, Agreed in part, Deferred,
+    Declined and Measured false, and a word that only begins with agreed, or one the template does not know, is never
+    taken for a verdict. It counts under Other and is listed to check by its id.
+    """
+    rows = (
+        _later("EX-S1-FIN-5", "L", "**Agreed.** a clause"),
+        _later("EX-S1-FIN-6", "L", "**Agreed in part.** the half"),
+        _later("EX-S1-FIN-7", "L", "**Deferred**, row 3"),
+        _later("EX-S1-FIN-8", "L", "**Declined.** measured"),
+        _later("EX-S1-FIN-9", "L", "Measured false"),
+        _later("EX-S1-FIN-10", "L", "Agreedish"),
+        _later("EX-S1-FIN-11", "L", "Maybe later"),
+        _later("EX-S1-FIN-12", "L", "__Agreed__ by the owner"),
+        _later("EX-S1-FIN-13", "", "__Acted on__, the bound"),
+        _later("EX-S1-FIN-14", "L", "Agreed2"),
+    )
+    done = _retro_tool(_key_with(tmp_path, *rows))
+    assert done.returncode == 0, done.stderr
+    # FIN-1 agreed in part, four more agreed, two declined, three to check and one question
+    assert _source_row(done.stdout, "Step 5 final, Claude")[2:6] == ["11", "5", "2", "4"]
+    check = done.stdout[done.stdout.index("## Verdicts to check"):]
+    assert "| EX-S1-FIN-10 | Agreedish |" in check
+    assert "| EX-S1-FIN-11 | Maybe later |" in check
+    assert "| EX-S1-FIN-14 | Agreed2 |" in check
+    placed_ids = (
+        "EX-S1-FIN-5",
+        "EX-S1-FIN-6",
+        "EX-S1-FIN-7",
+        "EX-S1-FIN-8",
+        "EX-S1-FIN-9",
+        "EX-S1-FIN-12",
+        "EX-S1-FIN-13",
+    )
+    for placed in placed_ids:
+        assert f"| {placed} |" not in check
+    assert "3 verdict(s) the tool could not place, counted under Other." in check
+
+
+def test_the_escape_rows_print_by_severity_with_an_unknown_bucket(tmp_path: Path) -> None:
+    """
+    The escape rows print by severity, P, M, L, E and unknown, its unit named as rows, so a step that finds many E is
+    told from one that finds an M. A later agreed finding with no severity goes to unknown, and a defect two readers
+    raised, a repeated reproduction, counts once for each row.
+    """
+    plain = _retro_tool(RETRO_SLICE)
+    assert "| 1 | 0 | 0 | 1 | 0 | 2 |" in plain.stdout
+    rows = (
+        _later("EX-S1-FIN-5", "", "Agreed"),
+        _later("EX-S1-FIN-C5", "M", "Agreed, the same defect as EX-S1-FIN-6", source = "Step 5 final, Codex"),
+        _later("EX-S1-FIN-6", "M", "Agreed, the same defect as EX-S1-FIN-C5"),
+        _later("EX-S1-FIN-7", "__M__", "__Agreed__"),
+        _later("EX-S1-FIN-8", "P2", "Agreed"),
+    )
+    done = _retro_tool(_key_with(tmp_path, *rows))
+    assert done.returncode == 0, done.stderr
+    table = done.stdout[done.stdout.index("## Escape rows by severity"):]
+    assert "| P | M | L | E | Unknown | All |" in table
+    # a severity marked with underscores is read through them, as its verdict is, and a letter a digit follows is none
+    assert "| 1 | 3 | 0 | 1 | 2 | 7 |" in table
+    assert "counted in rows of the answer key" in table
+
+
 def test_the_retro_tool_refuses_a_folder_without_a_key_or_a_key_it_does_not_know(tmp_path: Path) -> None:
     """
     Exit 2 and no table when there is no answer key, and when the key's findings table has columns other than the
@@ -3522,8 +4225,8 @@ def test_the_retro_tool_reads_a_stated_duration_marked_and_leaves_words_unknown(
 )
 def test_the_retro_tool_clocks_the_ways_reports_wrote_their_time(tmp_path: Path, line: str, expected: str) -> None:
     """
-    The kdf-sdk's first slice wrote its times seven ways, and five of its twelve reports printed unknown minutes. Two
-    clock times joined by "to" or a dash are clocked without From, a bare end after a dated start is that day's, a
+    Reports write their times in many ways, and one the tool cannot clock prints unknown minutes. Two clock times
+    joined by "to" or a dash are clocked without From, a bare end after a dated start is that day's, a
     label closed by a colon or shared with another, "Time/reviewer", is read, and a duration in digits stays stated.
     """
     slice_ = tmp_path / "s1-example"

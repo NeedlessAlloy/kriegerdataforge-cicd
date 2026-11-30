@@ -6116,3 +6116,85 @@ together in `scripts/common/SCAN_IMAGE`, the reusable gate's `KDF_SCAN_DIGEST` a
 `--pinned`, its provenance checked by the owner against the attestation, the rules' commit and digest, the caller's
 hash and the contract unchanged. The gate now exempts a call of cicd at `main` under the new name alone. Each repo's
 managed `scan` block takes the digest by Distribute. SCRIPTS_VERSION 1.7.5, VERSION 0.13.5.
+
+## D-116. The review process reviewed whole, each change judged by its own kind, a reviewer one session of one model
+
+- **Date.** 2026-11-30
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Follows.** D-039, D-061, D-076, D-083, D-086 and D-098, the retrospectives' changes before these.
+- **Tier / scope:** Epic in one repo · `kit/common/docs/agent/CODE_REVIEW_PROCESS.md`, `AGENT_ROLES.md`, the review
+  templates and the bug report template, with their copies in `docs/agent/`, `tools/claude-code/kdf-review.sh` with
+  `kdf-review-tools.txt`, `kdf-retro.js`, `kdf-preflight.sh`, the tooling README, the design prompt and the tests ·
+  kit v1.30.0, synced by the Distribute. The cite tool's span warnings for Python follow in a pull request of their
+  own.
+
+**Context.** The owner had the review process read whole, every retrospective so far and every open item about it,
+before the next campaign. The escape rate stayed level while the brief's look for list grew, a stronger later step
+raised it with the first reads unchanged, and it counted rows and weighed a hygiene finding like an exploitable one.
+Changes the owner had approved ran by hand in later reviews, since no release carried them. A spot review proposed a
+break for every rule no test proved, a pass over the scope's sentences, claims checked at their source, a gate's clones
+fetched first and a question on tests that rest on a machine's limit. The kit itself named a private review's counts
+and records, which a public repo carries to every repo it syncs.
+
+**Decision.**
+
+- **A break for every rule no row proves.** At step 0 a worker lists the slice's observable rules beside the mutation
+  row that proves each, in place of a survey script that was never designed. At step 1 the orchestrator writes a break
+  for each rule no row proves, the trust path's first, within about an hour of engine time a slice, each outcome
+  recorded, a killed break kept as a row of its lane, a kill the runner keeps no output for read by a rerun before the
+  rule is credited, and the rest listed.
+- **The words pass.** At step 1 a worker lists every sentence in the scope that says what the code does, read against
+  the code, and each build's own diff read covers the sentences the build changed.
+- **A claim at its source.** A session's claim of what a third party's code does, a library, a client, GitHub or a
+  cicd lane, is probed where a probe can run and read at its source where none can, before it enters the record, and a
+  matter is called new only after the settled pages are searched. The brief quotes a called cicd lane as external
+  evidence at its full commit, and three standing questions join the template's one canonical list, nineteen in all,
+  what a third party's code does, a setting validated at construction and a test that rests on a machine's limit.
+- **A gate fetches its clones first,** outside an open pin, each clone's intended ref, tested commit and state
+  recorded, and the consumer check runs again before the next pin when a build adds a refusal a consumer could meet.
+- **Both mutation runners in words.** A runner that mutates its own worktree and one that mutates the checkout it runs
+  in, the orchestrator's own runs between pins, a reviewer's single mutant by its id in the foreground, and two runs
+  sharing a target, a report path or a test database never at once.
+- **The fix check stands,** on the build with both readers, a narrow read never in its place, the adjudication log
+  recording the case where neither reader runs.
+- **A reviewer is one session of one model, and uses no connector.** The launcher starts a Claude reviewer with the
+  subagent tool denied and the tools that read a connected server's resources denied, every name after the flag and
+  the prompt before it, proven by runs of the installed CLI under the launcher's own arguments, a late connection
+  among them. After every run it reads the tool list of the stream's first event against `kdf-review-tools.txt` one
+  way and warns of a denied tool, a built in tool the list lacks, a call of a denied tool or no list, and the usage
+  file keeps the built in names with a count of MCP tools and of connected servers, never a name. The roles page and
+  the brief's role paragraph say it, for a reviewer started by hand too.
+- **The launcher checks its guard before a review.** It reads the repo's own two settings files for one missing file
+  diagnostic, exit 5 naming the file for one it cannot parse or a guard path that is no file, a warning for a path it
+  cannot resolve, and it runs three canaries built by node in the reviewer's environment, two calls the guard must
+  refuse and one it must allow. The collect prints git's own error when it cannot fetch, and every grep of a pipe in
+  the launcher and the pre-flight reads it whole.
+- **Each change judged by its own kind.** `kdf-retro.js` reads a verdict through its bold marks and by its whole
+  first word, places a question the owner acted on, lists every verdict it cannot place and prints the escape rows by
+  severity. The retrospective says where each approved change was built and counts later discovered carryover by
+  hand, and the escape rate is never read alone.
+- **Who writes the plan,** said one way, the orchestrator started first, writing the plan and going on to the first
+  slice once the owner approves it.
+- **The public kit in general words.** Its examples take invented names, its history names each release by its
+  decision, a reviewer's custom probe is a file, and a members test pins each change's key sentence and refuses a cite
+  into a file a synced repo may lack.
+
+**Alternatives considered.**
+
+- *More look for lines for each new class.* Declined as the lever, the rate stayed level as they grew.
+- *A survey script listing every success test's assertions.* Declined for the step 0 worker and the breaks.
+- *A reviewer allowed workers of named models.* Declined, a second model in a read blurs the one score it gives.
+- *The launcher's check as a real `claude -p` call.* Declined for the missing file diagnostic and the allowed canary,
+  which cost no model call.
+- *No MCP server loaded for a reviewer at all.* Declined, a managed MCP configuration would make every launch that asks
+  for it exit at startup.
+- *The mutation engine's lane lock now.* Moved to the scripts release that next changes the engine, the rule in words
+  meanwhile.
+- *A tool that moves drifted cites.* Deferred to its own design.
+
+**Consequences.** A review's first pin costs a worker's inventory, about an hour of breaks and a words list, which the
+first retrospective weighs against what they found. The launcher fails a review earlier, before it opens, for a guard
+that refuses or allows everything and for a repo whose settings name a missing guard, and it warns after a run whose
+tools moved. Old answer keys read as before, a verdict the tool cannot place listed rather than hidden. The kit's
+Distribute carries the change to every repo, and the review tools reach a machine when its clone of this repo is
+brought forward between pins. VERSION 0.14.0.

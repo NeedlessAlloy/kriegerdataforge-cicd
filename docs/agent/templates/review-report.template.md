@@ -35,7 +35,7 @@ consumer's own parser on the check's inputs beside the check's, and names both p
 
 | Id | Sev | Blocks | `file:line` | What | Proof, probe or read | Fix I would make |
 | --- | --- | --- | --- | --- | --- | --- |
-| {PFX}-{slice}-1 | {P} | {yes} | `{path:line}` | {what happens, in one or two sentences} | {the command or test that reproduces it, or the line quoted} | {the change} |
+| {PFX}-{slice}-1 | {P} | {yes} | `{path:line}` | {what happens, in one or two sentences} | {the command or test that reproduces it, a custom probe's file beside this report, or the line quoted} | {the change} |
 
 ## 4. Checked and fine
 
@@ -48,4 +48,5 @@ spending findings on it.}
 
 ## 6. Questions for the owner
 
-{Decisions a review cannot take. One line each, with your recommendation.}
+{Decisions a review cannot take. One line each, with your recommendation. Cite what your brief gives you and name what
+you could not settle. Search no settled page you cannot open.}

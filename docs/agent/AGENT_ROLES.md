@@ -159,15 +159,16 @@ section 2 says. It talks each through with the owner first, then writes it into 
 build session, or, only when the owner says so in that talk, builds the fix as one pull request from a worktree of the
 repo that owns it, cicd, this kit, the reviewer tooling or another repo, and it reports the pull request back so the
 orchestrator reads it before the reviewed repo relies on it. A merged fix reaches a review only when the machine's
-clone of the repo that owns it is brought forward and the reviewer tooling is installed again. The orchestrator does
-both, between pins and never under an open one, and the supporting session does neither. In a review that has one,
-the supporting session also drafts each slice's write ups, the briefs, the Sol dispatches with their page and
-bundles, the answer key, the retrospective and the pull request's body, each on the owner's yes in its own session,
-from the orchestrator's handoff and the slice's log, and writes each draft into the workspace's temp folder, never
-into the reviewed repo's folder. It never reviews, and never edits, commits, checks out or stashes anything in the
-reviewed repo's folder, which is the orchestrator's for the whole review. Its workers keep these limits and the
-pin's, as the orchestrator's do. A design or build session the owner starts for one of the review's handoffs keeps
-these same limits while the review runs.
+clone of the repo that owns it is brought forward, and bringing it forward updates the review tools that run from it,
+while a change to the guard reaches a session only once the owner installs it again with `install.sh`. The
+orchestrator brings the clone forward, between pins and never under an open one, and the supporting session does not.
+In a review that has one, the supporting session also drafts each slice's write ups, the briefs, the Sol dispatches with
+their page and bundles, the answer key, the retrospective and the pull request's body, each on the owner's yes in its
+own session, from the orchestrator's handoff and the slice's log, and writes each draft into the workspace's temp
+folder, never into the reviewed repo's folder. It never reviews, and never edits, commits, checks out or stashes
+anything in the reviewed repo's folder, which is the orchestrator's for the whole review. Its workers keep these
+limits and the pin's, as the orchestrator's do. A design or build session the owner starts for one of the review's
+handoffs keeps these same limits while the review runs.
 
 ## 5. Reviewer
 
@@ -176,20 +177,25 @@ probes that write no tracked file. Probe the running stack the orchestrator star
 `docker ps` and `docker logs` or their compose forms, and `curl` over http or https to `localhost`, `127.0.0.1` or
 `[::1]`, and never start, stop, restart or reset a container, a database or a volume. A reviewer's `curl` writes no
 file, reads none with `@`, follows no redirect, goes through no proxy and never reaches the Docker Engine or Caddy
-admin API, and it takes only the options the guard lists. Run a mutant or a mutation lane the brief
-names, which edits a file and restores it, when `git status --porcelain` reads the same before and after. Use read
-only git, `status`, `diff`, `log`, `show`, `blame`, `ls-files`, `grep`, `rev-parse`, `check-ignore`.
+admin API, and it takes only the options the guard lists. Run a mutant the brief names, through a runner that
+mutates a worktree of its own, or through an in place runner a single mutant by its id, in the foreground, never a
+whole lane and never in the background while it reads, an in place mutant editing a file and restoring it, when
+`git status --porcelain` reads the same before and after. Use read only git, `status`, `diff`, `log`, `show`,
+`blame`, `ls-files`, `grep`, `rev-parse`, `check-ignore`.
 
 **Scope.** What git tracks at the pinned commit. A path git ignores is never part of a review, rule 6, so it is never
 searched, opened, quoted in a report or offered as a finding. A finding that `.gitignore` misses a file that should be
 ignored cites `.gitignore` and the path's name, never the file's content. A reviewer may open `.env.local` as rule 5
 says, to understand the local stack, and a value from it never goes into the report.
 
-**May write.** Only its report, and any scratch note, as new files under `docs/reviews/` of the repo it was started
-in, the review archive, in the folder its brief names. Never a tracked file there, a brief, a plan, a log or an earlier
-report, and never anything under `docs/security/`, which holds the repo's security posture.
+**May write.** Only its report, any scratch note and any custom probe as a file with its command, as new files under
+`docs/reviews/` of the repo it was started in, the review archive, in the folder its brief names. A reader in the
+cloud, whose one commit holds its report alone, writes each probe's file name and contents in its report. Never a
+tracked file there, a brief, a plan, a log or an earlier report, and never anything under `docs/security/`, which
+holds the repo's security posture.
 
-**Never.** Edit any other file. Run a git command that writes, `add`, `commit`, `checkout`, `switch`, `reset`,
+**Never.** Start a subagent, since a read is one session of the one model its report names. Edit any other file.
+Run a git command that writes, `add`, `commit`, `checkout`, `switch`, `reset`,
 `restore`, `stash`, `clean`, making or deleting a branch, `fetch`, `pull`, `push`. In the cloud, the git your one line
 names, one fetch of the review branch, one new branch at the pin, one commit of your report alone and one push of that
 branch, is the only git write allowed. Use the GitHub CLI or API. Install or
@@ -213,8 +219,8 @@ text, rule 9.
 
 | Tool | What holds it besides this page |
 | --- | --- |
-| Claude Code | The guard hook refuses a call that breaks a rule, the reviewer rules when `KDF_ROLE=reviewer` is set, and the permission deny rules and GitHub's rulesets stay behind it. The guard sees Read, Grep and Glob too. No session touches a secret file, or a `.env.local` that still holds a credential, beyond checking that it exists, and a reviewer cannot open a path git ignores or a held report, edit a tracked file, reach the web, or run docker beyond `ps` and `logs`. Glob still lists the names of ignored files, which hold no value. In Claude Code a worker's calls pass the same guard, in the mode the session's environment sets |
-| Codex | For a review on the owner's machine, the launcher opens its turn in the repo folder at the pinned commit, closes it with a check that fails the review when anything but its report changed, and keeps the other reviewer's report of the scope out of the folder meanwhile. Its sandbox and approval settings limit what it writes, not what it reads, so the secret files and everything else `.gitignore` covers are kept from it by this page. Codex in the cloud reads the pushed pin on GitHub, where no ignored file exists, and the launcher brings in only a report its branch adds under `docs/reviews`. For other work, its sandbox and approval settings, and GitHub's rulesets |
+| Claude Code | The guard hook refuses a call that breaks a rule, the reviewer rules when `KDF_ROLE=reviewer` is set, and the permission deny rules and GitHub's rulesets stay behind it. The guard sees Read, Grep and Glob too. No session touches a secret file, or a `.env.local` that still holds a credential, beyond checking that it exists, and a reviewer cannot open a path git ignores or a held report, edit a tracked file, reach the web, or run docker beyond `ps` and `logs`. Glob still lists the names of ignored files, which hold no value. In Claude Code a worker's calls pass the same guard, in the mode the session's environment sets. The launcher starts a reviewer with Claude Code's subagent tool denied, and since a reviewer uses no connector, it refuses a reviewer the tools that read a connected server's resources too. A reviewer the launcher did not start is held by these words until the guard refuses the tool itself |
+| Codex | For a review on the owner's machine, the launcher opens its turn in the repo folder at the pinned commit, closes it with a check that fails the review when anything but new files under `docs/reviews`, its report and the notes and probes beside it, changed, and keeps the other reviewer's report of the scope out of the folder meanwhile. Its sandbox and approval settings limit what it writes, not what it reads, so the secret files and everything else `.gitignore` covers are kept from it by this page. Codex in the cloud reads the pushed pin on GitHub, where no ignored file exists, and the launcher brings in only a report its branch adds under `docs/reviews`. For other work, its sandbox and approval settings, and GitHub's rulesets |
 | Copilot, Cursor and others | Their own settings, GitHub's rulesets, and the owner's review of every pull request |
 | Chat readers | They have no access to the repo |
 

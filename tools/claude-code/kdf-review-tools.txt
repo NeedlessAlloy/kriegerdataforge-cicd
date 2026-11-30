@@ -1,0 +1,32 @@
+# The built in tools a reviewer the launcher starts is offered, one name a line, read by kdf-review.sh after every run.
+# A run whose first event lists a built in tool this list lacks warns, so a tool Claude Code adds or renames shows
+# rather than a deny that denies nothing. The subagent tool and the tools that read a connected server's resources are
+# denied and never belong here, and an MCP tool is never compared. Recorded from a reviewer run of Claude Code 2.1.332
+# through the launcher's own arguments.
+Bash
+CronCreate
+CronDelete
+CronList
+DesignSync
+Edit
+EnterWorktree
+ExitWorktree
+Glob
+Grep
+ListAgents
+McpTaskCheck
+Monitor
+NotebookEdit
+PushNotification
+Read
+RemoteTrigger
+ReportFindings
+ScheduleWakeup
+SendMessage
+Skill
+TaskStop
+ToolSearch
+WebFetch
+WebSearch
+Workflow
+Write

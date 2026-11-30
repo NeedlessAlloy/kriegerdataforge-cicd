@@ -108,7 +108,12 @@ Starting questions from the surveys. A question becomes a finding only when a pr
 ## 8. {What the consumers write for themselves, shared repos only}
 
 {The survey of each consumer, what it uses and what it writes instead, and what is copied, largest first, with the
-lines and where each lands. Measured again after adoption so the lines removed are a number.}
+lines and where each lands. Measured again after adoption so the lines removed are a number. Each row names the step
+that removes it and who owns it, and an estimate of the lines to remove counts only the rows assigned both.}
+
+| Consumer | What it writes for itself | Lines | Where it lands | The step that removes it | Who owns it |
+| --- | --- | --- | --- | --- | --- |
+| {repo} | {the copy} | {n} | {the shared API} | {Phase C, the consumer's pull request} | {the consumer's session} |
 
 ## 9. {Phase C, adoption, shared repos only}
 

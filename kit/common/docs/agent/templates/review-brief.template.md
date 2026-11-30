@@ -51,8 +51,9 @@
 > role" paragraph below word for word, it is what a reviewer of any model or tool is held to.
 
 **Your role.** You are a **reviewer**, as `docs/agent/AGENT_ROLES.md` at the repo root defines it, whatever model or
-tool you are. Read only. Write only your report, and any scratch note, as new files under `docs/reviews/`. Run no
-git command that writes, and in the cloud the git your one line names, one fetch of the review branch, one new branch
+tool you are. Read only. Start no subagent, since a read is one session of the one model your report names. Write
+only your report, any scratch note and any custom probe, as new files under `docs/reviews/`. Run no git command that
+writes, and in the cloud the git your one line names, one fetch of the review branch, one new branch
 at the pin, one commit of your report alone and one push of that branch, is the only exception. Use no GitHub CLI or
 API, install or download nothing, a web fetch included, and redirect no output into a file outside `docs/reviews/`.
 Touch no secret file, no `.env` file but an example and `.env.local`, no `*.tfvars` git does not track, no `*.pem` and
@@ -105,12 +106,19 @@ function or the files with their line ranges, and the callers or neighbours read
 | {`path/one`, `path/two`} | {n, n} | {What a tool here deletes, resets, cleans or overwrites, and at which path it is told, or nothing} |
 | Tests, {paths} | {n} | |
 | Build and run, {Dockerfile, Makefile, workflows, lint and type configs} | {n} | |
-| Docs whose cites into this slice you verify, {paths} | {n} | |
+| Docs, every document that names the slice's code, whose cites into this slice you verify, {paths} | {n} | |
 
 {A file another slice reads is owned by the earlier one and read as reference by the later. Name any file read only
 for its change here. Fill the Destroys cell of every row that holds a tool which deletes, resets, cleans or overwrites,
 a runner's `git clean` or forced checkout, a script's `rm -rf`, a make target's reset, so the look for line on paths
 below has its list.}
+
+**External evidence.** {For each cicd lane the repo's gate or deploy calls, its path, its full commit and the lines
+that matter, quoted here, so every reader has the same evidence, a reader in the cloud too. A reader with the cicd
+clone beside the repo may read more there with `git show` at that commit. For a caller at `@main`, say whether the
+commit is one verified for the run it judges, read from that run, or one resolved on the day this brief was written,
+or that neither is to be had. This paragraph stays outside the table, whose counts the launcher checks. Delete it when
+the slice calls no cicd lane.}
 
 ## Learn the repo yourself
 
@@ -122,14 +130,20 @@ code.
 
 ## Commands
 
-You may run, from the repo root, {the test, lint and type commands, a single mutant or lane, a loopback peer a probe
+You may run, from the repo root, {the test, lint and type commands, a mutant as below, a loopback peer a probe
 needs, started inside a test, and for a hop to another thread or loop a server a consumer runs, already installed in
 an environment the orchestrator names by its path, started inside a test on loopback, never the running stack}. {Name
 what the cloud lacks, a server among it, and a probe that needs what no environment holds goes under Could not
-settle.} A mutant edits a file
-and restores it, the one edit your role allows, so run `git status --porcelain` before and after it, and stop if they
-differ. You may not run {make ci, make bump, an install, anything that rewrites a tracked file}, and you create
-nothing in the tree but your report and any scratch note, both in this brief's folder, `{step folder}`.
+settle.} A mutant the brief names runs through a runner that mutates a worktree of its own, or through an in place
+runner as a single mutant by its id, in the foreground, never a whole lane and never in the background while you
+read. An in place mutant edits a file and restores it, the one edit your role allows, so run `git status --porcelain`
+before and after it, and stop if they differ. You may also test a test's strength by an in memory variant in a probe
+file beside your report. Custom probe code goes in a file beside your report, with its command and what it may
+change, while the repo's tests, git, Docker and loopback commands run directly. In the cloud, where your one commit
+holds your report alone, write each probe's file name and contents in your report instead, and the orchestrator reads
+each before it runs it. You may not run {make ci, make bump, an install, anything else that rewrites a tracked file},
+and you create nothing in the tree but your report, any scratch note and any probe file, all in this brief's folder,
+`{step folder}`.
 
 **The live stack.** {How the running stack is reached, its URLs on `localhost` and its container names, what to probe
 it with, and what state a probe leaves behind. The orchestrator has it running before you start, and you never start,
@@ -159,7 +173,7 @@ implementation does not do what the decision says, and then the finding names wh
 added, is where a finding is likeliest. One bullet per area, each naming the specific question, not the topic. In a
 final brief, every Blocks fix of the last Sol round comes first, with its finding id. Where an area's rule names a
 closed set, name its authority and its version, with a citation or an excerpt the reviewer can read, since a reviewer
-fetches nothing. Keep the sixteen standing bullets after the areas, word for word, and delete a stack's readers only
+fetches nothing. Keep the nineteen standing bullets after the areas, word for word, and delete a stack's readers only
 when the slice holds none of that stack.}
 
 - **{Area}.** {Whether X could ever Y, whether Z holds when W, what happens to V when U.}
@@ -237,6 +251,16 @@ when the slice holds none of that stack.}
   or a setting gave, and whether it covers that read and its walk alone or also the escaping, the check or the
   conversion after it. Probe a failure in each step the catch covers past the read, and whether the code then passes
   the value on unescaped or unchecked as if the read had failed, a fail open where `skills.md` says fail closed.
+- **What a third party's code does.** Every third party's code the slice calls, a library, a service's client, GitHub
+  or a cicd lane, and what it does with what it is handed, its own retries, redirects, error classes and timeouts, a
+  skipped job passing a required check, a tag on the tip. Probe it against a stand in that answers as the third party
+  does, with the probe recorded, or read it at its cited source, never take it from a comment or a name.
+- **A setting validated at construction.** Every setting the slice reads, from the environment or an argument, and
+  whether it is validated for its shape when the object is built and refused by name, or why not, a deliberate lazy
+  read or a settled warning alone named, which a setting applied once and every path to the same consumer do not ask.
+- **A test that rests on a machine's limit.** Every test whose input rests on a machine's limit, a stack's depth, a
+  path's form or a clock, and whether its rule holds by a stand in on every machine the suite runs on, the owner's,
+  its container and the CI runner.
 - **The new tests.** Whether each pins what its name claims. A test that would pass against a broken implementation
   is a finding.
 - **The docs.** Every `file:line` cite into this slice against the code, and every claim in the adjudication log's
