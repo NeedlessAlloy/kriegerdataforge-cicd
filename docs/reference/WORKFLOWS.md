@@ -534,7 +534,9 @@ the row and stores it. Its jobs hold their secrets apart, since any step can cha
 - **The prune.** A row counts only when its signature checks over its own columns and the store's own SHA256 of its
   archive is its digest, ranked by its signed `taken_at`, then `backup_id`, the newest `keep` kept and the rest
   deleted by name, the store's floor keeping any younger. A row missing, changed or unexplained since the last
-  receipt, or no receipt for a scope that holds rows, skips the prune and raises an issue, the backup standing.
+  receipt, or no receipt for a scope that holds rows, skips the prune and raises an issue, the backup standing. The
+  last receipt is the newest by its upload time of the caller's dispatched or scheduled runs on `main`, never the
+  first in the order GitHub lists artifacts, which is by id and does not follow time.
 - **The freshness.** The weekly ecosystem watch reports each backup `scripts/backup_registry.json` lists, by its
   store job, `Store the backup (<environment>)`, and that job's step `Store, read back and prune`.
 

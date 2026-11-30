@@ -4,7 +4,8 @@ The backup's and the restore's workflows hold their secrets apart (the secrets m
 Any step can change what a later step of its job runs, so the backup's caller tool runs in a job holding the source's
 string alone, and the store's job, holding the HMAC key and the writer's string, runs cicd's code alone. In each
 restore job every step that holds a secret runs before the caller's tool. A drill is held to the job's own service.
-The live restore and the python deploy share the one database lock of the repository and environment.
+The live restore and the python deploy share the one database lock of the repository and environment. The store's
+last receipt is the newest by its upload time, never by the order GitHub lists artifacts in.
 """
 
 from __future__ import annotations
@@ -133,6 +134,16 @@ def test_the_store_client_is_installed_by_its_hashes_alone(job: str) -> None:
 
     assert "--require-hashes --no-deps --only-binary=:all:" in runs
     assert "pip install psycopg" not in runs
+
+
+def test_the_last_receipt_is_the_newest_by_its_upload_time() -> None:
+    # GitHub lists artifacts by id, which does not follow time, so a receipt read in the list's order can be an older
+    # one, which leaves the newer rows unexplained and skips every prune after it
+    steps = workflow("db-backup.yml")["store"]["steps"]
+    find  = next(step for step in steps if step.get("name") == "Find the last receipt")["run"]
+
+    assert "&per_page=100" in find and "per_page=30" not in find
+    assert "[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | reverse | .[]" in find
 
 # ======================================================================================================================
 # The restore
