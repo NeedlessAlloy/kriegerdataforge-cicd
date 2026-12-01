@@ -36,9 +36,9 @@
  *        past it or cuts the next, one that starts on no definition's, decorator's or comment block's line or inside
  *        a definition's decorators, and a definition nested in a function each warn. The word (partial) right after a
  *        cite's closing backtick says it stops short on purpose, and never hides a flag. The syntax is read by the
- *        interpreter KDF_BRIEF_PYTHON names, else this clone's .venv, python3 or python, Python 3.8 or later, with -I,
- *        -S and -B, and a file none can read, or whose lines Python would number otherwise, is listed as one whose span
- *        analysis was unavailable
+ *        interpreter KDF_BRIEF_PYTHON names, else this clone's .venv, never one found on the PATH, Python 3.8 or
+ *        later, with -I, -S and -B, and a file none can read, or whose lines Python would number otherwise, is listed
+ *        as one whose span analysis was unavailable
  *
  * A line count is the number of lines as an editor numbers them, so a last line without a newline counts. A table row
  * holds its paths in backticks and its counts in the same order, "| `a.py`, `b.py` | 120, 1,203 |", or one count for
@@ -346,10 +346,12 @@ const SPAN_PROGRAM = [
   'sys.stdout.write(json.dumps({"kdf": 1, "files": files}))',
 ].join('\n');
 
-// Each file's definitions, read by KDF_BRIEF_PYTHON when it is set, else by this clone's own venv, python3 or python,
-// the first that answers, or null when none does. -I keeps the working folder, the environment's Python settings and
-// the user's packages off its path, -S loads no site module, so no startup hook of any environment runs, and -B
-// writes no bytecode. It runs in node's own folder, and the program needs nothing beyond Python's own library.
+// Each file's definitions, read by the interpreter KDF_BRIEF_PYTHON names when it is set, else by this clone's own
+// venv, as { files }, or why none answered as { why }. No interpreter found on the PATH ever runs, since the guard
+// keeps a session from running a bare python and a tool never runs one for it. -I keeps the working folder, the
+// environment's Python settings and the user's packages off its path, -S loads no site module, so no startup hook of
+// any environment runs, and -B writes no bytecode. It runs in node's own folder, and the program needs nothing beyond
+// Python's own library.
 function pythonDefinitions(texts) {
   const input = JSON.stringify({ files: Object.fromEntries(texts) });
   const venv = path.join(__dirname, '..', '..', '.venv',
@@ -357,21 +359,20 @@ function pythonDefinitions(texts) {
   // an interpreter named by a path is read from the folder the check runs from, since the child runs in node's own
   const named = process.env.KDF_BRIEF_PYTHON;
   const own = named && /[\\/]/.test(named) ? path.resolve(named) : named;
-  const tries = own ? [own] : [...(fs.existsSync(venv) ? [venv] : []), 'python3', 'python'];
-  for (const python of tries) {
-    let answer;
-    try {
-      const out = execFileSync(python, ['-I', '-S', '-B', '-c', SPAN_PROGRAM], {
-        input, cwd: path.dirname(process.execPath), maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'ignore'],
-        timeout: 120000, windowsHide: true,
-      });
-      answer = JSON.parse(out.toString('utf8'));
-    } catch (err) {
-      continue;
-    }
-    if (answer && answer.kdf === 1 && answer.files) return answer.files;
+  const python = own || (fs.existsSync(venv) ? venv : '');
+  if (!python) return { why: 'no interpreter, KDF_BRIEF_PYTHON unset and no .venv in this clone' };
+  let answer;
+  try {
+    const out = execFileSync(python, ['-I', '-S', '-B', '-c', SPAN_PROGRAM], {
+      input, cwd: path.dirname(process.execPath), maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'ignore'],
+      timeout: 120000, windowsHide: true,
+    });
+    answer = JSON.parse(out.toString('utf8'));
+  } catch (err) {
+    answer = null;
   }
-  return null;
+  if (answer && answer.kdf === 1 && answer.files) return { files: answer.files };
+  return { why: 'no Python 3.8 or later found' };
 }
 
 // Why a span from first to last is not a whole definition, a block of them or a comment block that heads one, each a
@@ -446,7 +447,8 @@ function spanWarnings(shown, sources) {
     const whole = lines.join('\n') + '\n';
     return whole.charCodeAt(0) === 0xfeff ? whole.slice(1) : whole;
   };
-  const read = pythonDefinitions(files.map((f) => [f, text(sources.get(f))]));
+  const reply = pythonDefinitions(files.map((f) => [f, text(sources.get(f))]));
+  const read = reply.files || null;
   // a record is read only when every field the rules use has its type, so a reply that breaks that is no answer
   const isLine = (n) => Number.isInteger(n) && n >= 1;
   const sound = (d) => d !== null && typeof d === 'object' && typeof d.name === 'string' && isLine(d.line)
@@ -462,7 +464,7 @@ function spanWarnings(shown, sources) {
     if (answerOf(file)) continue;
     const answer = read && read[file];
     const error = answer && typeof answer.error === 'string' ? answer.error : 'its syntax could not be read';
-    unavailable.push(file + '  ' + (read ? error : 'no Python 3.8 or later found'));
+    unavailable.push(file + '  ' + (read ? error : reply.why));
   }
   for (const s of spans) {
     const answer = files.includes(s.file) && answerOf(s.file);

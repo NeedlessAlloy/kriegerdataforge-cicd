@@ -4231,6 +4231,31 @@ def test_a_relative_interpreter_is_read_from_the_folder_the_check_runs_from(rig:
     assert "no Python 3.8 or later found" not in done.stdout
 
 
+def test_the_span_reader_never_runs_an_interpreter_found_on_the_path(rig: Rig, tmp_path: Path) -> None:
+    """
+    With KDF_BRIEF_PYTHON unset and no venv in the tool's clone, no interpreter runs, though one is first on the PATH,
+    since the guard keeps a session from running a bare python and a tool never runs it for one. Every Python file
+    cited is listed as unavailable, and the listing and the exit stay as they are.
+    """
+    _span_repo(rig)
+    tool = tmp_path / "clone" / "tools" / "claude-code" / "kdf-brief.js"
+    tool.parent.mkdir(parents = True)
+    tool.write_bytes(BRIEF.read_bytes())
+    env = {name: value for name, value in os.environ.items() if name != "KDF_BRIEF_PYTHON"}
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    done = subprocess.run(
+        [str(NODE), str(tool), "cites", "--repo", rig.repo.as_posix(), "--pin", "HEAD", "docs/SPANS.md"],
+        capture_output = True,
+        text = True,
+        check = False,
+        env = env,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "#### span warnings for Python" not in done.stdout
+    unavailable = done.stdout[done.stdout.index("#### span analysis unavailable, read by hand"):]
+    assert "src/mod.py  no interpreter, KDF_BRIEF_PYTHON unset and no .venv in this clone" in unavailable
+
+
 def test_a_partial_mark_never_hides_a_range_flag_and_a_parse_failure_is_named(rig: Rig) -> None:
     """
     A cite marked (partial) that runs past its file's end is still flagged, a file no Python parses is named apart, and

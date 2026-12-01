@@ -359,11 +359,12 @@ Python's own tokenizer reads as one, and a single line is never a span. A cite t
 the word `(partial)` right after its closing backtick, outside the span, as in `` `src/a.py:12-20` (partial) ``, and
 the mark answers for the definition the span starts at, so it never hides a flag or a cut through another. The syntax
 is read by the interpreter `KDF_BRIEF_PYTHON` names, a path in it read from the folder the check runs from, else this
-clone's `.venv`, `python3` or `python`, Python 3.8 or later, with `-I`, `-S` and `-B` from node's own folder, so no
-startup hook runs and no bytecode is written. A file none of them can read, one whose lone carriage return Python would
-number otherwise than the listing, and one whose reply breaks the record's form are listed as files whose span
-analysis was unavailable, and any failure in the analysis leaves the listing's own exit. The warnings stay a list to
-read until fixtures show one reliable enough to block.
+clone's `.venv`, never one found on the `PATH`, since the guard keeps a session from running a bare `python` and the
+tool never runs one for it. It needs Python 3.8 or later and runs with `-I`, `-S` and `-B` from node's own folder, so
+no startup hook runs and no bytecode is written. A file is listed as one whose span analysis was unavailable when
+there is no such interpreter or it cannot read the file, when a lone carriage return would make Python number its
+lines otherwise than the listing, and when the reply breaks the record's form, and any failure in the analysis leaves
+the listing's own exit. The warnings stay a list to read until fixtures show one reliable enough to block.
 
 ## A slice's retrospective numbers
 

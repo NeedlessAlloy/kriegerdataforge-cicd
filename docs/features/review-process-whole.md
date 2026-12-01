@@ -58,9 +58,9 @@ listed rather than hidden.
 
 `kdf-brief.js cites` lists every `file:line` cite of the living docs beside the lines it names, and flags a missing
 file, line zero, a line past the end, a backwards range and an ambiguous basename. A span into a Python file is now
-read against the file's syntax too (`tools/claude-code/kdf-brief.js:424`), and what it finds is listed apart, after
+read against the file's syntax too (`tools/claude-code/kdf-brief.js:425`), and what it finds is listed apart, after
 the hand read lists and before the summary line, so the listing and the exit status stay as they were
-(`tools/claude-code/kdf-brief.js:614`).
+(`tools/claude-code/kdf-brief.js:616`).
 
 | A span that | Warns |
 | --- | --- |
@@ -72,19 +72,20 @@ the hand read lists and before the summary line, so the listing and the exit sta
 | Holds a whole definition, a method, a block of them, its decorators, or a comment block that runs down to it | No |
 | Is a single line | Never read as a span |
 
-The rules are in `tools/claude-code/kdf-brief.js:383`. A comment is a line Python's own tokenizer reads as one, so a
+The rules are in `tools/claude-code/kdf-brief.js:384`. A comment is a line Python's own tokenizer reads as one, so a
 line inside a string is none, a comment block heads a definition at that definition's own indentation, and a
 decorator starts at its `@` however many lines it takes. A span that starts inside a definition's decorators warns
 too. A cite that stops short on purpose carries the word `(partial)` right after its closing backtick, outside the
 span, a line the paragraph wraps between them included, which the reader sees when the cite is found
-(`tools/claude-code/kdf-brief.js:541`). The mark answers for the definition the span starts at, so it never hides a
+(`tools/claude-code/kdf-brief.js:543`). The mark answers for the definition the span starts at, so it never hides a
 flag or a cut through another definition. A method is a class's own and never nested.
 
 The syntax is read by a small program on Python's `ast` module (`tools/claude-code/kdf-brief.js:303`), given every
 cited file's text at the pin on its input. The interpreter is the one `KDF_BRIEF_PYTHON` names, a path in it read
 from the folder the check runs from, else this clone's
-`.venv`, `python3` or `python`, the first that answers with Python 3.8 or later
-(`tools/claude-code/kdf-brief.js:353`). A file none of them can read, one Python cannot parse, one whose lone carriage
+`.venv`, never one found on the `PATH`, since the guard keeps a session from running a bare `python`, and it must be
+Python 3.8 or later
+(`tools/claude-code/kdf-brief.js:355`). A file none of them can read, one Python cannot parse, one whose lone carriage
 return Python would number otherwise than the listing, and one whose reply breaks the record's form are listed as
 files whose span analysis was unavailable, and any failure in the analysis leaves the listing's own exit. The warnings
 stay a list to read until fixtures show one reliable enough to block.
@@ -117,13 +118,14 @@ first still finds them.
   `scripts/tests/test_claude_code_tools.py:2740`), the canaries and a guard that asks
   (`scripts/tests/test_claude_code_tools.py:2617`, `scripts/tests/test_claude_code_tools.py:2640`), and the collect's
   error (`scripts/tests/test_claude_code_tools.py:2958`).
-- The retro tool's verdicts and severities (`scripts/tests/test_claude_code_tools.py:4397`,
-  `scripts/tests/test_claude_code_tools.py:4437`).
+- The retro tool's verdicts and severities (`scripts/tests/test_claude_code_tools.py:4422`,
+  `scripts/tests/test_claude_code_tools.py:4462`).
 - The cite warnings, each case of the table above (`scripts/tests/test_claude_code_tools.py:4141`), the listing and
   exit status unchanged with no interpreter, a clean doc and a flagged one
   (`scripts/tests/test_claude_code_tools.py:4201`), an interpreter named by a relative path
-  (`scripts/tests/test_claude_code_tools.py:4221`), and a partial mark that never hides a range flag
-  (`scripts/tests/test_claude_code_tools.py:4234`).
+  (`scripts/tests/test_claude_code_tools.py:4221`), no interpreter found on the `PATH` ever run
+  (`scripts/tests/test_claude_code_tools.py:4234`), and a partial mark that never hides a range flag
+  (`scripts/tests/test_claude_code_tools.py:4259`).
 - The members test, which pins each change's key sentence in the kit and runs the cite check itself over the kit's
   pages so none cites a file a synced repo may lack (`scripts/tests/test_claude_code_tools.py:1989`).
 
