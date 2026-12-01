@@ -349,6 +349,23 @@ on a missing file, a line out of range, a backwards range or an ambiguous basena
 path and a line named with no file apart, for a hand read. It judges nothing, the orchestrator reads each cite against
 its line before every pin, as the process's section 4 says.
 
+A span into a Python file is also read against the file's syntax, and what it finds is listed apart as span warnings,
+which flag nothing and change neither the listing nor the exit status (D-116). A span warns when it starts at a class
+or a function and stops short of its end, runs past that end, or cuts the next definition, when its first line is no
+definition's, decorator's or comment block's own or lies inside a definition's decorators, and when it cites a
+definition nested in a function. A span that holds a whole definition, a method, a block of them, its decorators from
+their `@`, or a comment block that runs down to it at its own indentation warns of nothing, a comment being a line
+Python's own tokenizer reads as one, and a single line is never a span. A cite that stops short on purpose carries
+the word `(partial)` right after its closing backtick, outside the span, as in `` `src/a.py:12-20` (partial) ``, and
+the mark answers for the definition the span starts at, so it never hides a flag or a cut through another. The syntax
+is read by the interpreter `KDF_BRIEF_PYTHON` names, a path in it read from the folder the check runs from, else this
+clone's `.venv`, never one found on the `PATH`, since the guard keeps a session from running a bare `python` and the
+tool never runs one for it. It needs Python 3.8 or later and runs with `-I`, `-S` and `-B` from node's own folder, so
+no startup hook runs and no bytecode is written. A file is listed as one whose span analysis was unavailable when
+there is no such interpreter or it cannot read the file, when a lone carriage return would make Python number its
+lines otherwise than the listing, and when the reply breaks the record's form, and any failure in the analysis leaves
+the listing's own exit. The warnings stay a list to read until fixtures show one reliable enough to block.
+
 ## A slice's retrospective numbers
 
 ```bash

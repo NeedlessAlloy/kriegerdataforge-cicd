@@ -457,9 +457,9 @@ if [ -n "$collect_branch" ]; then
 	# a missing branch, a transport failure and a login failure all fail the fetch, so git's own error says which. Never
 	# run beside another fetch in this clone, since both read FETCH_HEAD
 	if ! fetched="$(git -C "$repo" fetch --quiet origin "refs/heads/$collect_branch" 2>&1)"; then
-		# every URL removed whole before it prints, whatever its scheme or its case, since its user part or its query
-		# can hold a token
-		printf '%s\n' "$fetched" | sed -E "s#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]'\"]*#<url>#g" >&2
+		# every URL removed up to the next whitespace before it prints, whatever its scheme, its case or the quotes in
+		# it, since its user part or its query can hold a token
+		printf '%s\n' "$fetched" | sed -E 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*#<url>#g' >&2
 		die 2 "could not fetch $collect_branch from origin, git's error is above"
 	fi
 	tip="$(git -C "$repo" rev-parse FETCH_HEAD)"
@@ -588,9 +588,13 @@ for (const name of [".claude/settings.json", ".claude/settings.local.json"]) {
       // the guard is a path that ends in kdf-guard.js, so a command that only names the guard in words is none
       if (!/kdf-guard\.js/.test(command)) continue;
       // every invocation is read, so a message that quotes the file name is none and a second guard is never hidden
-      // behind the first, and a command with none the launcher can read is a warning
+      // behind the first, and a name of the guard the launcher cannot read as one is a warning, beside one it can too
       const calls = [...command.matchAll(INVOKED)];
-      if (!calls.length) unresolved();
+      // a guard the launcher cannot read is what node is handed that names the guard, so a folder named for it or a
+      // message that names it is none, and a command with no invocation it can read warns too
+      const handed = [...command.matchAll(/(?:^|[\s;&|(])node(?:\.exe)?\s+(\S+)/g)];
+      const named = handed.filter((m) => /kdf-guard\.js/.test(m[1])).length;
+      if (!calls.length || named > calls.length) unresolved();
       for (const call of calls) {
         const target = call[2];
         // a variable, a home, a network share or a Git Bash drive is no path to look up, a lookup of a share
