@@ -427,8 +427,9 @@ steps above follow once.
   the whole job in the writing modes, `TF_STATE_RECOVERY_CONN_STR` in `recovery` and a `repair` push's candidate
   read, `TF_MANIFEST_KEY`, and every secret the caller's manifest names. cicd's own step alone reads the inherited
   bundle and hands the caller's preflight a file without the connection strings, the key or the job's token. In a
-  `recovery` nothing in the job holds the live string. A caller inherits, since passing secrets by name would need
-  cicd to declare each tenant's.
+  `recovery` the live string reaches that step alone, inside the bundle it drops, and is mapped nowhere. A caller
+  inherits, since passing secrets by name would need cicd to declare each tenant's, so that step's
+  `toJSON(secrets)` carries the scan's `overprovisioned-secrets` marker with that reason.
 - **Variables read.** `TF_ACTIONS_ON_DEV`, `TF_ACTIONS_ON_PROD`, and the environment's `TF_STATE_SCHEMA` and
   `TF_STATE_IDENTITY`, the live backend's public identity, never read from the release.
 - **The caller's files.** `manifest/run_contract.json` (the run contract, D-106), `scripts/tf_inputs.py` (the

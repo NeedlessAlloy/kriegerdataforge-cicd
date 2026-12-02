@@ -401,13 +401,15 @@ jobs:
           echo "the backend is $identity"
 
       # cicd's own step alone receives the inherited bundle, and drops the connection strings, the key and the job's
-      # token from it, so the file the caller's preflight reads holds no connection string. In a recovery nothing in
-      # the job holds the live string, PG_CONN_STR holding the scratch one. In the writing modes PG_CONN_STR is the
-      # live writer for the whole job, since Terraform reaches the state through it, and the release's own scripts
-      # run beside it as its configuration does. A caller cannot pass its secrets by name without cicd declaring
-      # each one, which would name a tenant here
+      # token from it, so the file the caller's preflight reads holds no connection string. In a recovery the live
+      # string reaches this step alone, inside the bundle it drops before any of the caller's code runs, and is mapped
+      # nowhere, PG_CONN_STR holding the scratch one. In the writing modes PG_CONN_STR is the live writer for the whole
+      # job, since Terraform reaches the state through it, and the release's own scripts run beside it as its
+      # configuration does. A caller passes a secret by name only when cicd declares that name under
+      # on.workflow_call.secrets, and declaring each would name a tenant here (D-102), so the bundle is read whole
       - name: Drop the connection strings from the secrets the caller's preflight reads
         env:
+          # zizmor: ignore[overprovisioned-secrets] naming each secret here would name a tenant as D-102 says
           SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
           set -euo pipefail
