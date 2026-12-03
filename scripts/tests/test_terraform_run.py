@@ -23,10 +23,11 @@ NOW = datetime(2026, 11, 11, 12, 0, tzinfo = timezone.utc)
 BUNDLE = {
     "TF_STATE_PG_CONN_STR": "postgresql://w:kdfmk-live-made-up@db.example.test/terraform",
     "TF_STATE_RECOVERY_CONN_STR": "postgresql://r:kdfmk-scratch-made-up@db.example.test/scratch",
+    "TF_MANIFEST_KEY": "kdfmk-key-made-up",
     "APP_SECRET": "kdfmk-app-made-up",
     "github_token": "kdfmk-token-made-up",
 }
-DROPS  = ["TF_STATE_PG_CONN_STR", "TF_STATE_RECOVERY_CONN_STR", "github_token"]
+DROPS  = ["TF_STATE_PG_CONN_STR", "TF_STATE_RECOVERY_CONN_STR", "TF_MANIFEST_KEY", "github_token"]
 
 # a backend identity the proof records bind, made up
 IDENTITY = "db.example.test:5432/terraform?schema=dev"

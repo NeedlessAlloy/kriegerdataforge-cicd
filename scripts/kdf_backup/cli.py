@@ -153,7 +153,9 @@ def write_json(path: Path, value: Any) -> None:
 
 def run_age(arguments: list[str]) -> None:
     """
-    Run `age` with no environment but PATH, so it inherits no secret.
+    Run `age` with no environment but PATH, so it inherits no secret. Its two callers pass fixed flags, a recipient
+    `encrypt` holds to its `age1` shape and files in the work folder, which each workflow's run line sets to the
+    runner's temporary folder, so no input of a run reaches an argument but through that shape.
 
     Args:
         arguments: its arguments
@@ -165,6 +167,7 @@ def run_age(arguments: list[str]) -> None:
     if tool is None:
         raise CliError("age is not on PATH")
     done = subprocess.run(  # noqa: S603  # nosec B603
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args the recipient held to its shape and work folder paths
         [tool, *arguments],
         env = {"PATH": os.environ.get("PATH", "")},
         capture_output = True,
