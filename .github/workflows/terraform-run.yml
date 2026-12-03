@@ -201,12 +201,15 @@ jobs:
           persist-credentials: false
           token: ${{ github.token }}
 
+      # the mode named, so a scheduled run is judged by the registry's automation entries alone, its event, caller and
+      # commit read from the runner's own GITHUB_EVENT_NAME, GITHUB_WORKFLOW_REF and GITHUB_WORKFLOW_SHA
       - name: Verify the deployer is approved
         run: python3 _kdf_cicd/scripts/check_deployer.py
         env:
           DEPLOY_REPO: ${{ github.repository }}
           DEPLOY_ACTOR: ${{ github.triggering_actor }}
           DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_MODE: ${{ inputs.mode }}
 
       # Held here as well as in the caller (Round Table 78, L2). apply, gate-plan and deploy need the switch on,
       # validate and repair need it off, recovery and acceptance are not held by it. apply and acceptance are DEV's,
