@@ -1,0 +1,47 @@
+{
+  "_comment": "The terraform rotation's literal vectors (its design's 5.15), synthetic values only, the same bytes in cicd's tests and the terraform repo's, so both build one side of contract 2 without reading each other's code. The interface names contract 2 adds to contract 1 are frozen here before either side builds (D-117). Never a real value.",
+  "interface": {
+    "contract": 2,
+    "snapshot_env": "TF_ROTATION_SNAPSHOT",
+    "held_versions_env": "TF_ROTATION_HELD_VERSIONS",
+    "hold_kind_env": "TF_ROTATION_HOLD_KIND",
+    "hold_kinds": ["decision", "intent"],
+    "search_argument": "--search",
+    "search_file": "tf-search.json"
+  },
+  "fingerprint": {
+    "prefix": "kdf-session-secret",
+    "cases": [
+      {"value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "digest": "f3757b0c827f0e84b5b0816c2511da1e7825c21fe96367a0d0df4a97799e4635", "fingerprint": "f3757b0c827f0e84"},
+      {"value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "fingerprint": "5b4f5ab92a5098b6"},
+      {"value": "c3ludGhldGljLWxlZ2FjeS1zZXNzaW9uLXNlY3JldC1mb3ItdGVzdHMtb25seSEhIQ==", "fingerprint": "38c4af0cbb7d6d5c"}
+    ]
+  },
+  "schedule": {
+    "phase_1": "{\"accepted\":\"5b4f5ab92a5098b6\",\"current\":\"f3757b0c827f0e84\",\"kind\":\"accepts\",\"v\":1}",
+    "phase_2": "{\"accepted\":\"5b4f5ab92a5098b6\",\"current\":\"f3757b0c827f0e84\",\"kind\":\"signs\",\"v\":1}",
+    "phase_3": "{\"accepted\":\"f3757b0c827f0e84\",\"current\":\"5b4f5ab92a5098b6\",\"end\":\"2026-12-17T09:00:00Z\",\"kind\":\"until\",\"v\":1}"
+  },
+  "slot_commitment": [
+    {"salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "commitment": "f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02"},
+    {"salt": "102132435465768798a9babbcbdcedfe102132435465768798a9babbcbdcedfe", "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "commitment": "5599d200505af197106be433617ecf8bfb39dfa13174f7dbc1d09f1ac8b80c6a"},
+    {"salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "value": "svc+synthetic/legacy=key=", "commitment": "972540dde22354ebc26a2452d7d0689c928a45b4eeeb66adf3e4005efef6c8e0"}
+  ],
+  "setter_commitment": [
+    {"environment": "dev", "name": "EXAMPLE_INPUT", "present": true, "blind": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100", "value": "owner@example.com", "commitment": "d7b2689db62f48ec067eb81a7fbb7c082aeaad97572e7074ca1d6415d6d68983"},
+    {"environment": "dev", "name": "EXAMPLE_INPUT", "present": false, "blind": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100", "value": null, "commitment": "688510745855006bcb9dc18dc0fa93751c0fea39762e6cc519d611f91428169a"}
+  ],
+  "entries": {
+    "bootstrap": {"entry": {"environment": "dev", "kind": "bootstrap", "predecessor": null, "v": 1}, "bytes": "{\"environment\":\"dev\",\"kind\":\"bootstrap\",\"predecessor\":null,\"v\":1}", "digest": "30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c"},
+    "intent": {"entry": {"environment": "dev", "kind": "intent", "predecessor": "30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c", "v": 1}, "bytes": "{\"environment\":\"dev\",\"kind\":\"intent\",\"predecessor\":\"30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c\",\"v\":1}", "digest": "c5fc53a77e73978f51c95fdcb74f027289ee4bdbdd812a2aed8495bc322dc35d"}
+  },
+  "envelopes": {
+    "first_use": "{\"enrolled\":false,\"environment\":\"dev\",\"output\":null,\"v\":1}",
+    "checkpoint": "{\"enrolled\":true,\"environment\":\"dev\",\"inputs\":{\"EXAMPLE_ABSENT_INPUT\":{\"present\":false},\"EXAMPLE_INPUT\":{\"hash\":\"3333333333333333333333333333333333333333333333333333333333333333\",\"present\":true}},\"output\":{\"applied\":{\"environment\":\"dev\",\"kind\":\"bootstrap\",\"predecessor\":null,\"v\":1},\"head\":{\"environment\":\"dev\",\"kind\":\"intent\",\"predecessor\":\"30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c\",\"v\":1},\"pending\":true},\"resources\":{\"EXAMPLE_SESSION_SECRET\":{\"accepted\":null,\"active\":\"A\",\"phase\":0}},\"slots\":{\"EXAMPLE_SESSION_SECRET\":{\"A\":{\"commitment\":\"f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02\",\"salt\":\"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\"},\"B\":{\"commitment\":\"5599d200505af197106be433617ecf8bfb39dfa13174f7dbc1d09f1ac8b80c6a\",\"salt\":\"102132435465768798a9babbcbdcedfe102132435465768798a9babbcbdcedfe\"}}},\"v\":1}",
+    "phase_apply_resources": "{\"EXAMPLE_SESSION_SECRET\":{\"accepted\":\"B\",\"active\":\"A\",\"phase\":1}}"
+  },
+  "held_versions": {
+    "versions": {"example_project.variable[\"EXAMPLE_INPUT\"]": 3, "example_project.variable[\"EXAMPLE_SESSION_SECRET\"]": 7},
+    "bytes": "{\"example_project.variable[\\\"EXAMPLE_INPUT\\\"]\":3,\"example_project.variable[\\\"EXAMPLE_SESSION_SECRET\\\"]\":7}"
+  }
+}

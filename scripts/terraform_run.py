@@ -99,6 +99,26 @@ SUPPORTED_CONTRACTS: tuple[int, ...] = (1,)
 CONTRACT_MAX_BYTES:  int             = 4096
 CONTRACT_SHAPE:      str             = "one JSON object holding one key, contract, a whole number"
 
+# the names contract 2 adds to contract 1 (the terraform rotation's design, 5.3 and 5.9), the snapshot envelope every
+# contract 2 preflight is handed, the hold's two variables in the rotate mode alone, and the file the preflight writes
+# and the plan proof reads so each member of a composite is searched for alone, under the run's temporary folder,
+# frozen with the design's 5.15 vectors by scripts/tests/fixtures/terraform_run/rotation_vectors.json (D-117)
+SNAPSHOT_ENV:      str             = "TF_ROTATION_SNAPSHOT"
+HELD_VERSIONS_ENV: str             = "TF_ROTATION_HELD_VERSIONS"
+HOLD_KIND_ENV:     str             = "TF_ROTATION_HOLD_KIND"
+HOLD_KINDS:        tuple[str, ...] = ("decision", "intent")
+SEARCH_ARGUMENT:   str             = "--search"
+SEARCH_FILE:       str             = "tf-search.json"
+
+# the rotation's literal forms (the design's 5.15), each version 1, the environments a run names, the fingerprint's
+# and the setter commitment's fixed prefixes, and the one field an entry's digest leaves out
+ROTATION_V:          int             = 1
+ROTATION_ENVS:       tuple[str, ...] = ("dev", "prod")
+FINGERPRINT_PREFIX:  bytes           = b"kdf-session-secret"
+FINGERPRINT_LENGTH:  int             = 16
+SETTER_PREFIX:       str             = "kdf-set-v1"
+ENTRY_UNSIGNED_SKIP: str             = "attestation"
+
 # the cause a deploy names when the gate run's attempt is not the one its plan sealed (the design's 5.7, D-106)
 RERUN_CAUSE: str = (
     ", the gate run was rerun after its plan was sealed, and a gate is never rerun, so dispatch a new one"
@@ -828,6 +848,181 @@ def read_contract(root: Path, release: str) -> int:
             f"the release {release} declares run contract {number}, this workflow supports contract {supported}",
         )
     return number
+
+# ======================================================================================================================
+# The rotation's literal forms (the terraform rotation's design, 5.15)
+# ======================================================================================================================
+
+def _hex64(value: object, what: str) -> str:
+    """
+    A 64 digit lower case hex string, a salt, a blind or a digest, or a refusal naming what it is.
+
+    Args:
+        value: The string to check
+        what: Its name in a refusal
+
+    Returns:
+        The value
+
+    Raises:
+        Refused: When it is not 64 lower case hex digits
+    """
+    if not isinstance(value, str) or not SHA256.fullmatch(value):
+        raise Refused(f"the {what} is not 64 lower case hex digits")
+    return value
+
+
+def session_fingerprint(value: bytes) -> str:
+    """
+    A session secret's fingerprint, the first 16 hex digits of the sha256 of the fixed prefix and the secret's exact
+    bytes, which never assumes their alphabet, so an incumbent base64 secret is taken as sent.
+
+    Args:
+        value: The secret's bytes as the hub is sent them
+
+    Returns:
+        The fingerprint
+    """
+    return hashlib.sha256(FINGERPRINT_PREFIX + bytes(value)).hexdigest()[:FINGERPRINT_LENGTH]
+
+
+def slot_commitment(salt: str, value: bytes) -> str:
+    """
+    A slot's commitment, the sha256 of the salt's 64 hex characters and the value's exact bytes, no separator.
+
+    Args:
+        salt: The slot's salt
+        value: The value's bytes as it is sent
+
+    Returns:
+        The commitment in hex
+
+    Raises:
+        Refused: When the salt is not 64 lower case hex digits
+    """
+    return hashlib.sha256(_hex64(salt, "salt").encode("ascii") + bytes(value)).hexdigest()
+
+
+def setter_commitment(environment: str, name: str, present: bool, blind: str, value: bytes | None) -> str:
+    """
+    The setter's commitment to an input it sets or leaves absent, the sha256 of the fixed prefix, the environment, the
+    input's name, present or absent and the blind, each followed by a colon, then the value's exact bytes, none for an
+    absence.
+
+    Args:
+        environment: dev or prod
+        name: The input's name
+        present: Whether the input is set
+        blind: The setter's blind, 64 hex digits
+        value: The value's bytes when present, None when absent
+
+    Returns:
+        The commitment in hex
+
+    Raises:
+        Refused: On an unknown environment, an empty name or one holding a colon, a malformed blind, or a value given
+            for an absence or missing for a presence
+    """
+    if environment not in ROTATION_ENVS:
+        raise Refused(f"the environment {environment!r} is not one a run names")
+    if not isinstance(name, str) or not name or ":" in name:
+        raise Refused("the input's name is empty or holds a colon")
+    if present is not True and present is not False:
+        raise Refused("present is not true or false")
+    if present and value is None:
+        raise Refused(f"the input {name} is present with no value")
+    if not present and value is not None:
+        raise Refused(f"the input {name} is absent and still given a value")
+    state = "present" if present else "absent"
+    head  = f"{SETTER_PREFIX}:{environment}:{name}:{state}:{_hex64(blind, 'blind')}:".encode("ascii")
+    return hashlib.sha256(head + (bytes(value) if present else b"")).hexdigest()
+
+
+def entry_digest(entry: dict) -> str:
+    """
+    An anchor entry's digest, the sha256 of its canonical JSON with its attestation left out, the audience its token
+    carries, so the digest covers the entry's environment, kind and predecessor.
+
+    Args:
+        entry: The entry as a JSON object
+
+    Returns:
+        The digest in hex
+
+    Raises:
+        Refused: When the entry is not a JSON object
+    """
+    if not isinstance(entry, dict):
+        raise Refused("an anchor entry is not a JSON object")
+    return hashlib.sha256(canonical({k: v for k, v in entry.items() if k != ENTRY_UNSIGNED_SKIP})).hexdigest()
+
+
+def snapshot_envelope(
+    environment: str,
+    enrolled: bool,
+    output: dict | None,
+    resources: dict | None = None,
+    slots: dict | None = None,
+    inputs: dict | None = None,
+) -> str:
+    """
+    The snapshot envelope a contract 2 preflight is handed as TF_ROTATION_SNAPSHOT, its canonical JSON, the pointer the
+    plan's resources carry apart from the exact root output the apply writes, each operation's pair as the design's
+    5.15 table gives it. Resources, slots and inputs are left out when not given, first use naming slot A as today.
+
+    Args:
+        environment: dev or prod, the run's own
+        enrolled: Whether the environment is enrolled
+        output: The root output, its applied and head entries whole and pending, or None for first use
+        resources: The pointer the plan's resources carry
+        slots: Each slot's salt and commitment, by secret
+        inputs: Each other root input's presence and keyed hash, by name
+
+    Returns:
+        The envelope's text
+
+    Raises:
+        Refused: On an unknown environment, an enrolled flag that is no boolean, or an output not shaped as the root
+            output, applied, head and pending alone
+    """
+    if environment not in ROTATION_ENVS:
+        raise Refused(f"the environment {environment!r} is not one a run names")
+    if enrolled is not True and enrolled is not False:
+        raise Refused("enrolled is not true or false")
+    if output is not None:
+        if not isinstance(output, dict) or set(output) != {"applied", "head", "pending"}:
+            raise Refused("the envelope's output is not applied, head and pending alone")
+        if output["pending"] is not True and output["pending"] is not False:
+            raise Refused("the envelope's pending is not true or false")
+    envelope: dict = {"enrolled": enrolled, "environment": environment, "output": output, "v": ROTATION_V}
+    for key, value in (("resources", resources), ("slots", slots), ("inputs", inputs)):
+        if value is not None:
+            envelope[key] = value
+    return canonical(envelope).decode("ascii")
+
+
+def held_versions(versions: dict) -> str:
+    """
+    The hold's versions as TF_ROTATION_HELD_VERSIONS carries them, the canonical JSON of each held address's whole
+    number version, read from the state under the group in the job that plans.
+
+    Args:
+        versions: Each address to its version
+
+    Returns:
+        The variable's text
+
+    Raises:
+        Refused: When there is no address, an address is empty, or a version is no whole number of zero or more
+    """
+    if not isinstance(versions, dict) or not versions:
+        raise Refused("the hold names no address")
+    for address, version in versions.items():
+        if not isinstance(address, str) or not address:
+            raise Refused("the hold names an empty address")
+        if type(version) is not int or version < 0:
+            raise Refused(f"the state holds no whole number version at {address}")
+    return canonical(versions).decode("ascii")
 
 # ======================================================================================================================
 # CLI
