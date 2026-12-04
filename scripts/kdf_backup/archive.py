@@ -21,6 +21,7 @@ import json
 import re
 import tarfile
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -70,6 +71,12 @@ CHUNK:           int = 1 << 20
 
 # the first bytes of every pg_dump custom format archive
 DUMP_MAGIC: bytes = b"PGDMP"
+
+# BACKUP_HMAC_KEY holds this many keys at most, two for a rotation's overlap and a third for an emergency inside one
+MOST_KEYS: int = 3
+
+# a key's fingerprint is this many hexadecimal digits of the SHA256 of its bytes
+FINGERPRINT_DIGITS: int = 16
 
 
 class ArchiveError(Exception):
@@ -414,23 +421,55 @@ def pack(
 # The signature
 # ======================================================================================================================
 
-def read_key(text: str) -> bytes:
+def read_keys(text: str) -> tuple[bytes, ...]:
     """
-    The HMAC key from its 64 hexadecimal digits, its surrounding space ignored.
+    The HMAC keys, the first signing and each verifying, so a rotation keeps every row signed before it countable by
+    the prune and restorable until the old key leaves.
+
+    A single key reads first and as it always has, the whole value stripped and taken as one key of 64 hexadecimal
+    digits, either case. Only otherwise is the value a list, one key of 64 hexadecimal digits a line, LF or CRLF, one
+    final line end allowed and no empty line, at most MOST_KEYS, none named twice once decoded, every line checked
+    before any key is used.
 
     Args:
-        text: the key's text
+        text: the value of BACKUP_HMAC_KEY
 
     Returns:
-        bytes: the key's 32 bytes
+        tuple[bytes, ...]: each key's 32 bytes, in the list's order
 
     Raises:
-        ArchiveError: the text is not 64 hexadecimal digits, named without the text
+        ArchiveError: the value is no key and no list of them, named by a line's number at most, never its text
     """
     stripped = text.strip() if isinstance(text, str) else ""
-    if not KEY_SHAPE.match(stripped):
+    if KEY_SHAPE.fullmatch(stripped):
+        return (bytes.fromhex(stripped),)
+    if not stripped:
         raise ArchiveError("the HMAC key is not 64 hexadecimal digits")
-    return bytes.fromhex(stripped)
+    keys: list[bytes] = []
+    for number, line in enumerate(text.removesuffix("\n").split("\n"), start = 1):
+        line = line.removesuffix("\r")
+        if not KEY_SHAPE.fullmatch(line):
+            raise ArchiveError(f"line {number} of the HMAC keys is not 64 hexadecimal digits")
+        keys.append(bytes.fromhex(line))
+    if len(keys) > MOST_KEYS:
+        raise ArchiveError(f"the HMAC keys hold {len(keys)} lines, and at most {MOST_KEYS} are read")
+    if len(set(keys)) != len(keys):
+        raise ArchiveError("the HMAC keys name one key twice")
+    return tuple(keys)
+
+
+def fingerprint(key: bytes) -> str:
+    """
+    A key's fingerprint, the first FINGERPRINT_DIGITS lowercase hexadecimal digits of the SHA256 of its 32 bytes. It
+    tells nothing of a random key of 256 bits, and the owner makes the same from the key's file to match the two.
+
+    Args:
+        key: the key
+
+    Returns:
+        str: its fingerprint
+    """
+    return hashlib.sha256(key).hexdigest()[:FINGERPRINT_DIGITS]
 
 
 def _message(metadata: dict[str, Any]) -> bytes:
@@ -481,6 +520,24 @@ def verify(metadata: Any, signature: Any, key: bytes) -> bool:
     if metadata_faults(metadata) or not isinstance(signature, str) or not SHA256_SHAPE.match(signature):
         return False
     return hmac.compare_digest(hmac.new(key, _message(metadata), hashlib.sha256).hexdigest(), signature)
+
+
+def verifying_key(metadata: Any, signature: Any, keys: Sequence[bytes]) -> int | None:
+    """
+    Which of the keys checks a signature over a row's metadata, by its place in the list from 0.
+
+    Args:
+        metadata: the row's plain columns
+        signature: the row's signature
+        keys: the HMAC keys
+
+    Returns:
+        int | None: the first key's place that checks it, None when none does
+    """
+    for place, key in enumerate(keys):
+        if verify(metadata, signature, key):
+            return place
+    return None
 
 # ======================================================================================================================
 # The open, for a restore

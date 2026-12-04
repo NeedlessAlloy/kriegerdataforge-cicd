@@ -15,6 +15,9 @@ policy lets a delete remove only a row the server inserted longer ago than its s
   failure. A row that fails either check is kept, counted for nothing, and raises an issue.
 - A missing or changed row since the last receipt, an unexplained one, or no receipt for a scope that holds rows,
   skips the prune and raises an issue, the backup standing. Each run leaves its own receipt for the next.
+- The HMAC keys are a list, the first signing and each verifying, so a rotation keeps every row signed before it
+  countable by the prune. A rerun of the store job finds the row its earlier attempt inserted before any capacity is
+  charged, and takes it when it holds this run's archive under a listed key's signature.
 
 psycopg is imported only when a job connects, so the tests run against a fake connection.
 """
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 # standard imports
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -244,17 +248,30 @@ class Stored:
         return {name: getattr(self, name) for name in archive.SIGNED_FIELDS}
 
 
-    def fault(self, key: bytes) -> str | None:
+    def verified_by(self, keys: Sequence[bytes]) -> int | None:
         """
-        Why the row counts for nothing, or None when its signature checks and its archive is its digest.
+        Which of the keys checks the row's signature, by its place in the list from 0.
 
         Args:
-            key: the HMAC key
+            keys: the HMAC keys
+
+        Returns:
+            int | None: the key's place, None when none checks it
+        """
+        return archive.verifying_key(self.metadata(), self.signature, keys)
+
+
+    def fault(self, keys: Sequence[bytes]) -> str | None:
+        """
+        Why the row counts for nothing, or None when a listed key checks its signature and its archive is its digest.
+
+        Args:
+            keys: the HMAC keys
 
         Returns:
             str | None: the fault
         """
-        if not archive.verify(self.metadata(), self.signature, key):
+        if self.verified_by(keys) is None:
             return f"{self.backup_id} fails its signature, kept and counted for nothing"
         if self.store_sha256 != self.archive_sha256:
             return f"{self.backup_id}'s archive no longer matches its digest, kept and counted for nothing"
@@ -403,7 +420,7 @@ def _check_new(metadata: dict[str, Any], signature: str, archive_path: Path, key
         metadata: its signed metadata
         signature: its signature
         archive_path: its encrypted file
-        key: the HMAC key
+        key: the signing key, the first listed, since this run signed with it
 
     Returns:
         bytes: its bytes
@@ -454,13 +471,93 @@ def _unlock(connection: Any) -> None:
         print("::warning::the store's lock was not released by this session, and the session's end releases it")
 
 
+def checked_by(row: Stored, keys: Sequence[bytes]) -> str:
+    """
+    Which key checks a row's signature, in words, never the key.
+
+    Args:
+        row: the row
+        keys: the HMAC keys
+
+    Returns:
+        str: the key's place and the list's length
+    """
+    place = row.verified_by(keys)
+    return "no listed key" if place is None else f"key {place + 1} of {len(keys)}"
+
+
+def _insert(connection: Any, metadata: dict[str, Any], signature: str, data: bytes, capacity: int) -> None:
+    """
+    Check the capacity with the archive's actual size, then insert its row, under the store's lock.
+
+    Args:
+        connection: the writer's connection
+        metadata: the archive's signed metadata
+        signature: its signature
+        data: its bytes
+        capacity: the store's capacity in bytes
+
+    Raises:
+        StoreError: the capacity would pass, or the insert failed, a row of the same id this run cannot see among them
+    """
+    backup_id = metadata["backup_id"]
+    size      = int(connection.execute(SIZE).fetchone()[0])
+    needed    = len(data) * ALLOWANCE_TIMES // ALLOWANCE_PER
+    if size + needed > capacity:
+        raise StoreError(f"the store holds {size} bytes, so this archive's {needed} with its storage allowance "
+                         f"would pass the capacity {capacity}, and nothing is inserted")
+    try:
+        connection.execute(INSERT, (
+            backup_id,
+            metadata["app"],
+            metadata["environment"],
+            metadata["taken_at"],
+            metadata["pg_dump_version"],
+            metadata["server_version"],
+            metadata["size_bytes"],
+            metadata["archive_sha256"],
+            signature,
+            data,
+        ))
+    except Exception as failed:
+        if getattr(failed, "sqlstate", None) == UNIQUE_STATE:
+            raise StoreError(
+                f"the insert of {backup_id} met a row of the same id this run cannot see, so nothing is pruned",
+            ) from None
+        raise StoreError(f"the insert of {backup_id} failed, {type(failed).__name__}, so nothing is pruned") from None
+
+
+def _take_earlier(earlier: Stored, metadata: dict[str, Any], keys: Sequence[bytes]) -> None:
+    """
+    Take the row an earlier attempt of this run's store job inserted, when it holds this run's archive.
+
+    Args:
+        earlier: the stored row of this run's backup_id
+        metadata: the run's signed metadata
+        keys: the HMAC keys
+
+    Raises:
+        StoreError: the stored row is not this run's archive, or no listed key checks its signature
+    """
+    if (
+        earlier.metadata() != metadata
+        or earlier.store_sha256 != metadata["archive_sha256"]
+        or earlier.verified_by(keys) is None
+    ):
+        raise StoreError(
+            f"{earlier.backup_id} is stored already and is not this run's archive, so nothing is stored or pruned",
+        )
+    print(f"{earlier.backup_id} is stored already, by an earlier attempt, its signature checked by "
+          f"{checked_by(earlier, keys)}, so its readback decides")
+
+
 def store_backup(
     connection: Any,
     *,
     metadata: dict[str, Any],
     signature: str,
     archive_path: Path,
-    key: bytes,
+    keys: Sequence[bytes],
     keep: int | None,
     prune: bool,
     previous: Any,
@@ -470,12 +567,17 @@ def store_backup(
     """
     Store the new archive and prune its scope, all under the store's one lock.
 
+    A rerun of this run's store job finds the row its earlier attempt inserted before any capacity is charged, and
+    takes it when its signed metadata is this run's, its stored archive this run's and a listed key checks its
+    signature, since the rerun signed again with whatever key is first now. A fresh insert must read back with the
+    very signature it carried.
+
     Args:
         connection: the writer's connection
         metadata: the new archive's signed metadata
-        signature: its signature
+        signature: its signature, made with the first key
         archive_path: its encrypted file
-        key: the HMAC key
+        keys: the HMAC keys, the first signing and each verifying
         keep: N, the newest valid rows a prune keeps
         prune: whether the run prunes
         previous: the last run's receipt for the scope, or None
@@ -491,44 +593,37 @@ def store_backup(
     """
     if prune and (not isinstance(keep, int) or keep < 1):
         raise StoreError("pruning is on with no N")
-    data = _check_new(metadata, signature, archive_path, key)
+    if not keys:
+        raise StoreError("no HMAC key is listed")
+    data = _check_new(metadata, signature, archive_path, keys[0])
     app, environment, backup_id = metadata["app"], metadata["environment"], metadata["backup_id"]
     _lock(connection, lock_wait)
     try:
-        drift  = receipt_faults(previous, app, environment, _scope_rows(connection, app, environment))
-        issues = list(drift)
-        size   = int(connection.execute(SIZE).fetchone()[0])
-        needed = len(data) * ALLOWANCE_TIMES // ALLOWANCE_PER
-        if size + needed > capacity:
-            raise StoreError(f"the store holds {size} bytes, so this archive's {needed} with its storage allowance "
-                             f"would pass the capacity {capacity}, and nothing is inserted")
-        try:
-            connection.execute(INSERT, (
-                backup_id,
-                app,
-                environment,
-                metadata["taken_at"],
-                metadata["pg_dump_version"],
-                metadata["server_version"],
-                metadata["size_bytes"],
-                metadata["archive_sha256"],
-                signature,
-                data,
-            ))
-        except Exception as failed:
-            if getattr(failed, "sqlstate", None) != UNIQUE_STATE:
-                raise StoreError(
-                    f"the insert of {backup_id} failed, {type(failed).__name__}, so nothing is pruned",
-                ) from None
-            # a rerun of this run's store job, whose earlier attempt inserted the row, finishes by its readback
-            print(f"{backup_id} is stored already, by an earlier attempt, so its readback decides")
+        before  = _scope_rows(connection, app, environment)
+        drift   = receipt_faults(previous, app, environment, before)
+        issues  = list(drift)
+        earlier = next((row for row in before if row.backup_id == backup_id), None)
+        if earlier is None:
+            _insert(connection, metadata, signature, data, capacity)
+        else:
+            _take_earlier(earlier, metadata, keys)
         rows = _scope_rows(connection, app, environment)
         new  = next((row for row in rows if row.backup_id == backup_id), None)
-        if new is None or new.metadata() != metadata or new.signature != signature or new.fault(key):
+        if (
+            new is None
+            or new.metadata() != metadata
+            or new.fault(keys)
+            or (earlier is None and new.signature != signature)
+        ):
             raise StoreError(f"the readback of {backup_id} does not check, so nothing is pruned")
-        print(f"stored and read back {backup_id}, {len(data)} bytes, its signature and its digest checked")
+        print(f"stored and read back {backup_id}, {len(data)} bytes, its signature checked by "
+              f"{checked_by(new, keys)} and its digest checked")
 
-        faults  = {row.backup_id: row.fault(key) for row in rows}
+        places = [row.verified_by(keys) for row in rows]
+        print("the scope's rows by the key that checks each, " + ", ".join(
+            f"key {place + 1} checks {places.count(place)}" for place in range(len(keys))
+        ))
+        faults  = {row.backup_id: row.fault(keys) for row in rows}
         invalid = [name for name, fault in faults.items() if fault]
         issues += [faults[name] for name in invalid]
         pruned:        list[str] = []

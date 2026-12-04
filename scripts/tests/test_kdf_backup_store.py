@@ -22,6 +22,8 @@ from kdf_backup import archive, store
 
 
 KEY:   bytes = bytes.fromhex("11" * 32)
+KEY2:  bytes = bytes.fromhex("22" * 32)
+KEY3:  bytes = bytes.fromhex("33" * 32)
 NOW:   datetime = datetime(2026, 11, 20, 6, 30, tzinfo = UTC)
 FLOOR: timedelta = timedelta(hours = 480)
 
@@ -219,7 +221,7 @@ def run(connection: FakeStore, tmp_path: Any, **options: Any) -> store.Outcome:
         "metadata": metadata,
         "signature": signature,
         "archive_path": path,
-        "key": KEY,
+        "keys": (KEY,),
         "keep": 2,
         "prune": True,
         "previous": receipt_of(connection.rows),
@@ -579,15 +581,134 @@ def test_a_receipt_naming_one_row_twice_is_no_receipt(tmp_path: Any) -> None:
 
 class Duplicate(Exception):
     """
-    psycopg's UniqueViolation, a row inserted already.
+    psycopg's UniqueViolation, a row of the same backup_id the run cannot see.
     """
     sqlstate = "23505"
 
 
-def test_a_rerun_whose_row_is_stored_already_finishes_by_its_readback(tmp_path: Any) -> None:
+def earlier_attempt(tmp_path: Any, key: bytes = KEY) -> tuple[tuple[dict, str, Any], dict]:
+    """
+    A run's new archive, and the row its earlier attempt stored, signed with *key*.
+
+    Args:
+        tmp_path: pytest's folder
+        key: the key the earlier attempt signed with
+
+    Returns:
+        tuple[tuple[dict, str, Any], dict]: the archive as the run holds it, and the stored row
+    """
     metadata, signature, path = new_backup(tmp_path)
-    earlier    = {**metadata, "signature": signature, "archive": path.read_bytes(), "inserted_at": NOW}
+    earlier = {
+        **metadata,
+        "signature": archive.sign(metadata, key),
+        "archive": path.read_bytes(),
+        "inserted_at": NOW,
+    }
+    return (metadata, signature, path), earlier
+
+
+def test_a_rerun_whose_row_is_stored_already_finishes_by_its_readback(tmp_path: Any) -> None:
+    backup, earlier = earlier_attempt(tmp_path)
     connection = FakeStore([*old_rows(), earlier])
+
+    outcome = run(connection, tmp_path, backup = backup, previous = receipt_of(old_rows()))
+
+    assert store.INSERT not in connection.statements, "the earlier attempt's row is found before any insert"
+    assert [row["backup_id"] for row in connection.rows].count(backup[0]["backup_id"]) == 1
+    assert any("unexplained" in issue for issue in outcome.issues), "the earlier attempt left no receipt"
+
+
+def test_a_rerun_across_a_key_change_accepts_its_row_signed_by_the_older_key(
+    tmp_path: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (metadata, _, path), earlier = earlier_attempt(tmp_path, key = KEY)
+    connection = FakeStore([*old_rows(), earlier])
+    resigned   = archive.sign(metadata, KEY2)
+
+    outcome = run(
+        connection,
+        tmp_path,
+        backup = (metadata, resigned, path),
+        keys = (KEY2, KEY),
+        previous = receipt_of([*old_rows(), earlier]),
+    )
+
+    printed = capsys.readouterr().out
+    assert store.INSERT not in connection.statements
+    assert outcome.issues == []
+    assert "stored already" in printed and "key 2 of 2" in printed
+    assert next(row for row in connection.rows if row["backup_id"] == metadata["backup_id"])["signature"] == (
+        earlier["signature"]
+    )
+
+
+def test_a_rerun_near_the_capacity_charges_no_second_archive(tmp_path: Any) -> None:
+    backup, earlier = earlier_attempt(tmp_path)
+    connection = FakeStore([*old_rows(), earlier], size = 999_999_990)
+
+    outcome = run(connection, tmp_path, backup = backup, capacity = 1_000_000_000, previous = receipt_of(old_rows()))
+
+    assert store.INSERT not in connection.statements and store.SIZE not in connection.statements
+    assert any(row["backup_id"] == backup[0]["backup_id"] for row in connection.rows)
+    assert outcome.issues
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"taken_at": "2026-11-20T06:00:01Z"},
+        {"archive": b"another archive under the same id"},
+    ],
+)
+def test_a_stored_row_of_this_id_that_is_not_this_runs_archive_is_refused(
+    tmp_path: Any,
+    change: dict[str, Any],
+) -> None:
+    backup, earlier = earlier_attempt(tmp_path)
+    stranger = {**earlier, **change}
+    if "taken_at" in change:
+        stranger["signature"] = archive.sign({name: stranger[name] for name in archive.SIGNED_FIELDS}, KEY)
+    connection = FakeStore([*old_rows(), stranger])
+
+    with pytest.raises(store.StoreError, match = "not this run's"):
+        run(connection, tmp_path, backup = backup, previous = receipt_of(old_rows()))
+
+    assert store.INSERT not in connection.statements and store.PRUNE not in connection.statements
+    assert not connection.locked
+
+
+def test_a_stored_row_of_this_id_whose_signature_no_listed_key_checks_is_refused(tmp_path: Any) -> None:
+    backup, earlier = earlier_attempt(tmp_path, key = KEY3)
+    connection = FakeStore([*old_rows(), earlier])
+
+    with pytest.raises(store.StoreError, match = "not this run's"):
+        run(connection, tmp_path, backup = backup, keys = (KEY,), previous = receipt_of(old_rows()))
+
+
+def test_a_fresh_insert_keeps_its_exact_signature(tmp_path: Any) -> None:
+    connection = FakeStore(old_rows())
+    original   = connection.execute
+    metadata, signature, path = new_backup(tmp_path)
+
+
+    def execute(query: str, params: tuple | list = ()) -> Cursor:
+        answer = original(query, params)
+        if query is store.INSERT:
+            connection.rows[-1]["signature"] = archive.sign(metadata, KEY2)
+        return answer
+
+
+    connection.execute = execute
+
+    with pytest.raises(store.StoreError, match = "readback"):
+        run(connection, tmp_path, backup = (metadata, signature, path), keys = (KEY, KEY2))
+
+    assert store.PRUNE not in connection.statements
+
+
+def test_an_insert_that_meets_an_id_it_cannot_see_is_refused(tmp_path: Any) -> None:
+    connection = FakeStore(old_rows())
     original   = connection.execute
 
 
@@ -600,10 +721,38 @@ def test_a_rerun_whose_row_is_stored_already_finishes_by_its_readback(tmp_path: 
 
     connection.execute = execute
 
-    outcome = run(connection, tmp_path, backup = (metadata, signature, path), previous = receipt_of(old_rows()))
+    with pytest.raises(store.StoreError, match = "cannot see"):
+        run(connection, tmp_path)
 
-    assert any(row["backup_id"] == metadata["backup_id"] for row in connection.rows)
-    assert any("unexplained" in issue for issue in outcome.issues), "the earlier attempt left no receipt"
+    assert store.PRUNE not in connection.statements
+
+
+def test_a_new_archive_signed_by_a_later_key_than_the_first_is_never_stored(tmp_path: Any) -> None:
+    connection = FakeStore(old_rows())
+    metadata, signature, path = new_backup(tmp_path)
+
+    with pytest.raises(store.StoreError, match = "nothing is stored"):
+        run(connection, tmp_path, backup = (metadata, signature, path), keys = (KEY2, KEY))
+
+    assert store.INSERT not in connection.statements
+
+
+def test_rows_of_either_listed_key_count_for_the_prune(
+    tmp_path: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    connection = FakeStore(old_rows())
+    metadata, _, path = new_backup(tmp_path)
+
+    outcome = run(connection, tmp_path, backup = (metadata, archive.sign(metadata, KEY2), path), keys = (KEY2, KEY))
+
+    kept = [row["backup_id"] for row in connection.rows]
+    assert kept == ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000099"]
+    assert outcome.pruned == ["00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"]
+    assert outcome.issues == []
+    printed = capsys.readouterr().out
+    assert "key 1 of 2" in printed and "key 1 checks 1, key 2 checks 3" in printed
+    assert KEY.hex() not in printed and KEY2.hex() not in printed
 
 
 def test_the_capacity_check_counts_an_allowance_beside_the_archive(tmp_path: Any) -> None:

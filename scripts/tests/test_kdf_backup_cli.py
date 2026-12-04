@@ -23,6 +23,8 @@ from kdf_backup import archive, cli, store
 
 KEY_HEX:   str = "11" * 32
 KEY:       bytes = bytes.fromhex(KEY_HEX)
+KEY2_HEX:  str = "22" * 32
+KEY2:      bytes = bytes.fromhex(KEY2_HEX)
 RECIPIENT: str = "age1" + "q" * 58
 ID:        str = "3f2b8c1e-7d4a-4b9e-9c1f-2a6d8e0b5c47"
 
@@ -353,6 +355,77 @@ def test_a_malformed_key_is_refused_without_its_text(
     assert "not-a-key-but-a-secret-anyway" not in capsys.readouterr().out
 
 
+def test_a_list_signs_with_its_first_key_and_prints_its_fingerprint_alone(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    metadata = sealed_with_metadata(folder)
+    monkeypatch.setenv("BACKUP_HMAC_KEY", f"{KEY2_HEX}\r\n{KEY_HEX}\r\n")
+    monkeypatch.setenv("KDF_APP", "fitness")
+    monkeypatch.setenv("KDF_ENVIRONMENT", "prod")
+    monkeypatch.setenv("KDF_VERIFIED_SHA256", metadata["archive_sha256"])
+
+    assert cli.main(["sign"]) == 0
+
+    printed = capsys.readouterr().out
+    assert archive.verify(metadata, (folder / "signature.txt").read_text(), KEY2)
+    assert archive.fingerprint(KEY2) in printed and "key 1 of 2" in printed
+    assert KEY2_HEX not in printed and KEY_HEX not in printed
+
+
+def test_a_malformed_list_is_refused_without_its_text(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder.mkdir()
+    (folder / "metadata.json").write_text("{}")
+    monkeypatch.setenv("BACKUP_HMAC_KEY", f"{KEY_HEX}\nnot-a-key-but-a-secret-anyway")
+
+    assert cli.main(["sign"]) == 1
+
+    printed = capsys.readouterr().out
+    assert "not-a-key-but-a-secret-anyway" not in printed and KEY_HEX not in printed
+    assert "line 2" in printed
+
+
+def test_the_plan_and_the_check_take_a_row_signed_by_the_second_key(
+    folder: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scope(monkeypatch)
+    monkeypatch.setenv("BACKUP_HMAC_KEY", f"{KEY2_HEX}\n{KEY_HEX}")
+    monkeypatch.setenv("BACKUP_STORE_READER_URL", "postgresql://r:p@store/neondb")
+    answers = {store.ROW: [signed_row(b"sealed")], store.FETCH: [(b"sealed",)]}
+    monkeypatch.setattr(cli.store, "connect", lambda url, **_: Connection(answers))
+
+    assert cli.main(["plan"]) == 0
+    assert cli.main(["fetch"]) == 0
+    assert cli.main(["check"]) == 0
+
+    printed = capsys.readouterr().out
+    assert outputs(tmp_path)["major"] == "17"
+    assert printed.count("key 2 of 2") == 2
+    assert KEY2_HEX not in printed and KEY_HEX not in printed
+
+
+def test_the_plan_refuses_a_row_no_listed_key_signed(
+    folder: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope(monkeypatch)
+    monkeypatch.setenv("BACKUP_HMAC_KEY", f"{KEY2_HEX}\n{'33' * 32}")
+    monkeypatch.setenv("BACKUP_STORE_READER_URL", "postgresql://r:p@store/neondb")
+    monkeypatch.setattr(cli.store, "connect", lambda url, **_: Connection({store.ROW: [signed_row(b"sealed")]}))
+
+    assert cli.main(["plan"]) == 1
+    assert "major" not in outputs(tmp_path)
+
+
 def test_the_store_step_leaves_its_receipt_and_its_issues(
     folder: Path,
     tmp_path: Path,
@@ -383,7 +456,7 @@ def test_the_store_step_leaves_its_receipt_and_its_issues(
 
     assert cli.main(["store"]) == 0
 
-    assert seen["previous"] is None and seen["keep"] == 4 and seen["key"] == KEY
+    assert seen["previous"] is None and seen["keep"] == 4 and seen["keys"] == (KEY,)
     assert json.loads((folder / "receipt.json").read_text()) == {"format": "kdf-backup-receipt-1"}
     assert "missing" in (folder / "issues.md").read_text()
     assert outputs(tmp_path)["issues"] == "true"

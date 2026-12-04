@@ -11,7 +11,8 @@ The backup, in order
     pack        KDF_APP, KDF_ENVIRONMENT, KDF_TOOL_DIR, the dump tool's folder into the archive's tar
     encrypt     KDF_RECIPIENT_FILE, the tar to the app's `age` recipient, the tar removed
     verify      BACKUP_AGE_IDENTITY, in a job of its own, the sealed archive decrypted and opened, the plaintext removed
-    sign        BACKUP_HMAC_KEY and KDF_VERIFIED_SHA256, the row's metadata signed once its archive is the verified one
+    sign        BACKUP_HMAC_KEY and KDF_VERIFIED_SHA256, the row's metadata signed once its archive is the verified one,
+                by the first of the one to three keys BACKUP_HMAC_KEY lists, each of which verifies
     store       BACKUP_STORE_WRITER_URL and BACKUP_HMAC_KEY, KDF_PREVIOUS_RECEIPT, stored, read back and pruned
 
 The restore, in order
@@ -310,14 +311,15 @@ def verify() -> None:
 
 def sign() -> None:
     """
-    Sign the row's metadata with the app's HMAC key, once the sealed archive the dump's job passed on is the one its
-    metadata names, of this run's own app and environment, and the one the verify job decrypted and opened.
+    Sign the row's metadata with the app's first HMAC key, once the sealed archive the dump's job passed on is the one
+    its metadata names, of this run's own app and environment, and the one the verify job decrypted and opened. The
+    key's fingerprint is printed, never the key, so the owner sees which key signs.
 
     Raises:
         CliError: the metadata names another scope, or the archive is not its size and SHA256 or not the verified one
     """
     folder   = work()
-    key      = archive.read_key(env("BACKUP_HMAC_KEY"))
+    keys     = archive.read_keys(env("BACKUP_HMAC_KEY"))
     metadata = read_json(folder / "metadata.json")
     if (metadata.get("app"), metadata.get("environment")) != (env("KDF_APP"), env("KDF_ENVIRONMENT")):
         raise CliError("the archive's metadata names another app or environment than this run")
@@ -325,8 +327,9 @@ def sign() -> None:
         raise CliError("the sealed archive is not the size and SHA256 its metadata names")
     if metadata.get("archive_sha256") != env("KDF_VERIFIED_SHA256"):
         raise CliError("the sealed archive is not the one the verify job decrypted and opened")
-    (folder / "signature.txt").write_text(archive.sign(metadata, key), encoding = "ascii")
-    print(f"signed the row's metadata of {metadata['backup_id']}")
+    (folder / "signature.txt").write_text(archive.sign(metadata, keys[0]), encoding = "ascii")
+    print(f"signed the row's metadata of {metadata['backup_id']} with key 1 of {len(keys)}, its fingerprint "
+          f"{archive.fingerprint(keys[0])}")
 
 
 def _previous_receipt() -> Any:
@@ -351,7 +354,7 @@ def store_step() -> None:
     """
     kept     = _options()
     folder   = work()
-    key      = archive.read_key(env("BACKUP_HMAC_KEY"))
+    keys     = archive.read_keys(env("BACKUP_HMAC_KEY"))
     metadata = read_json(folder / "metadata.json")
     with closing(store.connect(env("BACKUP_STORE_WRITER_URL"), direct = True)) as connection:
         outcome = store.store_backup(
@@ -359,7 +362,7 @@ def store_step() -> None:
             metadata = metadata,
             signature = (folder / "signature.txt").read_text(encoding = "ascii").strip(),
             archive_path = folder / "archive.age",
-            key = key,
+            keys = keys,
             keep = kept.keep,
             prune = kept.prune,
             previous = _previous_receipt(),
@@ -377,13 +380,13 @@ def store_step() -> None:
 # The restore
 # ======================================================================================================================
 
-def _row(connection: Any, key: bytes) -> store.Stored:
+def _row(connection: Any, keys: tuple[bytes, ...]) -> store.Stored:
     """
     The chosen backup's row, checked.
 
     Args:
         connection: the reader's connection
-        key: the HMAC key
+        keys: the HMAC keys
 
     Returns:
         store.Stored: the row
@@ -396,7 +399,7 @@ def _row(connection: Any, key: bytes) -> store.Stored:
     if row is None:
         raise CliError(f"no backup {backup_id} of {app} in {environment}")
     stored = store.Stored.of(row)
-    fault  = stored.fault(key)
+    fault  = stored.fault(keys)
     if fault or (stored.app, stored.environment, stored.backup_id) != (app, environment, backup_id):
         raise CliError(fault or "the row read is not the backup asked for")
     return stored
@@ -410,9 +413,9 @@ def plan() -> None:
         CliError: the row's pg_dump and server majors differ, or a drill of a major no drill job serves
     """
     mode = env("KDF_MODE")
-    key  = archive.read_key(env("BACKUP_HMAC_KEY"))
+    keys = archive.read_keys(env("BACKUP_HMAC_KEY"))
     with closing(store.connect(env("BACKUP_STORE_READER_URL"))) as connection:
-        stored = _row(connection, key)
+        stored = _row(connection, keys)
     major = archive.major_of(stored.server_version)
     if archive.major_of(stored.pg_dump_version) != major:
         raise CliError("the row's pg_dump and server majors differ")
@@ -421,7 +424,8 @@ def plan() -> None:
             f"no drill job serves Postgres {major}, so the drill would restore nothing, add its service first",
         )
     output("major", str(major))
-    print(f"{stored.backup_id}, taken {stored.taken_at}, server major {major}, its signature checked")
+    print(f"{stored.backup_id}, taken {stored.taken_at}, server major {major}, its signature checked by "
+          f"{store.checked_by(stored, keys)}")
 
 
 def fetch() -> None:
@@ -452,14 +456,16 @@ def check() -> None:
     """
     folder = work()
     stored = store.Stored(**read_json(folder / "row.json"))
-    fault  = stored.fault(archive.read_key(env("BACKUP_HMAC_KEY")))
+    keys   = archive.read_keys(env("BACKUP_HMAC_KEY"))
+    fault  = stored.fault(keys)
     if fault:
         raise CliError(fault)
     sealed = folder / "archive.age"
     if sealed.stat().st_size != stored.size_bytes or archive.sha256_of(sealed) != stored.archive_sha256:
         raise CliError("the fetched archive is not the size and SHA256 its row signed")
     write_json(folder / "metadata.json", stored.metadata())
-    print(f"{stored.backup_id} checked, its signature, the store's SHA256 and the file's")
+    print(f"{stored.backup_id} checked, its signature by {store.checked_by(stored, keys)}, the store's SHA256 and "
+          "the file's")
 
 
 def _decrypt(folder: Path) -> None:

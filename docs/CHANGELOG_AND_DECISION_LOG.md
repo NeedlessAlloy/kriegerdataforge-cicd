@@ -6198,3 +6198,47 @@ that refuses or allows everything and for a repo whose settings name a missing g
 tools moved. Old answer keys read as before, a verdict the tool cannot place listed rather than hidden. The kit's
 Distribute carries the change to every repo, and the review tools reach a machine when its clone of this repo is
 brought forward between pins. VERSION 0.14.0.
+
+## D-117. The backups' HMAC key a list, the first signing and each verifying
+
+- **Date.** 2026-12-03
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Tier / scope:** Standard, the owner's choice of 2026-12-03 · `scripts/kdf_backup/archive.py`, `store.py` and
+  `cli.py`, their tests and `docs/reference/WORKFLOWS.md` · no workflow's input, output or secret name changed,
+  `BACKUP_HMAC_KEY` keeping its name and each signed row its format
+
+**Context.** D-111 signs each backup's row with one HMAC key, `BACKUP_HMAC_KEY` in the caller's environment, and every
+check reads that one key. The prune counts a row only when its signature checks, one row that fails skips its scope's
+whole prune with an issue, and a restore refuses it. So a new key alone would fail every row signed before it, freeze
+its scope's prune and refuse every older restore, and the key could never rotate while rows remain.
+`BACKUP_AGE_IDENTITY` already holds a rotation's old and new `age` keys, since `age` tries each in turn.
+
+**Decision.**
+
+1. **A list.** A single key reads first and as it always has, the whole value stripped and taken as one key of 64
+   hexadecimal digits, either case. Only otherwise is the value a list, one to three keys of 64 hexadecimal digits,
+   one a line, LF or CRLF, one final line end allowed and no empty line, none named twice once decoded, every line
+   checked before any key is used. A refusal names a line number at most, never a value.
+2. **The first signs and each verifies**, at the store's insert, readback and prune and at the restore's `plan` and
+   `check`, so the rows signed before a rotation stay countable and restorable.
+3. **What a run prints.** Which key of how many checked each row, a count of the scope's rows by key at each store
+   step, and the signing key's fingerprint, the first 16 lowercase hexadecimal digits of the SHA256 of its 32 bytes,
+   which tells nothing of a random key of 256 bits and lets the owner match it with the key's own file.
+4. **A rerun of the store job.** It finds the row its earlier attempt inserted before any capacity is charged, and
+   takes it when its signed metadata is the run's, its stored archive the run's and a listed key checks its
+   signature, since the rerun signed again with whatever key is first then. A fresh insert must read back with the
+   very signature it carried, and the receipt's drift check is untouched, so an attempt that left no receipt still
+   warns. A row of the same id that is not the run's archive is refused, and nothing is pruned.
+5. **Three at most**, two for a rotation's overlap and a third for an emergency rotation inside one.
+
+**Alternatives considered.**
+
+- *Keep the one key and never rotate it.* Declined, a key that can never rotate is never retired.
+- *A second secret for the old key.* Declined, a second name in every job's environment and its tests for what one
+  value can hold, as `BACKUP_AGE_IDENTITY` already does.
+- *A key id stored beside each row.* Declined, a change to the store's table and its writers' grants for what trying
+  three keys at most gives.
+
+**Consequences.** A rotation lists the new key first and the old after it, and the old leaves once the prune has
+deleted every row it signed, the owner's runbook holding the steps. A revert to the single key reader would refuse
+every row a second key signed, so a revert waits until one key remains. VERSION 0.16.0.
