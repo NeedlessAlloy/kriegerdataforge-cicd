@@ -143,6 +143,10 @@ ENTRY_KINDS:       tuple[str, ...] = ("bootstrap", "intent", "completion", "name
 SLOT_NAMES:        tuple[str, ...] = ("A", "B")
 HELD_NAMES:        tuple[str, ...] = ("scratch", "seal_key")
 
+# what a scratch recovery's preliminary job hands the scratch job, each a job output read as HEAD_<NAME>, every one
+# public (the design's 5.7, Round Table 124)
+RECOVERY_OUTPUTS: tuple[str, ...] = ("attempt", "contract", "enrolled", "commitments", "envelope")
+
 # an input's or a secret's name in an entry, and base64url as a signed token writes it, without padding
 ENTRY_NAME: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 B64URL:     re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]*")
@@ -1698,24 +1702,23 @@ def held_findings(entry: dict, held: dict[str, bytes]) -> list[str]:
     return found
 
 
-def anchor_snapshot(
+def anchor_view(
     environment: str,
     enrolled: bool,
     contract: int,
     state: dict,
     entries: list[dict],
     verifies: Callable[[dict, str], bool],
-    held: dict[str, bytes],
-) -> tuple[str | None, str, list[str]]:
+) -> tuple[str | None, str, dict | None, dict[str, dict]]:
     """
-    The anchor's check once the run has connected and read its state (the design's 5.7 and 5.15). A release declaring
-    contract 1 runs only while neither the switch, the state nor an attested entry shows a generation. For contract 2,
-    not enrolled, the anchor is read for first use, an empty anchor and no head, and for the bootstrap's recording
-    apply, a bootstrap its newest trusted entry and no head, and is ignored after the way out, a head naming the
-    retiring entry, any other case refused. Enrolled, the state must name a head, the anchor must reach it, and the
-    chain after it gives the newest trusted entry, to which the scratch connection and the seal key are held. The
-    envelope then names the stored output unchanged, applied's pointer and the newest trusted entry's slots and
-    inputs, an ordinary run's (the rotate mode's own envelopes are its own).
+    The anchor's check once the run has connected and read its state, all but the connections held to it (the
+    design's 5.7 and 5.15). A release declaring contract 1 runs only while neither the switch, the state nor an
+    attested entry shows a generation. For contract 2, not enrolled, the anchor is read for first use, an empty anchor
+    and no head, and for the bootstrap's recording apply, a bootstrap its newest trusted entry and no head, and is
+    ignored after the way out, a head naming the retiring entry, any other case refused. Enrolled, the state must name a
+    head, the anchor must reach it, and the chain after it gives the newest trusted entry. The envelope then names the
+    stored output unchanged, applied's pointer and the newest trusted entry's slots and inputs, an ordinary run's (the
+    rotate mode's own envelopes are its own).
 
     Args:
         environment: The run's environment
@@ -1724,10 +1727,10 @@ def anchor_snapshot(
         state: The pulled state
         entries: The anchor's entries
         verifies: Whether an entry's attestation verifies, given the entry and its digest
-        held: The scratch connection's and the seal key's exact bytes
 
     Returns:
-        The envelope's text, None for contract 1, one line saying what was read, and each finding
+        The envelope's text, None for contract 1, one line saying what was read, the entry the scratch connection and
+        the seal key are held to, None where none is, and the anchor's entries by digest
 
     Raises:
         Refused: On a case the design refuses, or an entry or output not as frozen
@@ -1740,14 +1743,14 @@ def anchor_snapshot(
     if contract == 1:
         if enrolled or stored is not None or _anchor_index(entries, verifies)[1]:
             raise Refused("the release declares run contract 1 and the anchor shows a generation, so contract 2 runs")
-        return None, "no generation in the switch, the state or the anchor, so contract 1 runs as before", []
+        return None, "no generation in the switch, the state or the anchor, so contract 1 runs as before", None, {}
     try:
         if not enrolled and stored is not None and stored["head"].get("kind") == "retirement":
             account = "the state's head is the retiring entry and the switch cleared, the anchor read no more"
-            return snapshot_envelope(environment, False, stored), account, []
+            return snapshot_envelope(environment, False, stored), account, None, {}
         unsigned, verified, followers = _anchor_index(entries, verifies)
         if stored is None:
-            return _unrecorded(environment, enrolled, unsigned, verified, followers, held)
+            return (*_unrecorded(environment, enrolled, unsigned, verified, followers), unsigned)
         head_digest = entry_digest(stored["head"])
     except TypeError:
         raise Refused(f"the state's {ANCHOR_OUTPUT} holds a number that is no whole number") from None
@@ -1761,7 +1764,8 @@ def anchor_snapshot(
         _checked_entry(unsigned[digest], environment, "entry after the state's head")
     newest  = path[-1] if path else head_digest
     trusted = unsigned[newest] if path else stored["head"]
-    found   = held_findings(trusted, held)
+    for name in HELD_NAMES:
+        _commitment(trusted.get(name), f"newest trusted entry's {name}")
     try:
         envelope = snapshot_envelope(
             environment,
@@ -1777,7 +1781,174 @@ def anchor_snapshot(
         f"the anchor read from the state's head {head_digest}, the newest trusted entry {newest}, its kind "
         f"{trusted['kind']}, {aside} set aside as a redo"
     )
+    return envelope, account, trusted, unsigned
+
+
+def anchor_snapshot(
+    environment: str,
+    enrolled: bool,
+    contract: int,
+    state: dict,
+    entries: list[dict],
+    verifies: Callable[[dict, str], bool],
+    held: dict[str, bytes],
+) -> tuple[str | None, str, list[str]]:
+    """
+    The anchor's check once the run has connected and read its state, ``anchor_view`` and then the scratch connection
+    and the seal key held to the entry it names, before any plan or write (the design's 5.7).
+
+    Args:
+        environment: The run's environment
+        enrolled: Whether the enrollment check found the environment enrolled, the live credential bound
+        contract: The run contract the release declares
+        state: The pulled state
+        entries: The anchor's entries
+        verifies: Whether an entry's attestation verifies, given the entry and its digest
+        held: The scratch connection's and the seal key's exact bytes
+
+    Returns:
+        The envelope's text, None for contract 1 or on a finding, one line saying what was read, and each finding
+    """
+    envelope, account, trusted, _unsigned = anchor_view(environment, enrolled, contract, state, entries, verifies)
+    found = held_findings(trusted, held) if trusted is not None else []
     return (None if found else envelope), account, found
+
+
+def _published(entry: dict, unsigned: dict[str, dict], what: str) -> None:
+    """
+    An entry handed on between jobs is one the anchor publishes, by its digest, and carries no attestation, so a field
+    the digest leaves out cannot carry anything past it (Round Table 124, L5).
+
+    Args:
+        entry: The entry
+        unsigned: The anchor's entries by digest
+        what: Its name in a refusal
+
+    Raises:
+        Refused: When it carries an attestation or the anchor publishes no entry of its digest
+    """
+    if ENTRY_UNSIGNED_SKIP in entry:
+        raise Refused(f"the {what} carries an attestation, which is never handed on")
+    if entry_digest(entry) not in unsigned:
+        raise Refused(f"the {what} is no entry the anchor publishes, so it is not handed on")
+
+
+def stored_head_digest(state: dict) -> str:
+    """
+    The digest of the root output the state records, applied, head and pending whole, the one a backup's must equal.
+
+    Args:
+        state: A pulled state
+
+    Returns:
+        The sha256 of its canonical JSON, or none when the state records no output
+    """
+    stored = anchor_output(state)
+    return "none" if stored is None else hashlib.sha256(canonical(stored)).hexdigest()
+
+
+def anchor_public(
+    environment: str,
+    enrolled: bool,
+    contract: int,
+    state: dict,
+    entries: list[dict],
+    verifies: Callable[[dict, str], bool],
+) -> tuple[dict[str, str], str]:
+    """
+    What a scratch recovery's preliminary job hands the scratch job, read where the live backend is mapped and the
+    scratch one never is, every value public (the design's 5.7, Round Table 124). The anchor's view of the live state,
+    the commitments the scratch connection and the seal key are held to, never the values, and the live head's
+    digest, each entry the envelope hands on one the anchor publishes.
+
+    Args:
+        environment: The run's environment
+        enrolled: Whether the enrollment check found the environment enrolled
+        contract: The run contract the release declares
+        state: The live state
+        entries: The anchor's entries
+        verifies: Whether an entry's attestation verifies, given the entry and its digest
+
+    Returns:
+        Each output by name, enrolled, envelope, commitments and live_head, and one line saying what was read
+
+    Raises:
+        Refused: As ``anchor_view`` refuses, an enrolled live state with no head naming the way on
+    """
+    if enrolled and anchor_output(state) is None:
+        raise Refused(" ".join((
+            "the live state records no head, lost or empty, so no backup can be held to it.",
+            "Restore the live state by hand first, then the owner's recovery (the design's 5.7)",
+        )))
+    envelope, account, trusted, unsigned = anchor_view(environment, enrolled, contract, state, entries, verifies)
+    stored = anchor_output(state)
+    if envelope is not None and stored is not None:
+        # after the way out the view reads no anchor, so the entries handed on are looked up in it here
+        unsigned = unsigned or _anchor_index(entries, verifies)[0]
+        for name in ("applied", "head"):
+            _published(stored[name], unsigned, f"state's {name} entry")
+    commitments = "none"
+    if trusted is not None:
+        held        = {name: _commitment(trusted.get(name), f"trusted entry's {name}") for name in HELD_NAMES}
+        commitments = canonical(held).decode("ascii")
+    outputs = {
+        "enrolled": "true" if enrolled else "false",
+        "envelope": envelope or "",
+        "commitments": commitments,
+        "live_head": stored_head_digest(state),
+    }
+    return outputs, account
+
+
+def recovery_findings(
+    head: dict[str, str],
+    *,
+    attempt: str,
+    contract: int,
+    switch: str,
+    held: dict[str, bytes],
+) -> list[str]:
+    """
+    The scratch job's hold of what the preliminary job handed it, before any connection (Round Table 124, L3 and L8).
+    The run's own attempt, the release's contract and the switch as this job reads them, then the scratch connection
+    and the seal key held to the commitments, and an envelope for contract 2, an empty value refused wherever one is
+    needed, since GitHub withholds an output that holds a secret's value.
+
+    Args:
+        head: The preliminary job's outputs, attempt, contract, enrolled, commitments and envelope
+        attempt: This run's attempt
+        contract: The run contract the release declares
+        switch: The environment's enrollment switch as this job reads it
+        held: The scratch connection's and the seal key's exact bytes
+
+    Returns:
+        Each finding, none when the scratch job may connect
+    """
+    if not head.get("attempt") or head["attempt"] != attempt:
+        return [f"the live head was read in attempt {head.get('attempt') or 'none'}, this is {attempt}, run it anew"]
+    found: list[str] = []
+    if head.get("contract") != str(contract):
+        found.append("the live head was read for another run contract than the release declares")
+    enrolled = "true" if switch else "false"
+    if head.get("enrolled") != enrolled:
+        found.append("the live head's enrollment differs from the switch as this job reads it")
+    commitments = head.get("commitments") or ""
+    if not commitments or (enrolled == "true" and commitments == "none"):
+        found.append("the live head handed no commitments, an empty or withheld output, so nothing can be held")
+    elif commitments != "none":
+        try:
+            committed = json.loads(commitments)
+        except ValueError:
+            committed = None
+        if not isinstance(committed, dict):
+            found.append("the live head's commitments are no JSON object")
+        else:
+            found.extend(held_findings(committed, held))
+    if contract == 2 and not head.get("envelope"):
+        found.append("the live head handed contract 2 no envelope, an empty or withheld output")
+    if contract == 1 and head.get("envelope"):
+        found.append("the live head handed contract 1 an envelope, which it never reads")
+    return found
 
 
 def _unrecorded(
@@ -1786,8 +1957,7 @@ def _unrecorded(
     unsigned: dict[str, dict],
     verified: set[str],
     followers: dict[str | None, list[str]],
-    held: dict[str, bytes],
-) -> tuple[str | None, str, list[str]]:
+) -> tuple[str, str, dict | None]:
     """
     The anchor's check when the state records no head, first use or the bootstrap's recording apply, an environment
     not enrolled alone.
@@ -1798,10 +1968,10 @@ def _unrecorded(
         unsigned: The entries by digest
         verified: The verified digests
         followers: Each digest's followers
-        held: The scratch connection's and the seal key's exact bytes
 
     Returns:
-        The envelope's text, one line saying what was read, and each finding
+        The envelope's text, one line saying what was read, and the bootstrap the connections are held to, None for
+        first use
 
     Raises:
         Refused: Enrolled, or an anchor holding attested entries beyond one bootstrap
@@ -1810,10 +1980,11 @@ def _unrecorded(
         raise Refused("the environment is enrolled and its state records no head, so the owner's recovery decides")
     path, _aside = _trusted_path(None, verified, followers)
     if not path and not verified:
-        return snapshot_envelope(environment, False, None), "first use, no attested entry and no head", []
+        return snapshot_envelope(environment, False, None), "first use, no attested entry and no head", None
     if len(path) == 1 and verified <= set(path) and unsigned[path[0]].get("kind") == "bootstrap":
-        boot     = _checked_entry(unsigned[path[0]], environment, "bootstrap entry")
-        found    = held_findings(boot, held)
+        boot = _checked_entry(unsigned[path[0]], environment, "bootstrap entry")
+        for name in HELD_NAMES:
+            _commitment(boot.get(name), f"newest trusted entry's {name}")
         envelope = snapshot_envelope(
             environment,
             False,
@@ -1821,7 +1992,7 @@ def _unrecorded(
             slots = _slots(boot.get("slots"), "bootstrap entry's slots"),
             inputs = _inputs(boot.get("inputs"), "bootstrap entry's inputs"),
         )
-        return (None if found else envelope), f"the bootstrap's recording apply, its entry {path[0]}", found
+        return envelope, f"the bootstrap's recording apply, its entry {path[0]}", boot
     raise Refused("the environment is not enrolled, its state records no head and its anchor goes beyond one bootstrap")
 
 # ======================================================================================================================
@@ -1987,7 +2158,90 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     anchor_cmd.add_argument("--out", required = True)
     anchor_cmd.add_argument("--scratch-env", default = "TF_STATE_RECOVERY_CONN_STR")
     anchor_cmd.add_argument("--seal-key-env", default = "TF_MANIFEST_KEY")
+
+    public_cmd = sub.add_parser("anchor-public", help = "read the live anchor and write a recovery's public values")
+    public_cmd.add_argument("--records", required = True)
+    public_cmd.add_argument("--jwks", required = True)
+    public_cmd.add_argument("--state", required = True)
+    public_cmd.add_argument("--environment", required = True)
+    public_cmd.add_argument("--enrolled", choices = ("true", "false"), required = True)
+    public_cmd.add_argument("--contract", type = int, required = True)
+
+    hold_cmd = sub.add_parser("recovery-hold", help = "hold a scratch recovery to the live head's public values")
+    hold_cmd.add_argument("--contract", type = int, required = True)
+    hold_cmd.add_argument("--switch-env", required = True)
+    hold_cmd.add_argument("--out", required = True)
+    hold_cmd.add_argument("--scratch-env", default = "PG_CONN_STR")
+    hold_cmd.add_argument("--seal-key-env", default = "TF_MANIFEST_KEY")
+
+    head_cmd = sub.add_parser("head-digest", help = "print a state's recorded head's digest, held to one expected")
+    head_cmd.add_argument("--state", required = True)
+    head_cmd.add_argument("--expect", default = None)
     return parser.parse_args(argv)
+
+
+def _anchor_public_command(args: argparse.Namespace) -> int:
+    """
+    The anchor-public command, the live anchor read and the recovery's public values written as the step's outputs.
+
+    Args:
+        args: The parsed arguments
+
+    Returns:
+        0 when written, 2 on a refusal
+    """
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if not repository:
+        print("REFUSED: GITHUB_REPOSITORY names no repository")
+        return 2
+    entries = anchor_entries(anchor_records(args.records))
+    keys    = jwks_keys(_read_json(args.jwks)) if any(carries_token(entry) for entry in entries) else {}
+    data    = Path(args.state).read_bytes()
+    state   = _state_of(data, "state") if data.strip() else {}
+    outputs, account = anchor_public(
+        args.environment,
+        args.enrolled == "true",
+        args.contract,
+        state,
+        entries,
+        functools.partial(_attested, keys = keys, repository = repository),
+    )
+    print(f"==> {account}")
+    for name, value in outputs.items():
+        _write_output(name, value)
+    print(f"==> the live head {outputs['live_head']}, enrolled {outputs['enrolled']}, handed on as public values")
+    return 0
+
+
+def _recovery_hold_command(args: argparse.Namespace) -> int:
+    """
+    The recovery-hold command, the preliminary job's outputs read from HEAD_ATTEMPT, HEAD_CONTRACT, HEAD_ENROLLED,
+    HEAD_COMMITMENTS and HEAD_ENVELOPE, never an argument, held before any connection, and contract 2's envelope written
+    where its preflight reads it.
+
+    Args:
+        args: The parsed arguments
+
+    Returns:
+        0 when the scratch job may connect, 1 on a finding, 2 on a refusal
+    """
+    head  = {name: os.environ.get(f"HEAD_{name.upper()}", "") for name in RECOVERY_OUTPUTS}
+    held  = {
+        "scratch": os.environ.get(args.scratch_env, "").encode("utf-8"),
+        "seal_key": os.environ.get(args.seal_key_env, "").encode("utf-8"),
+    }
+    found = recovery_findings(
+        head,
+        attempt = os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+        contract = args.contract,
+        switch = os.environ.get(args.switch_env, ""),
+        held = held,
+    )
+    code  = _report(found, "The scratch recovery held to the live head, before any connection")
+    if code == 0 and args.contract == 2:
+        Path(args.out).write_text(head["envelope"], encoding = "ascii")
+        print(f"==> the live envelope written, {args.out}")
+    return code
 
 
 def _attested(entry: dict, digest: str, keys: dict[str, tuple[int, int]], repository: str) -> bool:
@@ -2179,6 +2433,17 @@ def main(argv: list[str] | None = None) -> int:
             if envelope is not None:
                 Path(args.out).write_text(envelope, encoding = "ascii")
                 print(f"==> the snapshot written, {args.out}")
+            return 0
+        if args.command == "anchor-public":
+            return _anchor_public_command(args)
+        if args.command == "recovery-hold":
+            return _recovery_hold_command(args)
+        if args.command == "head-digest":
+            digest = stored_head_digest(_state_of(Path(args.state).read_bytes(), "state"))
+            if args.expect is not None and digest != args.expect:
+                print(f"ERROR: the backup's head is {digest}, the live one {args.expect}, so it is no candidate")
+                return 1
+            print(digest)
             return 0
         print(identity(os.environ.get(args.env_var, ""), args.schema))
         return 0

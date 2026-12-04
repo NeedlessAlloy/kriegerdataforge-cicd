@@ -1,0 +1,238 @@
+"""
+Unit tests for the scratch recovery's handoff in scripts/terraform_run.py (the terraform rotation's design, 5.7,
+Round Table 124).
+
+The preliminary job reads the live anchor and hands the scratch job public values alone, the envelope, the
+commitments the scratch connection and the seal key are held to and the live head's digest, and the scratch job holds
+what it was handed before any connection. Every value is synthetic, the vectors read from
+scripts/tests/fixtures/terraform_run/rotation_vectors.json.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+import pytest
+import terraform_run as tr
+from terraform_run import Refused
+from tests.oidc_fakes import published_keys
+from tests.test_terraform_run_anchor import (
+    BOOT,
+    COMPLETION,
+    ENROLL,
+    HELD,
+    INTENT,
+    KEY,
+    KID,
+    REPOSITORY,
+    VECTORS,
+    _attested,
+    _state,
+    _verifies,
+)
+
+# the commitments the bootstrap and the intent following it carry, each entry's own
+BOOT_HELD   = tr.canonical({name: BOOT[name] for name in tr.HELD_NAMES}).decode("ascii")
+SWITCH      = ENROLL["switch"]
+FIRST_USE   = VECTORS["envelopes"]["first_use"]
+OTHER_BYTES = b"postgres://synthetic:another-password@db.example.invalid:5432/state"
+
+
+def _public(enrolled: bool, state: dict, entries: list[dict], contract: int = 2) -> dict[str, str]:
+    return tr.anchor_public("dev", enrolled, contract, state, entries, _verifies)[0]
+
+
+def _head(**changed: str) -> dict[str, str]:
+    head = {"attempt": "1", "contract": "2", "enrolled": "true", "commitments": BOOT_HELD, "envelope": "{}"}
+    head.update(changed)
+    return head
+
+
+def _hold(head: dict[str, str], *, switch: str = SWITCH, contract: int = 2, held: dict | None = None) -> list[str]:
+    return tr.recovery_findings(head, attempt = "1", contract = contract, switch = switch, held = held or HELD)
+
+# ======================================================================================================================
+# What the preliminary job hands on
+# ======================================================================================================================
+
+class TestTheLiveHeadsPublicValues:
+    """
+    The live anchor read as every other run reads it, its values handed on public, and no connection held.
+    """
+    def test_first_use_hands_on_its_envelope_and_no_commitments(self):
+        assert _public(False, _state(None), []) == {
+            "enrolled": "false",
+            "envelope": FIRST_USE,
+            "commitments": "none",
+            "live_head": "none",
+        }
+
+
+    def test_the_bootstraps_recording_apply_hands_on_its_commitments(self):
+        outputs = _public(False, _state(None), [_attested(BOOT)])
+        assert outputs["commitments"] == BOOT_HELD
+        assert outputs["envelope"] == tr.anchor_snapshot(
+            "dev",
+            False,
+            2,
+            _state(None),
+            [_attested(BOOT)],
+            _verifies,
+            HELD,
+        )[0]
+
+
+    def test_an_enrolled_head_hands_on_the_ordinary_envelope_and_the_newest_commitments(self):
+        state   = _state(BOOT)
+        entries = [_attested(BOOT), _attested(INTENT)]
+        outputs = _public(True, state, entries)
+        assert outputs["envelope"] == tr.anchor_snapshot("dev", True, 2, state, entries, _verifies, HELD)[0]
+        assert outputs["commitments"] == tr.canonical({name: INTENT[name] for name in tr.HELD_NAMES}).decode("ascii")
+        assert outputs["live_head"] == hashlib.sha256(tr.canonical(tr.anchor_output(state))).hexdigest()
+
+
+    def test_no_connection_is_held_here_so_none_is_given(self):
+        # the preliminary job never maps the scratch string, so its read takes no held bytes at all (L3)
+        assert "held" not in tr.anchor_public.__code__.co_varnames[:tr.anchor_public.__code__.co_argcount]
+
+
+    def test_a_head_carrying_an_attestation_is_never_handed_on(self):
+        # the digest leaves the attestation out, so a stored head can match the anchor and still carry one (L5)
+        carried = {**BOOT, "attestation": "carried.past.the.digest"}
+        with pytest.raises(Refused, match = "carries an attestation"):
+            _public(True, _state(carried), [_attested(BOOT)])
+
+
+    def test_an_applied_entry_the_anchor_does_not_publish_is_never_handed_on(self):
+        with pytest.raises(Refused, match = "no entry the anchor publishes"):
+            _public(True, _state(BOOT, applied = COMPLETION), [_attested(BOOT)])
+
+
+    def test_contract_1_is_refused_once_a_generation_shows(self):
+        # the recovery reads the anchor too, so the one hole in contract 1's refusal is closed (L11)
+        with pytest.raises(Refused, match = "contract 2 runs"):
+            _public(True, _state(BOOT), [_attested(BOOT)], contract = 1)
+
+
+    def test_an_enrolled_state_with_no_head_is_refused_naming_the_way_on(self):
+        # the case a recovery is most wanted for goes to the restore by hand, then the owner's recovery (L17)
+        with pytest.raises(Refused, match = "Restore the live state by hand first, then the owner's recovery"):
+            _public(True, _state(None), [_attested(BOOT)])
+
+
+class TestTheStoredHeadsDigest:
+    """
+    The digest a backup's recorded head must equal, the root output whole.
+    """
+    def test_no_output_is_none(self):
+        assert tr.stored_head_digest(_state(None)) == "none"
+
+
+    def test_equal_outputs_give_equal_digests_and_any_difference_another(self):
+        boot = tr.stored_head_digest(_state(BOOT))
+        assert boot == tr.stored_head_digest(_state(BOOT))
+        assert boot != tr.stored_head_digest(_state(INTENT, applied = BOOT))
+        assert boot != tr.stored_head_digest(_state(BOOT, pending = True))
+
+# ======================================================================================================================
+# What the scratch job holds before any connection
+# ======================================================================================================================
+
+class TestTheScratchJobsHold:
+    """
+    The scratch job holds its own attempt, contract and switch, then its connection and seal key, before it connects.
+    """
+    def test_a_handoff_that_holds_passes(self):
+        assert _hold(_head()) == []
+
+
+    def test_first_use_holds_nothing_and_passes(self):
+        assert _hold(_head(enrolled = "false", commitments = "none"), switch = "") == []
+
+
+    @pytest.mark.parametrize("attempt", ["2", ""])
+    def test_another_attempts_or_a_withheld_attempt_is_refused_alone(self, attempt):
+        found = _hold(_head(attempt = attempt))
+        assert len(found) == 1 and "attempt" in found[0]
+
+
+    @pytest.mark.parametrize("changed, word", [
+        ({"contract": "1"}, "run contract"),
+        ({"enrolled": "false"}, "enrollment"),
+        ({"commitments": "none"}, "no commitments"),
+        ({"commitments": ""}, "no commitments"),
+        ({"commitments": "[]"}, "no JSON object"),
+        ({"envelope": ""}, "no envelope"),
+    ])
+    def test_each_value_out_of_place_is_refused(self, changed, word):
+        found = _hold(_head(**changed))
+        assert found and any(word in line for line in found)
+
+
+    def test_a_scratch_connection_or_seal_key_other_than_committed_is_refused(self):
+        for name in tr.HELD_NAMES:
+            found = _hold(_head(), held = {**HELD, name: OTHER_BYTES})
+            assert found == [f"the {name} is not the one the newest trusted entry commits"]
+
+
+    def test_contract_1_handed_an_envelope_is_refused(self):
+        found = _hold(_head(contract = "1", envelope = "{}"), contract = 1)
+        assert found == ["the live head handed contract 1 an envelope, which it never reads"]
+
+
+    def test_commitments_not_as_frozen_are_refused(self):
+        with pytest.raises(Refused):
+            _hold(_head(commitments = json.dumps({"scratch": BOOT["scratch"]})))
+
+# ======================================================================================================================
+# The commands
+# ======================================================================================================================
+
+class TestTheCommands:
+    """
+    Each command's exit code and what it writes.
+    """
+    def test_head_digest_prints_the_digest_and_refuses_another_expected(self, tmp_path, capsys):
+        state = tmp_path / "state.json"
+        state.write_text(json.dumps(_state(BOOT)), encoding = "utf-8")
+        assert tr.main(["head-digest", "--state", str(state)]) == 0
+        digest = capsys.readouterr().out.strip()
+        assert digest == tr.stored_head_digest(_state(BOOT))
+        assert tr.main(["head-digest", "--state", str(state), "--expect", digest]) == 0
+        assert tr.main(["head-digest", "--state", str(state), "--expect", "none"]) == 1
+        assert "no candidate" in capsys.readouterr().out
+
+
+    def test_recovery_hold_writes_the_envelope_and_nothing_on_a_finding(self, tmp_path, monkeypatch):
+        out = tmp_path / "tf-snapshot.json"
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+        monkeypatch.setenv("ENROLLED_DEV", SWITCH)
+        for name in tr.HELD_NAMES:
+            monkeypatch.setenv({"scratch": "PG_CONN_STR", "seal_key": "TF_MANIFEST_KEY"}[name], HELD[name].decode())
+        for name, value in _head(envelope = FIRST_USE).items():
+            monkeypatch.setenv(f"HEAD_{name.upper()}", value)
+        args = ["recovery-hold", "--contract", "2", "--switch-env", "ENROLLED_DEV", "--out", str(out)]
+        assert tr.main(args) == 0
+        assert out.read_text(encoding = "ascii") == FIRST_USE
+        out.unlink()
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+        assert tr.main(args) == 1
+        assert not out.exists()
+
+
+    def test_anchor_public_writes_each_output(self, tmp_path, monkeypatch):
+        records = tmp_path / "anchor.jsonl"
+        records.write_text("", encoding = "utf-8")
+        jwks = tmp_path / "jwks.json"
+        jwks.write_text(json.dumps(published_keys((KID, KEY))), encoding = "utf-8")
+        state = tmp_path / "live.json"
+        state.write_text(json.dumps(_state(None)), encoding = "utf-8")
+        out = tmp_path / "out"
+        out.write_text("", encoding = "utf-8")
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
+        args = ["anchor-public", "--records", str(records), "--jwks", str(jwks), "--state", str(state)]
+        assert tr.main([*args, "--environment", "dev", "--enrolled", "false", "--contract", "2"]) == 0
+        written = dict(line.split("=", 1) for line in out.read_text(encoding = "utf-8").splitlines())
+        assert written == {"enrolled": "false", "envelope": FIRST_USE, "commitments": "none", "live_head": "none"}

@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 import terraform_run as tr
 import yaml
+from tests.workflow_runner import evaluate, truthy
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "terraform-run.yml"
 MODES    = ("apply", "gate-plan", "deploy", "validate", "recovery", "repair", "acceptance", "rotate")
@@ -108,12 +109,34 @@ SEAL_LINES = [
     'python3 "$HELPER" seal-version --manifest "$RUNNER_TEMP/gate/manifest.json" --floor "$TF_FLOOR"',
 ]
 
+# the folder a download fills, however the runner's temporary folder is spelled or reached, the keys a guarded step may
+# carry, so no failure override, shell or folder of its own slips in, the seal read's exact values, and a write to the
+# apply's path, a redirect, a plan's -out or a copy or move whose last word is it (Round Table 124, L2 and L10)
+GATE_FOLDER  = re.compile(r"(\$RUNNER_TEMP|\$\{RUNNER_TEMP\}|\$\{\{\s*runner\.temp\s*\}\})/gate\b|(?<![\w/$.{}-])gate/")
+GUARDED_KEYS = {"name", "id", "if", "env", "run"}
+SEAL_ENV     = {"TF_MANIFEST_KEY": "${{ secrets.TF_MANIFEST_KEY }}", "TF_FLOOR": "${{ inputs.terraform_floor }}"}
+TEMP_PLAN    = r"\"?(\$RUNNER_TEMP|\$\{RUNNER_TEMP\}|\$\{\{\s*runner\.temp\s*\}\})/tfplan\"?(?=\s|$|\))"
+PLAN_WRITE   = re.compile(rf"(>|-out=)\s*{TEMP_PLAN}|\b(cp|mv|ln|install|tee)\b.*\s{TEMP_PLAN}\s*$")
+
 # the three verifies by name, the deploy's under each contract and acceptance's
 VERIFY_NAMES = (
     "Verify the gate's manifest",
     "Verify the gate's manifest, contract 2",
     "Verify the downloaded copy",
 )
+
+# the run job's start, the deployer check's success named for every mode since a status call drops each need's implied
+# success, the live head's success for a recovery and its skip for every other (Round Table 124, L6)
+RUN_CONDITION = " ".join([
+    "needs.authorize.result == 'success' && !cancelled()",
+    "&& (inputs.mode == 'recovery' && needs.recovery_head.result == 'success'",
+    "|| inputs.mode != 'recovery' && needs.recovery_head.result == 'skipped')",
+    "&& github.actor == github.triggering_actor",
+])
+
+# what the live head's job hands on, every value public, and the scratch job's hold of it
+HEAD_OUTPUTS = ("attempt", "contract", "enrolled", "commitments", "envelope", "live_head")
+HEAD_HOLD    = "Hold the scratch backend to the live head, before any connection"
 
 # the apply's own lines, the verified plan at its fixed path and nothing else applied
 APPLY_LINES = [
@@ -258,8 +281,8 @@ class TestJobs:
     def test_the_run_job_is_in_the_environment_after_the_check(self, flow):
         job = flow["jobs"]["run"]
         assert job["environment"] == "${{ inputs.environment }}"
-        assert job["needs"] == ["switches", "authorize"]
-        assert job["if"] == "github.actor == github.triggering_actor"
+        assert job["needs"] == ["switches", "authorize", "recovery_head"]
+        assert " ".join(job["if"].split()) == RUN_CONDITION
 
 
     def test_the_run_job_takes_its_environments_group_with_cancellation_off(self, flow):
@@ -648,8 +671,10 @@ class TestTheRunJob:
         )
 
 
-    def test_the_live_string_is_named_nowhere_else(self, text):
-        assert text.count("secrets.TF_STATE_PG_CONN_STR") == 1
+    def test_the_live_string_is_named_nowhere_else(self, flow, text):
+        # the run job's mapping above, and the live head's job, which maps it alone and runs no script of the release
+        assert text.count("secrets.TF_STATE_PG_CONN_STR") == 2
+        assert flow["jobs"]["recovery_head"]["env"]["PG_CONN_STR"] == "${{ secrets.TF_STATE_PG_CONN_STR }}"
 
 
     def test_the_bundle_reaches_cicds_own_filter_alone(self, flow, text):
@@ -1186,6 +1211,14 @@ def release_interface(flow: dict, contract: int = 1) -> dict:
         step for step in _contract_steps(flow, contract)
         if str(step.get("uses", "")).startswith("actions/checkout@") and "repository" not in (step.get("with") or {})
     )
+    # a recovery's live head job reads the release's root too, its Terraform calls and the names it reads frozen
+    # beside the run job's, a script of the release never among them (Round Table 124)
+    head: list[dict] = []
+    for step in flow["jobs"].get("recovery_head", {}).get("steps", []):
+        lines = _logical_lines(step.get("run", ""))
+        for text in [*lines, *(str(value) for value in (step.get("env") or {}).values())]:
+            names.update(_names_in(text))
+        head.extend({"if": str(step.get("if", "")), "line": line} for line in lines if TERRAFORM_CALL.search(line))
     return {
         "job": {key: job[key] for key in JOB_KEYS if key in job},
         "checkout": checkout["with"],
@@ -1194,6 +1227,7 @@ def release_interface(flow: dict, contract: int = 1) -> dict:
         "names": sorted(names),
         "calls": calls,
         "terraform": terraform,
+        "recovery_head": head,
     }
 
 
@@ -1375,6 +1409,14 @@ def _downloads(steps: list[dict]) -> list[int]:
     return [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/download-artifact@")]
 
 
+def _admits_deploy(step: dict) -> bool:
+    """
+    Whether a deploy may run a step, its condition read with the mode a deploy and nothing else known.
+    """
+    condition = str(step.get("if", ""))
+    return not condition or truthy(evaluate(condition, {"inputs.mode": "deploy"}))
+
+
 def handoff_faults(flow: dict) -> list[str]:
     """
     Every way acceptance could verify or apply a copy the download did not bring back, or skip the seal or the upload,
@@ -1400,21 +1442,30 @@ def _contract_handoff_faults(steps: list[dict], contract: int) -> list[str]:
     for place in (seal, upload):
         if steps[place].get("if") != "inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'":
             faults.append(f"{steps[place]['name']} does not run in both the gate and acceptance")
-    deploy   = _index(steps, "Verify the gate's manifest")
-    back     = _index(steps, "Verify the downloaded copy")
-    verifies = (deploy, back)
-    reads    = [i for i, step in enumerate(steps) if SEAL_READ in step.get("name", "")]
+    deploy    = _index(steps, "Verify the gate's manifest")
+    back      = _index(steps, "Verify the downloaded copy")
+    verifies  = (deploy, back)
+    reads     = [i for i, step in enumerate(steps) if SEAL_READ in step.get("name", "")]
+    downloads = _downloads(steps)
     for i, step in enumerate(steps):
         text = json.dumps({key: value for key, value in step.items() if key != "name"})
         if "sealed" in text and i not in (seal, upload):
             faults.append(f"{step['name']} names the sealed folder")
         lines = _shell_lines(step.get("run", ""))
-        gate  = [line for line in lines if "$RUNNER_TEMP/gate" in line]
+        gate  = [line for line in lines if GATE_FOLDER.search(line)]
         if i in verifies and gate != GATE_LINES:
             faults.append(f"{step['name']} touches the downloaded copy other than to read, verify and apply it")
         if i in reads and lines != SEAL_LINES:
             faults.append(f"{step['name']} reads the downloaded copy other than to check its seal")
-        if i not in verifies and i not in reads and gate:
+        if (i in verifies or i in reads) and not set(step) <= GUARDED_KEYS:
+            faults.append(f"{step['name']} carries {sorted(set(step) - GUARDED_KEYS)}, a key a guarded step never does")
+        if i in reads and step.get("env") != SEAL_ENV:
+            faults.append(f"{step['name']} reads other values than the seal key and the floor")
+        # every value of the step, its env and its inputs among them, a download's own folder alone excepted
+        named = GATE_FOLDER.search(json.dumps({
+            key: value for key, value in step.items() if key != "name" and not (key == "with" and i in downloads)
+        }))
+        if i not in verifies and i not in reads and named:
             faults.append(f"{step['name']} touches the folder a download fills")
         # inside a verify, the plan is named only to read the copy and to copy it to the apply's path, that copy its
         # last line (Codex's third read of 3b, of bc1fca8, finding 1)
@@ -1441,9 +1492,16 @@ def _contract_handoff_faults(steps: list[dict], contract: int) -> list[str]:
         faults.append("the seal's read runs in another mode")
     if contract == 2 and deploy != _index(steps, "Map the inputs with the snapshot") + 1:
         faults.append("the deploy's verify does not follow its preflight at once")
+    # the deploy applies the copy its verify brought, so no step a deploy runs writes the apply's path after that
+    # verify (Round Table 124, L2)
+    apply = _index(steps, "Terraform apply")
+    for i in range(deploy + 1, apply):
+        if i in verifies or not _admits_deploy(steps[i]):
+            continue
+        if any(PLAN_WRITE.search(line) for line in _shell_lines(steps[i].get("run", ""))):
+            faults.append(f"{steps[i]['name']} writes the apply's path after the deploy's verify")
     # the verified copy is the plan applied, so between acceptance's verify and the apply stands the claim alone, and
     # nothing there touches the plan (Codex's second read of 3b, of e5cdd09, finding 1)
-    apply  = _index(steps, "Terraform apply")
     window = range(back + 1, apply)
     if [steps[i]["name"] for i in window] != ["Claim the gate run"]:
         faults.append("a step other than the claim stands between acceptance's verify and the apply")
@@ -1572,6 +1630,48 @@ class TestTheAcceptanceHandoff:
         assert handoff_faults(changed)
 
 
+    @pytest.mark.parametrize("change", [
+        "acceptance's verify goes on after a failure",
+        "the deploy's verify takes a shell of its own",
+        "contract 2's verify runs in a folder of its own",
+        "the seal's read is handed another value",
+        "a verify reads the folder by another spelling",
+        "a step names the folder in its env",
+        "a step reaches the folder from the runner's own",
+        "a deploy step copies over the apply's path after the verify",
+        "a deploy step redirects into the apply's path after the verify",
+    ])
+    def test_each_way_past_a_guarded_step_held_whole_is_a_fault(self, flow, change):
+        # the guarded steps held whole and the folder however spelled, and the deploy's verified copy never written
+        # over before its apply (Round Table 124, L2 and L10)
+        changed = copy.deepcopy(flow)
+        steps   = _steps(changed, "run")
+        record  = steps[_index(steps, "Record the plan's digest")]
+        if change == "acceptance's verify goes on after a failure":
+            steps[_index(steps, "Verify the downloaded copy")]["continue-on-error"] = True
+        elif change == "the deploy's verify takes a shell of its own":
+            steps[_index(steps, "Verify the gate's manifest")]["shell"] = "sh"
+        elif change == "contract 2's verify runs in a folder of its own":
+            steps[_index(steps, "Verify the gate's manifest, contract 2")]["working-directory"] = "environments"
+        elif change == "the seal's read is handed another value":
+            read = steps[_index(steps, SEAL_READ)]
+            read["env"] = {**read["env"], "NOTE": "${{ inputs.release }}"}
+        elif change == "a verify reads the folder by another spelling":
+            later = steps[_index(steps, "Verify the gate's manifest, contract 2")]
+            later[
+                "run"
+            ] = later["run"].replace("set -euo pipefail\n", 'set -euo pipefail\ncat "${RUNNER_TEMP}/gate/x"\n')
+        elif change == "a step names the folder in its env":
+            record["env"] = {**(record.get("env") or {}), "FOLDER": "${{ runner.temp }}/gate"}
+        elif change == "a step reaches the folder from the runner's own":
+            record["run"] = 'cd "$RUNNER_TEMP" && cat gate/manifest.json\n' + record["run"]
+        elif change == "a deploy step copies over the apply's path after the verify":
+            record["run"] += 'cp "$RUNNER_TEMP/local-plan" "$RUNNER_TEMP/tfplan"\n'
+        else:
+            record["run"] += 'echo planned > "$RUNNER_TEMP/tfplan"\n'
+        assert handoff_faults(changed)
+
+
     def test_the_upload_keeps_the_gates_and_the_acceptances_plan_after_its_proofs(self, flow):
         steps = _steps(flow, "run")
         assert _if(steps, "Keep the plan and its manifest") == (
@@ -1660,3 +1760,100 @@ class TestTheAcceptanceHandoff:
         assert steps[_index(steps, SEAL_READ)]["id"] == "seal_version"
         assert steps[_index(steps, "Verify the gate's manifest")]["id"] == "verify"
         assert "id" not in steps[_index(steps, "Verify the gate's manifest, contract 2")]
+
+# ======================================================================================================================
+# A recovery's live head, read where the live backend is mapped and the scratch one never is (Round Table 124)
+# ======================================================================================================================
+
+class TestTheRecoveryHead:
+    """
+    The live head's job reads the live state's anchor with the live string alone, runs no script of the release, and
+    hands the scratch job public values, which that job holds before any connection.
+    """
+    def test_it_runs_in_recovery_alone_in_the_environment_reading_alone(self, flow):
+        job = flow["jobs"]["recovery_head"]
+        assert job["needs"] == ["switches", "authorize"]
+        assert job["if"] == "inputs.mode == 'recovery' && github.actor == github.triggering_actor"
+        assert job["environment"] == "${{ inputs.environment }}"
+        assert job["permissions"] == {"contents": "read", "deployments": "read"}
+        assert "concurrency" not in job
+
+
+    def test_it_names_the_live_string_alone_never_the_bundle_or_a_token_grant(self, flow):
+        text = json.dumps(flow["jobs"]["recovery_head"])
+        assert re.findall(r"secrets\.[A-Z_]+", text) == ["secrets.TF_STATE_PG_CONN_STR"]
+        assert "toJSON(secrets)" not in text and "id-token" not in text
+
+
+    def test_it_runs_no_release_script_and_terraform_only_to_read(self, flow):
+        lines = [
+            line for step in flow["jobs"]["recovery_head"]["steps"] for line in _logical_lines(step.get("run", ""))
+        ]
+        assert not [line for line in lines if RELEASE_CALL.search(line)]
+        calls = [
+            line.split(None, 2)[2] for line in lines if TERRAFORM_CALL.search(line) and line.startswith("terraform ")
+        ]
+        assert [call.split()[0] for call in calls] == ["init", "state"]
+        assert any(line.startswith("installed=\"$(terraform version -json") for line in lines)
+
+
+    def test_its_switch_step_is_the_run_jobs_word_for_word(self, flow):
+        name = "Hold the mode to its environment and switch, on every execution"
+        mine = flow["jobs"]["recovery_head"]["steps"][0]
+        assert mine == flow["jobs"]["run"]["steps"][_index(_steps(flow, "run"), name)]
+
+
+    def test_its_enrollment_is_the_run_jobs_but_for_the_condition(self, flow):
+        name = "Hold the backend to the enrollment switch, before any connection"
+        mine = flow["jobs"]["recovery_head"]["steps"][_index(_steps(flow, "recovery_head"), name)]
+        run  = flow["jobs"]["run"]["steps"][_index(_steps(flow, "run"), name)]
+        assert mine == {key: value for key, value in run.items() if key != "if"}
+
+
+    def test_its_outputs_are_the_public_values_alone(self, flow):
+        outputs = flow["jobs"]["recovery_head"]["outputs"]
+        assert tuple(outputs) == HEAD_OUTPUTS
+        assert outputs["attempt"] == "${{ github.run_attempt }}"
+        assert all("secrets." not in value for value in outputs.values())
+        assert tr.RECOVERY_OUTPUTS == HEAD_OUTPUTS[:-1]
+
+
+    @pytest.mark.parametrize("mode", ["recovery", "apply", "deploy"])
+    @pytest.mark.parametrize("authorize", ["success", "failure", "cancelled", "skipped"])
+    @pytest.mark.parametrize("head", ["success", "failure", "cancelled", "skipped"])
+    @pytest.mark.parametrize("actor", ["owner", "another"])
+    def test_the_run_jobs_condition_for_each_result_of_each_need(self, flow, mode, authorize, head, actor):
+        context = {
+            "inputs.mode": mode,
+            "needs.authorize.result": authorize,
+            "needs.recovery_head.result": head,
+            "github.actor": actor,
+            "github.triggering_actor": "owner",
+        }
+        runs    = truthy(evaluate(flow["jobs"]["run"]["if"], context))
+        want    = head == "success" if mode == "recovery" else head == "skipped"
+        assert runs == (authorize == "success" and want and actor == "owner")
+
+
+    def test_the_scratch_job_holds_what_it_was_handed_before_any_connection(self, flow):
+        steps = _steps(flow, "run")
+        hold  = steps[_index(steps, HEAD_HOLD)]
+        assert hold["if"] == "inputs.mode == 'recovery'"
+        assert _index(steps, "Hold the backend's identity") < _index(steps, HEAD_HOLD) < _index(steps, "Terraform init")
+        for name in tr.RECOVERY_OUTPUTS:
+            assert hold["env"][f"HEAD_{name.upper()}"] == f"${{{{ needs.recovery_head.outputs.{name} }}}}"
+        assert '--out "$RUNNER_TEMP/tf-snapshot.json"' in " ".join(_shell_lines(hold["run"]))
+
+
+    def test_the_backups_head_is_held_before_the_plan_and_the_report_to_the_state_planned(self, flow):
+        steps     = _steps(flow, "run")
+        candidate = steps[_index(steps, "Hold the backup's head to the live head")]
+        assert candidate["if"] == "inputs.mode == 'recovery'"
+        assert candidate["env"] == {"LIVE_HEAD": "${{ needs.recovery_head.outputs.live_head }}"}
+        assert _index(steps, "Read the provider schema") < _index(steps, "Hold the backup's head") < _index(
+            steps,
+            "Terraform plan",
+        )
+        report = steps[_index(steps, "Report every difference (recovery, never applied)")]
+        assert report["env"]["PLANNED"] == "${{ steps.candidate.outputs.digest }}"
+        assert '[ "$now" != "$PLANNED" ]' in report["run"]

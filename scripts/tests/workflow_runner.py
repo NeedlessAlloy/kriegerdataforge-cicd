@@ -272,6 +272,35 @@ def run_job(
     Returns:
         Each step's name, outcome and outputs, and the variables GITHUB_ENV held after it
     """
+    return run_job_with_outputs(job, context, cwd = cwd, temp = temp, base_env = base_env, bash = bash, uses = uses)[0]
+
+
+def run_job_with_outputs(
+    job: dict,
+    context: dict[str, object],
+    *,
+    cwd: Path,
+    temp: Path,
+    base_env: dict[str, str],
+    bash: str,
+    uses: Callable[[dict, dict[str, object]], str],
+) -> tuple[list[dict], dict[str, str]]:
+    """
+    Run a job's steps in order, and give its outputs as a later job reads them, an output holding a secret's value
+    withheld as GitHub withholds it.
+
+    Args:
+        job: The job
+        context: The names its expressions read, the steps' own added as they run, its secrets under "secrets"
+        cwd: The job's folder
+        temp: A folder for the runner's own files
+        base_env: The variables every step starts from
+        bash: The bash that runs each script
+        uses: Plays a step that uses an action, given the step and the context, and answers its outcome
+
+    Returns:
+        Each step as run_job gives it, and each of the job's outputs by name
+    """
     ran:      list[dict]     = []
     exported: dict[str, str] = {}
     failed  = False
@@ -326,7 +355,12 @@ def run_job(
             "stdout": step.get("stdout", ""),
             "stderr": step.get("stderr", ""),
         })
-    return ran
+    secrets = [str(value) for value in (context.get("secrets") or {}).values() if value]
+    outputs = {}
+    for name, value in (job.get("outputs") or {}).items():
+        written = expand(str(value), context)
+        outputs[name] = "" if any(secret in written for secret in secrets) else written
+    return ran, outputs
 
 
 def posix_env() -> dict[str, str]:

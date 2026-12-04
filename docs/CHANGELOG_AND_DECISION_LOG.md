@@ -6257,7 +6257,25 @@ runs two contracts.
    version it names, reading the manifest and never the plan, then reads the state and the anchor, runs its preflight,
    and runs the deploy's verify word for word at once after it, the plan copied to the apply's path only then.
    Contract 1's deploy is as it was. The handoff test holds each contract's run to two verifies, the deploy's and
-   acceptance's, alike word for word, and the seal's read to its one fixed line.
+   acceptance's, alike word for word, the seal's read to its one fixed line and its two values, every guarded step
+   whole, the downloaded folder however it is spelled, and no write to the apply's path after the deploy's verify.
+   The two reads of the manifest are bound by the fields the verify compares, the named gate run and its attempt, the
+   commit, the plan's and the lock's digests and the run's own hashes, under the seal, so a later loosening of those
+   fields would open a gap between them (Round Table 124, L1 and L15).
+6. **The scratch recovery under contract 2.** A release declaring contract 2 refuses a missing envelope, and an
+   enrolled environment refuses contract 1, so the recovery gains a job before it, `recovery_head`, in the
+   environment, mapping the live string alone and running no script of the release. It holds the live credential to
+   the switch, reads the live state's head and hands on public values alone, the enrolled flag, the commitments the
+   scratch connection and the seal key are held to, the envelope, the live head's digest, its contract and its
+   attempt, each entry it hands on one the anchor publishes with no attestation. The scratch job holds its own
+   connection and seal key to those commitments before its init, refuses another attempt's or a withheld output, and
+   refuses a backup whose recorded head differs from the live one before its plan, its candidate's digest taken
+   before the plan and held to the one reported after. The run job needs the new job, so its start names the deployer
+   check's success in every mode, the new job's success in a recovery and its skip in every other, never `always()`.
+   An enrolled live state with no head is refused, its way on a restore by hand and then the owner's recovery. Each
+   contract's frozen view gains the new job's Terraform calls, `init` and `state pull`, and the recovery's one more
+   `state pull` of the scratch state before its plan, no script argument, release file, root name or exit handling
+   changed (the design's 5.7, Round Table 124).
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
@@ -6266,9 +6284,16 @@ once. *A pinned `cryptography` for the signature.* Not taken, by the owner's cho
 holding the environment's secrets, and a Codex read of the hand written check found no way to pass a forged token,
 and two ways to end a read, both fixed. *The existing verify run twice under contract 2, its hashes skipped the first
 time.* Not taken, by the owner's choice of 2026-12-04, since one command would then mean two checks the handoff test
-must tell apart, where a command of its own reads the manifest alone.
+must tell apart, where a command of its own reads the manifest alone. *A fingerprint of the manifest the seal's read
+took, required by the full verify.* Not taken, by the owner's choice of 2026-12-04, the compared fields binding the
+two reads within the deploy's trust, since only a holder of the seal key could seal a second manifest that passes,
+and the release the deploy trusts holds it under both contracts. *The scratch job building its own envelope from the
+backup's head, or the scratch recovery left to contract 1.* Not taken, by the owner's choice of 2026-12-04 after
+Round Table 124, the first giving a stale backup a say in the pointer and the second leaving an enrolled environment
+no scratch recovery.
 
 **Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
 an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
-releases move to contract 2 first. The scratch recovery's job and the rotate mode's own steps follow in this pull
-request.
+releases move to contract 2 first. A scratch recovery now needs the live backend reachable and its head readable,
+the case of a live state lost going to a restore by hand first. The reservations, the deferral and the rotate mode's
+own steps follow in this pull request.

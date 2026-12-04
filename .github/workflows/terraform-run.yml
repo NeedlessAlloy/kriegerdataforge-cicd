@@ -8,14 +8,19 @@
 #   gate-plan   PROD's gate. Plan, the proofs of every state the saved plan carries, the manifest sealed under
 #               TF_MANIFEST_KEY, the plan and its manifest uploaded for three days. Switch on.
 #   deploy      PROD, the named gate run's plan. The gate checker, the seal first, the Terraform version the manifest
-#               names, the gate run claimed once, the saved plan applied, then the state proof. Switch on.
+#               names, the gate run claimed once, the saved plan applied, then the state proof. Switch on. Under run
+#               contract 2 the seal, schema and floor alone are read before Terraform's setup, and the full verify
+#               runs once the preflight has made its hashes (D-117).
 #   validate    Plan with refresh, never apply, fails unless a plan of no changes. Switch off. With certify_digest,
 #               the owner's named way back after a repair or an outside change, the pulled state whose digest it names
 #               recorded after its structural proof, no plan of no changes asked, each differing address listed. Every
 #               digest of a state here is the helper's state-digest, the sha256 of its canonical JSON (D-107).
 #   recovery    Plan against a scratch schema through TF_STATE_RECOVERY_CONN_STR alone, never apply, the live string
-#               mapped nowhere and dropped from the secrets the caller's code reads, and a backend identity equal to
-#               the live one refused before init. Switch unheld.
+#               mapped nowhere in that job and dropped from the secrets the caller's code reads, and a backend
+#               identity equal to the live one refused before init. A job before it, recovery_head, reads the live
+#               state's head with the live string and hands on public values alone, the scratch job holding its own
+#               connection and seal key to them before init and the backup's recorded head to the live one before its
+#               plan (D-117). Switch unheld.
 #   repair      One named thing, a version the recovery mode planned pushed with state push -force, bound to the two
 #               digests and the live lineage and serial it was reviewed against, the candidate read in the root with a
 #               data folder of its own (D-108), or one object imported at its manifest address by the caller's one
@@ -24,7 +29,8 @@
 #               upload, the download back by the run's own id and the verify of that copy, the record check, the claim,
 #               the apply of the copy and the claim marked, refused in this workflow unless the plan is a plan of no
 #               changes. What one job cannot show, the gate checker's lookup of a named run and the plan's binding to
-#               that run's latest attempt, first runs on PROD, each failing closed before an apply. Switch unheld.
+#               that run's latest attempt, first runs on PROD, each failing closed before an apply, and so do contract
+#               2's seal read and the Terraform it installs, which only a deploy runs. Switch unheld.
 #   rotate      Either environment, a step of the rotation cicd's terraform-rotate.yml drives, rotate_kind naming the
 #               run it serves. Switch on and the rotation switch naming a slice, or the switch alone on the owner's
 #               dispatch of the recovery, a named rotation or the anchor of named inputs. The one mode a schedule
@@ -337,12 +343,270 @@ jobs:
           fi
           echo "the $MODE mode may run on $TARGET, its switch ${switch:-unset}"
 
+  # ── A recovery's live head, read where the live backend is mapped and the scratch one never is ──────────────────
+  # the recovery job maps the scratch connection alone, so the live state's head is read here first, in the
+  # environment, by cicd's helpers and Terraform alone, no script of the release run beside the live credential, no
+  # concurrency group taken since nothing is written, and public values alone handed on, the enrolled flag, the
+  # commitments the scratch connection and the seal key are held to, never either value, the envelope and the live
+  # head's digest (the terraform rotation's design, 5.7, Round Table 124, D-117)
+  recovery_head:
+    name: Read the live head for a recovery (${{ inputs.environment }})
+    needs: [switches, authorize]
+    if: inputs.mode == 'recovery' && github.actor == github.triggering_actor
+    runs-on: ubuntu-slim
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      contract: ${{ steps.contract.outputs.number }}
+      enrolled: ${{ steps.head.outputs.enrolled }}
+      commitments: ${{ steps.head.outputs.commitments }}
+      envelope: ${{ steps.head.outputs.envelope }}
+      live_head: ${{ steps.head.outputs.live_head }}
+    env:
+      TF_DIR: environments/${{ inputs.environment }}
+      TF_IN_AUTOMATION: '1'
+      TF_INPUT: '0'
+      MODE: ${{ inputs.mode }}
+      TARGET: ${{ inputs.environment }}
+      RELEASE: ${{ inputs.release }}
+      HELPER: _kdf_cicd/scripts/terraform_run.py
+      # the live backend's own channel, in this job alone of a recovery, the one secret it names
+      PG_CONN_STR: ${{ secrets.TF_STATE_PG_CONN_STR }}
+    steps:
+      # the authorize job's step word for word, as the run job holds it
+      - name: Hold the mode to its environment and switch, on every execution
+        env:
+          MODE: ${{ inputs.mode }}
+          TARGET: ${{ inputs.environment }}
+          KIND: ${{ inputs.rotate_kind }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+          SWITCH_DEV: ${{ needs.switches.outputs.actions_dev }}
+          SWITCH_PROD: ${{ needs.switches.outputs.actions_prod }}
+          ROTATION_DEV: ${{ needs.switches.outputs.rotation_dev }}
+          ROTATION_PROD: ${{ needs.switches.outputs.rotation_prod }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          OWN_SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
+          OWN_SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          OWN_ROTATION_DEV: ${{ vars.ROTATION_ON_DEV }}
+          OWN_ROTATION_PROD: ${{ vars.ROTATION_ON_PROD }}
+          OWN_ENROLLED_DEV: ${{ vars.ROTATION_ENROLLED_DEV }}
+          OWN_ENROLLED_PROD: ${{ vars.ROTATION_ENROLLED_PROD }}
+        run: |
+          set -euo pipefail
+          for name in SWITCH_DEV SWITCH_PROD ROTATION_DEV ROTATION_PROD ENROLLED_DEV ENROLLED_PROD; do
+            own="OWN_$name"
+            if [ "${!name}" != "${!own}" ]; then
+              echo "::error::$name as this job reads it differs from its read where no environment is named"
+              exit 1
+            fi
+          done
+          case "$TARGET" in
+            dev) switch="$SWITCH_DEV"; rotation="$ROTATION_DEV" ;;
+            prod) switch="$SWITCH_PROD"; rotation="$ROTATION_PROD" ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          case "$MODE" in
+            apply|acceptance) home=dev ;;
+            gate-plan|deploy) home=prod ;;
+            validate|recovery|repair|rotate) home=any ;;
+            *) echo "::error::unknown mode, see the workflow header"; exit 1 ;;
+          esac
+          if [ "$home" != any ] && [ "$home" != "$TARGET" ]; then
+            echo "::error::the $MODE mode runs on $home alone"
+            exit 1
+          fi
+          if [ "$EVENT" = schedule ] && [ "$MODE" != rotate ]; then
+            echo "::error::a scheduled run is refused in the $MODE mode, a schedule runs the rotate mode alone"
+            exit 1
+          fi
+          if [ "$MODE" != rotate ] && [ -n "$KIND" ]; then
+            echo "::error::rotate_kind is the rotate mode's alone"
+            exit 1
+          fi
+          case "$MODE" in
+            apply|gate-plan|deploy|rotate) want=true ;;
+            validate|repair) want=false ;;
+            *) want=any ;;
+          esac
+          if [ "$want" = true ] && [ "$switch" != true ]; then
+            echo "::error::the $TARGET switch is off, the $MODE mode needs it on"
+            exit 1
+          fi
+          if [ "$want" = false ] && [ "$switch" = true ]; then
+            echo "::error::the $TARGET switch is on, the $MODE mode needs it off"
+            exit 1
+          fi
+          if [ "$MODE" = rotate ]; then
+            if [ "$ATTEMPT" != 1 ]; then
+              echo "::error::a rerun of the rotate mode is refused, a new run reads every switch afresh"
+              exit 1
+            fi
+            case "$EVENT:$KIND" in
+              schedule:scheduled|workflow_dispatch:named|workflow_dispatch:recovery|workflow_dispatch:named-inputs) ;;
+              *) echo "::error::no rotate run is $KIND on $EVENT, see the workflow header"; exit 1 ;;
+            esac
+            # the rotation switch names the slices armed, comma separated, so its scheduled run needs a slice named,
+            # and a word such as false or off, set to stop it, names none
+            slices='^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$'
+            words=',(true|false|on|off|yes|no|none),'
+            if [ "$KIND" = scheduled ] && { [[ ! $rotation =~ $slices ]] || [[ ,$rotation, =~ $words ]]; }; then
+              echo "::error::the $TARGET rotation switch names no slice, the scheduled rotation needs one armed"
+              exit 1
+            fi
+          fi
+          echo "the $MODE mode may run on $TARGET, its switch ${switch:-unset}"
+
+      - name: Check out the release commit
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ inputs.expected_commit }}
+          persist-credentials: false
+
+      - name: Hold the checkout to the resolved commit
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$EXPECTED_COMMIT" | grep -qxE '[0-9a-f]{40}'; then
+            echo "::error::expected_commit is no full commit SHA"
+            exit 1
+          fi
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$EXPECTED_COMMIT" ]; then
+            echo "::error::the checkout is $head, not the resolved $EXPECTED_COMMIT"
+            exit 1
+          fi
+          echo "the checkout is the resolved commit $head"
+
+      - name: Check out the helpers (kriegerdataforge-cicd)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: NeedlessAlloy/kriegerdataforge-cicd
+          ref: main
+          sparse-checkout: scripts
+          path: _kdf_cicd
+          persist-credentials: false
+          token: ${{ github.token }}
+
+      - name: Hold the release and the Terraform version to their floors
+        env:
+          RELEASE_FLOOR: ${{ inputs.release_floor }}
+          TF_VERSION: ${{ inputs.terraform_version }}
+          TF_FLOOR: ${{ inputs.terraform_floor }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" at-least --version "$RELEASE" --floor "$RELEASE_FLOOR" --what "the release"
+          python3 "$HELPER" at-least --version "$TF_VERSION" --floor "$TF_FLOOR" --what "Terraform"
+
+      - name: Hold the release to a run contract this workflow runs
+        id: contract
+        run: python3 "$HELPER" run-contract --root . --release "v$RELEASE"
+
+      - name: Hold the live backend's identity
+        env:
+          TF_STATE_SCHEMA: ${{ vars.TF_STATE_SCHEMA }}
+          TF_STATE_IDENTITY: ${{ vars.TF_STATE_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TF_STATE_IDENTITY" ]; then
+            echo "::error::the environment names no TF_STATE_IDENTITY"
+            exit 1
+          fi
+          identity="$(python3 "$HELPER" identity --env-var PG_CONN_STR --schema "$TF_STATE_SCHEMA")"
+          if [ "$identity" != "$TF_STATE_IDENTITY" ]; then
+            echo "::error::the backend $identity is not the environment's $TF_STATE_IDENTITY"
+            exit 1
+          fi
+          echo "the live backend is $identity"
+
+      # the run job's step, the live credential held to the switch before any connection
+      - name: Hold the backend to the enrollment switch, before any connection
+        id: enrollment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          ANCHOR_JQ: >-
+            .[] | select(.payload.rotation_anchor_entry != null)
+            | {id: .id, entry: .payload.rotation_anchor_entry}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            dev) switch=ENROLLED_DEV ;;
+            prod) switch=ENROLLED_PROD ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/deployments?environment=rotation-anchor-$TARGET&per_page=100" --paginate \
+            --jq "$ANCHOR_JQ" > "$RUNNER_TEMP/anchor.jsonl"
+          if [ -s "$RUNNER_TEMP/anchor.jsonl" ]; then
+            curl -fsS --proto '=https' --tlsv1.2 --max-time 60 -o "$RUNNER_TEMP/jwks.json" \
+              https://token.actions.githubusercontent.com/.well-known/jwks
+          fi
+          python3 "$HELPER" enrollment --switch-env "$switch" --records "$RUNNER_TEMP/anchor.jsonl"
+
+      - name: Set up Terraform for the live read
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Read the installed Terraform back
+        env:
+          WANTED: ${{ inputs.terraform_version }}
+        run: |
+          set -euo pipefail
+          installed="$(terraform version -json \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["terraform_version"])')"
+          if [ "$installed" != "$WANTED" ]; then
+            echo "::error::Terraform $installed is installed, $WANTED was asked"
+            exit 1
+          fi
+          echo "Terraform $installed"
+
+      - name: Terraform init
+        run: terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly
+
+      # the anchor read from the live state's head as every other run reads it, the chain chosen and nothing held, the
+      # scratch connection never mapped here, so the commitments are handed on and the scratch job holds its own
+      - name: Read the anchor from the live state's head, public values alone
+        id: head
+        env:
+          ENROLLED: ${{ steps.enrollment.outputs.enrolled }}
+          CONTRACT: ${{ steps.contract.outputs.number }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/live.json"
+          {
+            echo "### The $TARGET live state a recovery is held to"
+            echo
+            echo "\`$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/live.json")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 "$HELPER" anchor-public --records "$RUNNER_TEMP/anchor.jsonl" --jwks "$RUNNER_TEMP/jwks.json" \
+            --state "$RUNNER_TEMP/live.json" --environment "$TARGET" --enrolled "$ENROLLED" --contract "$CONTRACT"
+
+      - name: Remove the pulled live state
+        if: always()
+        run: rm -f "$RUNNER_TEMP/live.json"
+
   # ── The one job in the environment ────────────────────────────────────────────────────────────────────────────────
   run:
     name: Terraform ${{ inputs.mode }} (${{ inputs.environment }})
-    needs: [switches, authorize]
-    # a rerun of failed jobs alone keeps the deployer check's pass, so only the login that started the run reruns it
-    if: github.actor == github.triggering_actor
+    needs: [switches, authorize, recovery_head]
+    # a rerun of failed jobs alone keeps the deployer check's pass, so only the login that started the run reruns it.
+    # The live head's job runs in recovery alone, so its skip must not skip this job, and a status call drops the
+    # implied success of every need, so the deployer check's success is named for every mode, the live head's success
+    # for a recovery and its skip for every other, never always() (Round Table 124, L6)
+    if: >-
+      needs.authorize.result == 'success' && !cancelled()
+      && (inputs.mode == 'recovery' && needs.recovery_head.result == 'success'
+      || inputs.mode != 'recovery' && needs.recovery_head.result == 'skipped')
+      && github.actor == github.triggering_actor
     runs-on: ubuntu-slim
     environment: ${{ inputs.environment }}
     concurrency:
@@ -538,10 +802,36 @@ jobs:
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
           echo "the backend is $identity"
 
+      # a recovery's scratch backend held to the live head's job before any connection, the attempt, the contract and
+      # the switch as this job reads them, then the scratch connection and the seal key to the commitments that job
+      # handed on, and contract 2's envelope written where its preflight reads it, each handed value read through env
+      # and an empty one refused where it is needed (the terraform rotation's design, 5.7, Round Table 124, L3 and L8)
+      - name: Hold the scratch backend to the live head, before any connection
+        if: inputs.mode == 'recovery'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          CONTRACT: ${{ steps.contract.outputs.number }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          HEAD_ATTEMPT: ${{ needs.recovery_head.outputs.attempt }}
+          HEAD_CONTRACT: ${{ needs.recovery_head.outputs.contract }}
+          HEAD_ENROLLED: ${{ needs.recovery_head.outputs.enrolled }}
+          HEAD_COMMITMENTS: ${{ needs.recovery_head.outputs.commitments }}
+          HEAD_ENVELOPE: ${{ needs.recovery_head.outputs.envelope }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            dev) switch=ENROLLED_DEV ;;
+            prod) switch=ENROLLED_PROD ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          python3 "$HELPER" recovery-hold --contract "$CONTRACT" --switch-env "$switch" \
+            --out "$RUNNER_TEMP/tf-snapshot.json"
+
       # before any connection, the live backend credential held to the environment's enrollment switch as the job
       # naming no environment read it, so a substituted backend is refused before it is read, and an enrolled
       # environment's anchor held to some entry. The anchor's records and GitHub's published keys are read here for
-      # the anchor's check once the state is read. The scratch recovery's own job is step 3d's (the terraform
+      # the anchor's check once the state is read. A recovery's are read by the live head's job (the terraform
       # rotation's design, 5.7, D-117)
       - name: Hold the backend to the enrollment switch, before any connection
         id: enrollment
@@ -711,6 +1001,22 @@ jobs:
       - name: Read the provider schema
         run: terraform -chdir="$TF_DIR" providers schema -json > "$RUNNER_TEMP/schema.json"
 
+      # a recovery's backup must record the live head whole, applied, head and pending, or no repair could push it, so
+      # one that differs is refused before its plan, and the digest taken now names the state the plan reads, the
+      # report holding the candidate to it (Round Table 124, L4 and L7)
+      - name: Hold the backup's head to the live head, before the plan
+        id: candidate
+        if: inputs.mode == 'recovery'
+        env:
+          LIVE_HEAD: ${{ needs.recovery_head.outputs.live_head }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/candidate.json"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$LIVE_HEAD"
+          digest="$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/candidate.json")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/candidate.json"
+
       # an empty, unexpected or unmigrated state refused before any plan, recovery's scratch copy excepted
       - name: Hold the state before the plan
         if: inputs.mode != 'recovery'
@@ -783,8 +1089,8 @@ jobs:
 
       # contract 2's preflight, once the anchor is read, handed the snapshot in its one variable and the file each
       # member of a composite is searched for alone in, reading the secrets file written just above and removing it. A
-      # recovery, which reads no anchor, hands none, and a release declaring contract 2 refuses that (5.15) until the
-      # scratch recovery's own job (step 3d). A contract 2 deploy compares the hashes it makes just below
+      # recovery hands the live head's envelope, which its hold wrote to the same file. A contract 2 deploy compares the
+      # hashes it makes just below
       - name: Map the inputs with the snapshot, contract 2 (the caller's preflight)
         if: steps.contract.outputs.number == '2'
         env:
@@ -985,22 +1291,29 @@ jobs:
 
       - name: Report every difference (recovery, never applied)
         if: inputs.mode == 'recovery'
+        env:
+          PLANNED: ${{ steps.candidate.outputs.digest }}
+          LIVE_HEAD: ${{ needs.recovery_head.outputs.live_head }}
         run: |
           set -euo pipefail
+          # the candidate a repair's forced push binds to, the scratch state as this run read it, held to the one the
+          # plan read, so the reviewed plan and the candidate it names are of one state (Round Table 124, L4)
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/candidate.json"
+          now="$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/candidate.json")"
+          rm -f "$RUNNER_TEMP/candidate.json"
+          if [ -z "$PLANNED" ] || [ "$now" != "$PLANNED" ]; then
+            echo "::error::the scratch state changed during the plan, now $now, before ${PLANNED:-none}"
+            exit 1
+          fi
           {
             echo "### Terraform recovery plan ($TARGET), never applied"
             echo
             echo '```'
             terraform -chdir="$TF_DIR" show -no-color "$RUNNER_TEMP/tfplan"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          # the candidate a repair's forced push binds to, the scratch state as this run read it
-          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/candidate.json"
-          {
             echo
-            echo "Candidate \`$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/candidate.json")\`"
+            echo "Candidate \`$now\`, its recorded head the live one, \`$LIVE_HEAD\`"
           } >> "$GITHUB_STEP_SUMMARY"
-          rm -f "$RUNNER_TEMP/candidate.json"
 
       # ── every state the saved plan carries proven, the binary read whole, in the gate, acceptance and DEV's apply
       #    (Round Table 88, L1 and L14), then the gate's plan sealed and kept three days ──────────────────────────────

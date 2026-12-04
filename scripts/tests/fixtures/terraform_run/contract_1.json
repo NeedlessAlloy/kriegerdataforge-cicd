@@ -143,6 +143,10 @@
       "line": "terraform -chdir=\"$TF_DIR\" providers schema -json > \"$RUNNER_TEMP/schema.json\""
     },
     {
+      "if": "inputs.mode == 'recovery'",
+      "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/candidate.json\""
+    },
+    {
       "if": "inputs.mode != 'recovery'",
       "line": "if [ -z \"$(terraform -chdir=\"$TF_DIR\" state list)\" ]; then"
     },
@@ -168,11 +172,11 @@
     },
     {
       "if": "inputs.mode == 'recovery'",
-      "line": "terraform -chdir=\"$TF_DIR\" show -no-color \"$RUNNER_TEMP/tfplan\""
+      "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/candidate.json\""
     },
     {
       "if": "inputs.mode == 'recovery'",
-      "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/candidate.json\""
+      "line": "terraform -chdir=\"$TF_DIR\" show -no-color \"$RUNNER_TEMP/tfplan\""
     },
     {
       "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
@@ -201,6 +205,16 @@
     {
       "if": "always() && (steps.apply.outcome != 'skipped' || steps.push.outcome != 'skipped' || steps.import.outcome != 'skipped')",
       "line": "if [ -z \"$(terraform -chdir=\"$TF_DIR\" state list)\" ]; then"
+    }
+  ],
+  "recovery_head": [
+    {
+      "if": "",
+      "line": "terraform -chdir=\"$TF_DIR\" init -input=false -lockfile=readonly"
+    },
+    {
+      "if": "",
+      "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/live.json\""
     }
   ]
 }

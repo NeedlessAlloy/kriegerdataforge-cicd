@@ -11,16 +11,18 @@ state-digest, and the rest are stubbed. Every value is synthetic.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 import terraform_run as tr
 import yaml
-from tests.workflow_runner import expand, posix_env, run_job
+from tests.workflow_runner import expand, posix_env, run_job, run_job_with_outputs
 
 ROOT     = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "terraform-run.yml"
@@ -38,7 +40,12 @@ SCHEMA     = "terraform_remote_state"
 REPOSITORY = "example-owner/example-terraform"
 COMMIT     = "a" * 40
 TF_VERSION = "1.13.4"
+SEALED     = "1.14.2"
 BOOT       = VECTORS["anchor"]["bootstrap"]["entry"]
+
+# the enrollment switch that binds the live string, and an intent following the bootstrap, for a recovery's live head
+ENROLLED_SWITCH = VECTORS["enrollment"]["switch"]
+INTENT_ENTRY    = {**BOOT, "kind": "intent", "predecessor": tr.entry_digest(BOOT)}
 
 # the search file contract 2's preflight and plan proof read, and the snapshot's file
 SEARCH = ' --search "$RUNNER_TEMP/tf-search.json"'
@@ -113,7 +120,10 @@ from pathlib import Path
 
 REAL    = os.environ["REAL_PYTHON"]
 TEMP    = os.environ.get("RUNNER_TEMP", "")
-HANDOFF = {"run-contract", "at-least", "identity", "secrets-file", "enrollment", "anchor", "state-digest"}
+HANDOFF = {
+    "run-contract", "at-least", "identity", "secrets-file", "enrollment", "anchor", "state-digest", "seal",
+    "seal-version", "verify", "anchor-public", "recovery-hold", "head-digest",
+}
 WATCHED = ("TF_ROTATION_SNAPSHOT", "TF_ROTATION_HELD_VERSIONS", "TF_ROTATION_HOLD_KIND", "MANIFEST_PATH")
 WRITES  = {"tf_inputs.py": ("--var-file", "--hashes", "--search"), "tf_state_rules.py": ("--existing-out",
                                                                                          "--full-out")}
@@ -132,10 +142,7 @@ if args[0] == os.environ.get("HELPER"):
     log({"kind": "helper", "command": args[1]})
     if args[1] in HANDOFF:
         sys.exit(subprocess.run([REAL, *args]).returncode)
-    if args[1] in ("verify", "seal-version"):
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding = "utf-8") as handle:
-            handle.write("terraform_version=" + os.environ["FAKE_TF_VERSION"] + "\n")
-    if args[1] in ("seal", "record-seal"):
+    if args[1] == "record-seal":
         Path(flag(args, "--out")).write_text("{}", encoding = "utf-8")
     sys.exit(0)
 if args[0].endswith("check_prod_gate.py"):
@@ -159,23 +166,30 @@ if args[0].startswith("scripts/"):
 sys.exit(subprocess.run([REAL, *args]).returncode)
 '''
 
-# a stand in for Terraform, each call recorded and answered as a root holding one project would
+# a stand in for Terraform, each call recorded with the backend it reaches and answered as a root holding one project
+# would, the version the setup installed, the state of the backend named, and the digest of the plan an apply is given
 TERRAFORM_STUB = r'''
-import json, os, sys
+import hashlib, json, os, sys
 from pathlib import Path
 
 args  = [arg for arg in sys.argv[1:] if not arg.startswith("-chdir=")]
 found = Path(os.environ.get("RUNNER_TEMP", ""), "tf-secrets.json").exists()
+conn  = os.environ.get("PG_CONN_STR", "")
+reach = {os.environ["FAKE_LIVE"]: "live", os.environ["FAKE_SCRATCH"]: "scratch"}.get(conn, "other" if conn else "none")
+entry = {"kind": "terraform", "args": args[:2], "secrets_file": found, "conn": reach}
+if args[:1] == ["apply"]:
+    entry["plan_sha256"] = hashlib.sha256(Path(args[-1]).read_bytes()).hexdigest()
 with open(os.environ["FAKE_LOG"], "a", encoding = "utf-8") as handle:
-    handle.write(json.dumps({"kind": "terraform", "args": args[:2], "secrets_file": found}) + "\n")
+    handle.write(json.dumps(entry) + "\n")
 if args[:2] == ["version", "-json"]:
-    print(json.dumps({"terraform_version": os.environ["FAKE_TF_VERSION"]}))
+    print(json.dumps({"terraform_version": Path(os.environ["FAKE_INSTALLED"]).read_text(encoding = "utf-8")}))
 elif args[:2] == ["providers", "schema"]:
     print("{}")
 elif args[:2] == ["state", "list"]:
     print("example_project.this")
 elif args[:2] == ["state", "pull"]:
-    print(Path(os.environ["FAKE_STATE"]).read_text(encoding = "utf-8"), end = "")
+    state = os.environ["FAKE_BACKUP"] if reach == "scratch" else os.environ["FAKE_STATE"]
+    print(Path(state).read_text(encoding = "utf-8"), end = "")
 elif args[:1] == ["plan"]:
     Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("-out="))).write_text("plan", encoding = "utf-8")
     sys.exit(2)
@@ -311,18 +325,19 @@ def _context(mode: str, environment: str, switch: str, enrolled: str, temp: Path
     return context
 
 
-def _uses(temp: Path, log: Path):
+def _uses(temp: Path, log: Path, installed: Path, manifest: Path):
     def play(step: dict, context: dict[str, object]) -> str:
         name = step["name"]
         if name.startswith("Set up Terraform"):
-            # the version the step would install, as GitHub would render it
+            # the version the step installs, as GitHub would render it, the one Terraform then reports
             version = expand(str(step["with"]["terraform_version"]), context)
+            installed.write_text(version or "9.9.9", encoding = "utf-8")
             with log.open("a", encoding = "utf-8") as handle:
                 handle.write(json.dumps({"kind": "setup", "version": version}) + "\n")
         elif name == "Download the gate's plan":
             (temp / "gate").mkdir(exist_ok = True)
             (temp / "gate" / "tfplan").write_text("plan", encoding = "utf-8")
-            (temp / "gate" / "manifest.json").write_text("{}", encoding = "utf-8")
+            shutil.copy(manifest, temp / "gate" / "manifest.json")
         elif name.startswith("Download the sealed plan back"):
             (temp / "gate").mkdir(exist_ok = True)
             for path in (temp / "sealed").iterdir():
@@ -333,6 +348,33 @@ def _uses(temp: Path, log: Path):
     return play
 
 
+def _gate_manifest(work: Path, key: str, **changed: object) -> dict:
+    """
+    The manifest the named gate run sealed, over the stubs' own values, its Terraform unlike the caller's, a field
+    changed after the seal where tampered names one.
+    """
+    tampered = changed.pop("tampered", None)
+    fields   = {
+        "schema": tr.MANIFEST_SCHEMA,
+        "gate_run_id": "7",
+        "gate_run_attempt": "1",
+        "environment": "prod",
+        "backend_identity": tr.identity(LIVE, SCHEMA),
+        "commit": COMMIT,
+        "plan_sha256": hashlib.sha256(b"plan").hexdigest(),
+        "terraform_version": SEALED,
+        "lock_sha256": hashlib.sha256((work / "environments" / "prod" / ".terraform.lock.hcl").read_bytes()).hexdigest(
+        ),
+        "secret_hashes": {},
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    fields.update(changed)
+    manifest = tr.seal(fields, key)
+    if tampered:
+        manifest["fields"].update(tampered)
+    return manifest
+
+
 def _run(
     tmp_path: Path,
     mode: str,
@@ -340,12 +382,19 @@ def _run(
     *,
     enrolled: str = "",
     state: dict | None = None,
+    backup: dict | None = None,
     anchor: list[dict] | None = None,
     job: dict | None = None,
+    key: str = SEAL_KEY,
+    scratch: str = SCRATCH,
+    sealed: dict | None = None,
+    withhold: tuple[str, ...] = (),
+    attempt: str = "1",
 ) -> tuple[list[dict], list[dict]]:
     """
     The run job run once, the workflow's own unless a changed one is given, answering each step's outcome and every
-    recorded call in order.
+    recorded call in order. A recovery runs the live head's job first, as its own runner, its steps named head: and
+    its outputs handed on as GitHub hands them, those withhold names dropped, and the run job not run when it fails.
     """
     if BASH is None:
         pytest.skip("no bash to run the job's steps")
@@ -357,6 +406,8 @@ def _run(
         work / "environments" / "prod",
         work / "_kdf_cicd" / "scripts",
         temp,
+        tmp_path / "head-runner-temp",
+        tmp_path / "head-runner",
     ):
         folder.mkdir(parents = True, exist_ok = True)
     (work / "manifest" / "run_contract.json").write_text(json.dumps({"contract": contract}), encoding = "utf-8")
@@ -365,9 +416,12 @@ def _run(
     shutil.copy(HELPER, work / "_kdf_cicd" / "scripts" / "terraform_run.py")
     stored = state if state is not None else {"version": 4, "lineage": "example-lineage", "serial": 7, "outputs": {}}
     (tmp_path / "state.json").write_text(json.dumps(stored), encoding = "utf-8")
+    (tmp_path / "backup.json").write_text(json.dumps(backup if backup is not None else stored), encoding = "utf-8")
     lines = "".join(json.dumps({"id": i, "entry": entry}) + "\n" for i, entry in enumerate(anchor or []))
     (tmp_path / "anchor.jsonl").write_text(lines, encoding = "utf-8")
     (tmp_path / "jwks.json").write_text(json.dumps({"keys": []}), encoding = "utf-8")
+    manifest = tmp_path / "gate-manifest.json"
+    manifest.write_text(json.dumps(sealed if sealed is not None else _gate_manifest(work, key)), encoding = "utf-8")
     stubs = _stubs(tmp_path / "stubs")
     env   = posix_env()
     env.update({
@@ -376,28 +430,57 @@ def _run(
         "REAL_SHA256SUM": Path(shutil.which("sha256sum") or "/usr/bin/sha256sum").as_posix(),
         "FAKE_LOG": (tmp_path / "calls.jsonl").as_posix(),
         "FAKE_STATE": (tmp_path / "state.json").as_posix(),
+        "FAKE_BACKUP": (tmp_path / "backup.json").as_posix(),
         "FAKE_ANCHOR": (tmp_path / "anchor.jsonl").as_posix(),
         "FAKE_JWKS": (tmp_path / "jwks.json").as_posix(),
-        "FAKE_TF_VERSION": TF_VERSION,
+        "FAKE_INSTALLED": (tmp_path / "installed.txt").as_posix(),
+        "FAKE_LIVE": LIVE,
+        "FAKE_SCRATCH": SCRATCH,
         "RUNNER_TEMP": temp.as_posix(),
         "GITHUB_STEP_SUMMARY": (tmp_path / "summary.md").as_posix(),
         "GITHUB_REPOSITORY": REPOSITORY,
         "GITHUB_RUN_ID": "100",
-        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_RUN_ATTEMPT": attempt,
     })
-    job   = job or yaml.safe_load(WORKFLOW.read_text(encoding = "utf-8"))["jobs"]["run"]
+    flow    = yaml.safe_load(WORKFLOW.read_text(encoding = "utf-8"))
+    job     = job or flow["jobs"]["run"]
+    context = _context(mode, environment, switch, enrolled, temp)
+    context.update({"secrets.TF_MANIFEST_KEY": key, "secrets.TF_STATE_RECOVERY_CONN_STR": scratch})
+    context["secrets"] = {**context["secrets"], "TF_MANIFEST_KEY": key, "TF_STATE_RECOVERY_CONN_STR": scratch}
+    context["github.run_attempt"] = attempt
+    log  = tmp_path / "calls.jsonl"
+    head = []
+    if mode == "recovery":
+        head_temp = tmp_path / "head-runner-temp"
+        ran, outputs = run_job_with_outputs(
+            flow["jobs"]["recovery_head"],
+            {**context, "runner.temp": head_temp.as_posix(), "github.run_attempt": "1"},
+            cwd = work,
+            temp = tmp_path / "head-runner",
+            base_env = {**env, "RUNNER_TEMP": head_temp.as_posix(), "GITHUB_RUN_ATTEMPT": "1"},
+            bash = BASH,
+            uses = _uses(head_temp, log, tmp_path / "installed.txt", manifest),
+        )
+        head = [{**step, "name": f"head: {step['name']}"} for step in ran]
+        if any(step["outcome"] == "failure" for step in ran):
+            return head, _calls(log)
+        context.update({f"needs.recovery_head.outputs.{name}": value for name, value in outputs.items()})
+        context.update({f"needs.recovery_head.outputs.{name}": "" for name in withhold})
+        context["needs.recovery_head.result"] = "success"
     steps = run_job(
         job,
-        _context(mode, environment, switch, enrolled, temp),
+        context,
         cwd = work,
         temp = tmp_path,
         base_env = env,
         bash = BASH,
-        uses = _uses(temp, tmp_path / "calls.jsonl"),
+        uses = _uses(temp, log, tmp_path / "installed.txt", manifest),
     )
-    log   = tmp_path / "calls.jsonl"
-    calls = [json.loads(line) for line in log.read_text(encoding = "utf-8").splitlines()] if log.exists() else []
-    return steps, calls
+    return head + steps, _calls(log)
+
+
+def _calls(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text(encoding = "utf-8").splitlines()] if log.exists() else []
 
 
 def _failed(steps: list[dict]) -> list[str]:
@@ -434,22 +517,34 @@ def test_each_contract_and_mode_hands_the_release_what_its_contract_names(tmp_pa
     assert [call["script"].removesuffix(".py") for call in releases] == _expected(mode, contract)
     preflight = next(call for call in releases if call["script"] == "tf_inputs.py")
     assert preflight["secrets_file"] and preflight["key"]
-    init = _first(calls, lambda call: call["kind"] == "terraform" and call["args"][:1] == ["init"])
+    # the run job's own calls, on the scratch backend in a recovery, whose live head job runs first
+    own  = "scratch" if mode == "recovery" else "live"
+    init = _first(
+        calls,
+        lambda call: call["kind"] == "terraform" and call["args"][:1] == ["init"] and call["conn"] == own,
+    )
     at   = calls.index(preflight)
     if contract == 1:
         # contract 1 as merged, before any connection, no snapshot, no search file
         assert at < init and "--search" not in preflight["argv"]
         assert preflight["env"]["TF_ROTATION_SNAPSHOT"] is None
     else:
+        # a recovery handed the live head's envelope as every other mode is handed its own (Round Table 124)
         assert preflight["argv"][-2:] == ["--search", f"{(tmp_path / 'runner-temp').as_posix()}/tf-search.json"]
-        if mode == "recovery":
-            # the scratch recovery reads no anchor, so the release is handed none and refuses (step 3d's own job)
-            assert preflight["env"]["TF_ROTATION_SNAPSHOT"] is None and at > init
-        else:
-            pull = _first(calls, lambda call: call["kind"] == "terraform" and call["args"] == ["state", "pull"])
-            assert init < pull < at
-            first_use = VECTORS["envelopes"]["first_use"].replace('"dev"', f'"{MODES[mode][0]}"')
-            assert preflight["env"]["TF_ROTATION_SNAPSHOT"] == first_use
+        pull = _first(
+            calls,
+            lambda call: call["kind"] == "terraform" and call["args"] == ["state", "pull"] and call["conn"] == own,
+        )
+        assert init < pull < at
+        first_use = VECTORS["envelopes"]["first_use"].replace('"dev"', f'"{MODES[mode][0]}"')
+        assert preflight["env"]["TF_ROTATION_SNAPSHOT"] == first_use
+    # each Terraform call on the backend its job maps, a recovery's live head job alone on the live one and the scratch
+    # job on the scratch one, every other mode on the live one
+    reached = [call["conn"] for call in calls if call["kind"] == "terraform"]
+    if mode == "recovery":
+        assert reached == ["live"] * 3 + ["scratch"] * (len(reached) - 3)
+    else:
+        assert set(reached) == {"live"}
     proofs = [call for call in releases if call["script"] == "tf_plan_proof.py"]
     assert all((("--search" in call["argv"]) == (contract == 2)) for call in proofs)
     # nothing is written where every later step inherits it, and no other release call sees the snapshot
@@ -474,7 +569,10 @@ def test_a_deploy_installs_the_sealed_terraform_and_verifies_once_its_hashes_exi
     verify    = _first(calls, lambda call: call["kind"] == "helper" and call["command"] == "verify")
     preflight = _first(calls, lambda call: call["kind"] == "release" and call["script"] == "tf_inputs.py")
     apply     = _first(calls, lambda call: call["kind"] == "terraform" and call["args"][:1] == ["apply"])
-    assert setups == [TF_VERSION]
+    # the sealed Terraform installed, unlike the caller's, and the apply given the downloaded plan's own bytes
+    assert setups == [SEALED] and SEALED != TF_VERSION
+    plan = next(call for call in calls if call["kind"] == "terraform" and call["args"][:1] == ["apply"])
+    assert plan["plan_sha256"] == hashlib.sha256(b"plan").hexdigest()
     assert helper.count("verify") == 1
     if contract == 1:
         assert "seal-version" not in helper
@@ -596,3 +694,173 @@ def test_a_state_recording_a_head_with_the_switch_unset_refuses_before_any_plan(
         "tf_state_extra.py",
         "tf_state_proof.py",
     ]
+
+# ======================================================================================================================
+# The deploy's seal and verify run for real (Round Table 124, L2)
+# ======================================================================================================================
+
+def _stopped(steps: list[dict]) -> list[str]:
+    return [step["name"] for step in steps if step["outcome"] == "failure"]
+
+
+def _terraform(calls: list[dict], verb: str) -> list[dict]:
+    return [call for call in calls if call["kind"] == "terraform" and call["args"][:1] == [verb]]
+
+
+@pytest.mark.parametrize("contract, stop", [
+    (1, "Verify the gate's manifest"),
+    (2, "Check the gate's seal and read its Terraform, contract 2"),
+])
+def test_a_broken_seal_stops_the_deploy_before_terraform_is_installed(tmp_path, contract, stop):
+    work = tmp_path / "work" / "environments" / "prod"
+    work.mkdir(parents = True)
+    (work / ".terraform.lock.hcl").write_text("# lock\n", encoding = "utf-8")
+    sealed = _gate_manifest(tmp_path / "work", SEAL_KEY, tampered = {"terraform_version": TF_VERSION})
+    steps, calls = _run(tmp_path, "deploy", contract, sealed = sealed)
+    assert _stopped(steps) == [stop]
+    assert not [call for call in calls if call["kind"] == "setup"]
+    assert not _terraform(calls, "init")
+
+
+@pytest.mark.parametrize("contract", [1, 2])
+def test_hashes_unlike_the_sealed_ones_stop_the_deploy_before_the_copy_the_claim_and_the_apply(tmp_path, contract):
+    work = tmp_path / "work" / "environments" / "prod"
+    work.mkdir(parents = True)
+    (work / ".terraform.lock.hcl").write_text("# lock\n", encoding = "utf-8")
+    sealed = _gate_manifest(tmp_path / "work", SEAL_KEY, secret_hashes = {"module.a.secret": "c" * 64})
+    steps, calls = _run(tmp_path, "deploy", contract, sealed = sealed)
+    stop = "Verify the gate's manifest" if contract == 1 else "Verify the gate's manifest, contract 2"
+    assert _stopped(steps) == [stop]
+    assert not (tmp_path / "runner-temp" / "tfplan").exists()
+    assert not _terraform(calls, "apply")
+    if contract == 2:
+        # the seal read installed the sealed Terraform and the preflight made its hashes before the verify refused
+        preflight = _first(calls, lambda call: call["kind"] == "release" and call["script"] == "tf_inputs.py")
+        assert _first(calls, lambda call: call["kind"] == "setup") < preflight
+
+
+def test_an_enrolled_deploy_whose_seal_key_fails_the_anchor_stops_after_the_seal_read(tmp_path):
+    # the manifest sealed under a key the anchor does not commit, so the seal read passes and the anchor's hold stops it
+    other = "synthetic-seal-key-the-anchor-does-not-commit"
+    work  = tmp_path / "work" / "environments" / "prod"
+    work.mkdir(parents = True)
+    (work / ".terraform.lock.hcl").write_text("# lock\n", encoding = "utf-8")
+    steps, calls = _run(
+        tmp_path,
+        "deploy",
+        2,
+        enrolled = VECTORS["enrollment"]["switch"],
+        state = _recorded({**BOOT, "environment": "prod"}),
+        anchor = [{**BOOT, "environment": "prod"}],
+        key = other,
+        sealed = _gate_manifest(tmp_path / "work", other),
+    )
+    assert _stopped(steps) == ["Read the anchor from the state's head"]
+    assert "seal-version" in [call["command"] for call in calls if call["kind"] == "helper"]
+    assert not [call for call in _releases(calls) if call["script"] == "tf_inputs.py"]
+
+# ======================================================================================================================
+# A recovery held to the live head (the design's 5.7, Round Table 124)
+# ======================================================================================================================
+
+def test_an_enrolled_recovery_hands_the_preflight_the_live_envelope_and_keeps_each_job_to_its_backend(tmp_path):
+    steps, calls = _run(tmp_path, "recovery", 2, enrolled = ENROLLED_SWITCH, state = _recorded(BOOT), anchor = [BOOT])
+    assert _failed(steps) == []
+    preflight = next(call for call in _releases(calls) if call["script"] == "tf_inputs.py")
+    # the envelope an ordinary run of the same state is handed, byte for byte
+    _, ordinary = _run(
+        tmp_path / "ordinary",
+        "apply",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = _recorded(BOOT),
+        anchor = [BOOT],
+    )
+    assert preflight["env"]["TF_ROTATION_SNAPSHOT"] == next(
+        call for call in _releases(ordinary) if call["script"] == "tf_inputs.py"
+    )["env"]["TF_ROTATION_SNAPSHOT"]
+    reached = [call["conn"] for call in calls if call["kind"] == "terraform"]
+    assert reached == ["live"] * 3 + ["scratch"] * (len(reached) - 3)
+    # no output of the live head's job holds a synthetic secret, and its summary names the live state
+    head = [step for step in steps if step["name"].startswith("head: ")]
+    for step in head:
+        for value in step["outputs"].values():
+            assert LIVE not in value and SCRATCH not in value and SEAL_KEY not in value
+
+
+@pytest.mark.parametrize("held", ["scratch", "seal_key"])
+def test_a_scratch_string_or_seal_key_the_anchor_does_not_commit_is_refused_before_the_scratch_init(tmp_path, held):
+    changed = {"scratch": "postgres://synthetic:other@db.example.invalid:5432/scratch?sslmode=verify-full"}
+    steps, calls = _run(
+        tmp_path,
+        "recovery",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = _recorded(BOOT),
+        anchor = [BOOT],
+        scratch = changed["scratch"] if held == "scratch" else SCRATCH,
+        key = "synthetic-other-seal-key" if held == "seal_key" else SEAL_KEY,
+    )
+    assert _stopped(steps) == ["Hold the scratch backend to the live head, before any connection"]
+    assert [call["conn"] for call in _terraform(calls, "init")] == ["live"]
+
+
+@pytest.mark.parametrize("backup", ["no head", "an older head"])
+def test_a_backup_whose_head_is_not_the_live_one_is_refused_before_its_plan(tmp_path, backup):
+    intent = {**INTENT_ENTRY}
+    older  = {"version": 4, "lineage": "example-lineage", "serial": 6, "outputs": {}} if backup == "no head" else (
+        _recorded(BOOT)
+    )
+    steps, calls = _run(
+        tmp_path,
+        "recovery",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = _recorded(intent),
+        backup = older,
+        anchor = [BOOT, intent],
+    )
+    assert _stopped(steps) == ["Hold the backup's head to the live head, before the plan"]
+    assert not _terraform(calls, "plan")
+
+
+@pytest.mark.parametrize("withheld", ["envelope", "commitments", "attempt"])
+def test_a_withheld_output_is_refused_before_the_scratch_init(tmp_path, withheld):
+    steps, calls = _run(
+        tmp_path,
+        "recovery",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = _recorded(BOOT),
+        anchor = [BOOT],
+        withhold = (withheld,),
+    )
+    assert _stopped(steps) == ["Hold the scratch backend to the live head, before any connection"]
+    assert [call["conn"] for call in _terraform(calls, "init")] == ["live"]
+
+
+def test_a_rerun_of_the_scratch_job_alone_is_refused_its_earlier_live_read(tmp_path):
+    steps, _calls_made = _run(tmp_path, "recovery", 2, state = None, attempt = "2")
+    assert _stopped(steps) == ["Hold the scratch backend to the live head, before any connection"]
+
+
+def test_contract_1_is_refused_in_a_recovery_once_enrolled(tmp_path):
+    steps, calls = _run(tmp_path, "recovery", 1, enrolled = ENROLLED_SWITCH, state = _recorded(BOOT), anchor = [BOOT])
+    assert _stopped(steps) == ["head: Read the anchor from the live state's head, public values alone"]
+    assert not [call for call in _terraform(calls, "init") if call["conn"] == "scratch"]
+
+
+def test_an_enrolled_live_state_with_no_head_is_refused_naming_the_way_on(tmp_path):
+    steps, _calls_made = _run(tmp_path, "recovery", 2, enrolled = ENROLLED_SWITCH, anchor = [BOOT])
+    failed = [step for step in steps if step["outcome"] == "failure"]
+    assert [
+        step["name"] for step in failed
+    ] == ["head: Read the anchor from the live state's head, public values alone"]
+    assert "Restore the live state by hand first" in failed[0]["stdout"]
+
+
+def test_a_switch_that_does_not_bind_the_live_credential_is_refused_before_any_connection(tmp_path):
+    other = ENROLLED_SWITCH[:-1] + ("0" if ENROLLED_SWITCH[-1] != "0" else "1")
+    steps, calls = _run(tmp_path, "recovery", 2, enrolled = other, state = _recorded(BOOT), anchor = [BOOT])
+    assert _stopped(steps) == ["head: Hold the backend to the enrollment switch, before any connection"]
+    assert not _terraform(calls, "init")
