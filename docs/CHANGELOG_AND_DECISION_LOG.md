@@ -6342,6 +6342,10 @@ runs two contracts.
    agree with it at every address holding a write only attribute's version, the address on both sides, its version,
    its `id` and its `target` the same, so a backup from before an ordinary apply that carried a held change, or from
    another rotation, is refused and nothing is grafted onto it. cicd names no address, reading each from the states.
+   The plan asks the `id` and `target` of a held entry alone, and the rule takes them at a rotation's own entries too,
+   since cicd cannot tell the two apart without reading the manifest's private map, by the owner's choice of
+   2026-12-04. A forced push mending a rotation entry's `id` or `target` is refused, the import repair or the
+   recovery taking that case.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
