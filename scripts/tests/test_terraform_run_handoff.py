@@ -376,6 +376,7 @@ def _gate_manifest(work: Path, key: str, **changed: object) -> dict:
         "lock_sha256": hashlib.sha256((work / "environments" / "prod" / ".terraform.lock.hcl").read_bytes()).hexdigest(
         ),
         "secret_hashes": {},
+        "anchor_head": "none",
         "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     fields.update(changed)
@@ -434,7 +435,8 @@ def _run(
     (tmp_path / "anchor.jsonl").write_text(lines, encoding = "utf-8")
     (tmp_path / "jwks.json").write_text(json.dumps({"keys": []}), encoding = "utf-8")
     manifest = tmp_path / "gate-manifest.json"
-    manifest.write_text(json.dumps(sealed if sealed is not None else _gate_manifest(work, key)), encoding = "utf-8")
+    planned  = sealed if sealed is not None else _gate_manifest(work, key, anchor_head = tr.stored_head_digest(stored))
+    manifest.write_text(json.dumps(planned), encoding = "utf-8")
     stubs = _stubs(tmp_path / "stubs")
     env   = posix_env()
     env.update({
@@ -936,3 +938,35 @@ def test_a_head_moved_since_the_runs_read_stops_the_write_before_the_apply(tmp_p
     assert _stopped(steps) == ["Hold the state's head to this run's read, just before the write"]
     assert "moved" in next(step for step in steps if step["outcome"] == "failure")["stdout"]
     assert _terraform(calls, "plan") and not _terraform(calls, "apply")
+
+# ======================================================================================================================
+# A deploy held to the head its gate planned from (Round Table 125, L2 and L14)
+# ======================================================================================================================
+
+@pytest.mark.parametrize("moved", [True, False])
+def test_a_deploy_is_refused_at_its_verify_once_the_head_its_gate_planned_from_moved(tmp_path, moved):
+    # the gate sealed at the bootstrap's head, the state since recording a confirmed intent, refused before the claim
+    boot   = {**BOOT, "environment": "prod"}
+    intent = {**boot, "kind": "intent", "predecessor": tr.entry_digest(boot)}
+    now    = _recorded(intent if moved else boot)
+    work   = tmp_path / "work" / "environments" / "prod"
+    work.mkdir(parents = True)
+    (work / ".terraform.lock.hcl").write_text("# lock\n", encoding = "utf-8")
+    sealed = _gate_manifest(tmp_path / "work", SEAL_KEY, anchor_head = tr.stored_head_digest(_recorded(boot)))
+    steps, calls = _run(
+        tmp_path,
+        "deploy",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = now,
+        anchor = [boot, intent],
+        sealed = sealed,
+    )
+    posts = [call for call in calls if call["kind"] == "gh" and "POST" in call["args"]]
+    if moved:
+        assert _stopped(steps) == ["Verify the gate's manifest, contract 2"]
+        assert "dispatch a new gate" in next(step for step in steps if step["outcome"] == "failure")["stdout"]
+        assert not posts and not _terraform(calls, "apply")
+    else:
+        assert _failed(steps) == []
+        assert _terraform(calls, "apply")

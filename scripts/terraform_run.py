@@ -74,7 +74,7 @@ SCHEMA: re.Pattern[str] = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 SHA256: re.Pattern[str] = re.compile(r"[0-9a-f]{64}")
 
 # the manifest's schema, and how long a gate's plan stays good unless the owner sets another limit
-MANIFEST_SCHEMA:       int = 1
+MANIFEST_SCHEMA:       int = 2
 DEFAULT_MAX_AGE_HOURS: int = 72
 
 # the fields a deploy compares with its own, each equal or the deploy stops
@@ -87,6 +87,7 @@ COMPARED_FIELDS: tuple[str, ...] = (
     "plan_sha256",
     "lock_sha256",
     "secret_hashes",
+    "anchor_head",
 )
 
 # the resource actions a plan of no changes allows, a no-op and a data source's read
@@ -171,10 +172,16 @@ RSA_MIN_BITS:        int             = 2048
 # the DigestInfo of SHA-256, the bytes an RS256 signature's encoding holds before the digest (RFC 8017, 9.2, note 1)
 SHA256_DIGEST_INFO: bytes = bytes.fromhex("3031300d060960864801650304020105000420")
 
-# the cause a deploy names when the gate run's attempt is not the one its plan sealed (the design's 5.7, D-106)
-RERUN_CAUSE: str = (
+# the cause a deploy names when the gate run's attempt is not the one its plan sealed (the design's 5.7, D-106), when
+# the state's recorded head moved since the gate planned, and when the gate's manifest is of an older schema
+RERUN_CAUSE:  str = (
     ", the gate run was rerun after its plan was sealed, and a gate is never rerun, so dispatch a new one"
 )
+HEAD_CAUSE:   str = ", the state's recorded head moved since the gate planned from it, so dispatch a new gate"
+SCHEMA_CAUSE: str = ", a gate sealed before this workflow's change, so dispatch a new gate"
+
+# the cause of each compared field's own finding, every other field's empty
+FIELD_CAUSES: dict[str, str] = {"gate_run_attempt": RERUN_CAUSE, "anchor_head": HEAD_CAUSE}
 
 
 class Refused(ValueError):
@@ -356,7 +363,7 @@ def _schema_findings(fields: dict) -> list[str]:
         The finding when the schema is not this workflow's, else none
     """
     if fields.get("schema") != MANIFEST_SCHEMA:
-        return [f"the manifest's schema is {fields.get('schema')!r}, not {MANIFEST_SCHEMA}"]
+        return [f"the manifest's schema is {fields.get('schema')!r}, not {MANIFEST_SCHEMA}{SCHEMA_CAUSE}"]
     return []
 
 
@@ -409,8 +416,7 @@ def verify(
     found = _schema_findings(fields)
     for name in COMPARED_FIELDS:
         if fields.get(name) != expected.get(name):
-            cause = RERUN_CAUSE if name == "gate_run_attempt" else ""
-            found.append(f"the manifest's {name} is not the deploy's own{cause}")
+            found.append(f"the manifest's {name} is not the deploy's own{FIELD_CAUSES.get(name, '')}")
     created = _parse_time(fields.get("created_at"))
     if created is None:
         found.append("the manifest's created_at is no time")

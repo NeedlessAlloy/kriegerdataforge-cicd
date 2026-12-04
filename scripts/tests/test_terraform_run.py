@@ -155,7 +155,7 @@ class TestNoChanges:
 
 def _fields(**overrides) -> dict:
     fields = {
-        "schema": 1,
+        "schema": tr.MANIFEST_SCHEMA,
         "gate_run_id": "9",
         "gate_run_attempt": "1",
         "environment": "prod",
@@ -165,6 +165,7 @@ def _fields(**overrides) -> dict:
         "terraform_version": "1.17.1",
         "lock_sha256": "b" * 64,
         "secret_hashes": {"module.a.secret[\"X\"]": "c" * 64},
+        "anchor_head": "none",
         "created_at": "2026-11-11T08:00:00Z",
     }
     fields.update(overrides)
@@ -216,6 +217,7 @@ class TestSeal:
         ("plan_sha256", "e" * 64),
         ("lock_sha256", "e" * 64),
         ("secret_hashes", {"module.a.secret[\"X\"]": "e" * 64}),
+        ("anchor_head", "a" * 64),
     ])
     def test_each_field_must_equal_the_deploys_own(self, field, value):
         found = tr.verify(tr.seal(_fields(), KEY), KEY, _expected(**{field: value}), NOW, floor = "1.17.0")
@@ -258,12 +260,38 @@ class TestSeal:
 
 
     def test_a_manifest_of_another_schema_is_refused(self):
-        manifest = tr.seal(_fields(schema = 2), KEY)
+        manifest = tr.seal(_fields(schema = tr.MANIFEST_SCHEMA + 1), KEY)
         assert tr.verify(manifest, KEY, _expected(), NOW, floor = "1.17.0")
 
 
     def test_a_manifest_missing_its_seal_is_refused(self):
         assert tr.verify({"fields": _fields()}, KEY, _expected(), NOW, floor = "1.17.0")
+
+
+    @pytest.mark.parametrize("sealed, own", [("a" * 64, "b" * 64), ("a" * 64, "none"), ("none", "b" * 64)])
+    def test_a_head_moved_since_the_gate_names_a_new_gate(self, sealed, own):
+        # the gate's planned from head held to the deploy's own read, refused before the claim (Round Table 125)
+        found = tr.verify(
+            tr.seal(_fields(anchor_head = sealed), KEY),
+            KEY,
+            _expected(anchor_head = own),
+            NOW,
+            floor = "1.17.0",
+        )
+        assert found == ["the manifest's anchor_head is not the deploy's own" + tr.HEAD_CAUSE]
+
+
+    @pytest.mark.parametrize("check", ["verify", "seal"])
+    def test_a_gate_sealed_before_the_change_is_refused_naming_a_new_gate(self, check):
+        # a manifest of the older schema and no anchor_head, a gate in flight at the merge
+        old    = {key: value for key, value in _fields(schema = 1).items() if key != "anchor_head"}
+        sealed = tr.seal(old, KEY)
+        found  = (
+            tr.verify(sealed, KEY, _expected(), NOW, floor = "1.17.0") if check == "verify"
+            else tr.seal_findings(sealed, KEY, floor = "1.17.0")
+        )
+        assert found and found[0].endswith(tr.SCHEMA_CAUSE)
+        assert check == "seal" or any("anchor_head" in line for line in found)
 
 
     def test_the_version_verified_is_returned_for_the_install(self):
@@ -293,7 +321,7 @@ class TestSeal:
         ({"terraform_version": "1.16.9"}, "floor"),
         ({"terraform_version": "1.17.1; curl"}, "X.Y.Z"),
         ({"terraform_version": ""}, "X.Y.Z"),
-        ({"schema": 2}, "schema"),
+        ({"schema": tr.MANIFEST_SCHEMA + 1}, "schema"),
     ])
     def test_the_seals_read_refuses_a_version_below_the_floor_or_another_schema(self, fields, word):
         found = tr.seal_findings(tr.seal(_fields(**fields), KEY), KEY, floor = "1.17.0")

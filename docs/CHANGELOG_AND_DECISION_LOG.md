@@ -6284,7 +6284,14 @@ runs two contracts.
    download so only the claim stands between its verify and the apply, and repair's before its import, and a
    repair's push requires its candidate to carry the live head. Each contract's frozen view gains those two state
    pulls, no script argument, release file, root name or exit handling changed (the design's 5.6, 5.7 and 5.9). The
-   reservation record and a deploy's binding to its gate's head follow in this pull request.
+   reservation record follows in this pull request.
+8. **A deploy held to the head its gate planned from.** The gate seals the digest of the state's recorded
+   `rotation_anchor_head` its plan read, or `none`, as a compared field, the manifest's schema raised to 2, and each of
+   the three verifies, alike word for word, compares it with its own read, `none` where no state is read yet, so a
+   deploy after a moved head is refused at its verify before its claim, naming a new gate, and an older manifest is
+   refused the same way. A gate in flight at the merge needs a fresh one. Only the head is sealed, an intent appended
+   and not checkpointed holding nothing back once its reservation lapses (the design's 5.6), the owner's choice of
+   2026-12-04 after Round Table 125, against sealing the newest trusted entry after the head.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its

@@ -929,9 +929,13 @@ jobs:
           set -euo pipefail
           plan_sha="$(sha256sum "$RUNNER_TEMP/gate/tfplan" | cut -d' ' -f1)"
           lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
-          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" <<'PY'
+          head=none
+          if [ -f "$RUNNER_TEMP/before.json" ]; then
+            head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/before.json")"
+          fi
+          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" "$head" <<'PY'
           import json, os, sys
-          out, plan_sha, lock_sha = sys.argv[1:4]
+          out, plan_sha, lock_sha, head = sys.argv[1:5]
           with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
               hashes = json.load(fh)
           expected = {
@@ -943,6 +947,7 @@ jobs:
               "plan_sha256": plan_sha,
               "lock_sha256": lock_sha,
               "secret_hashes": hashes,
+              "anchor_head": head,
           }
           with open(out, "w", encoding = "utf-8") as fh:
               json.dump(expected, fh)
@@ -1135,9 +1140,13 @@ jobs:
           set -euo pipefail
           plan_sha="$(sha256sum "$RUNNER_TEMP/gate/tfplan" | cut -d' ' -f1)"
           lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
-          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" <<'PY'
+          head=none
+          if [ -f "$RUNNER_TEMP/before.json" ]; then
+            head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/before.json")"
+          fi
+          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" "$head" <<'PY'
           import json, os, sys
-          out, plan_sha, lock_sha = sys.argv[1:4]
+          out, plan_sha, lock_sha, head = sys.argv[1:5]
           with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
               hashes = json.load(fh)
           expected = {
@@ -1149,6 +1158,7 @@ jobs:
               "plan_sha256": plan_sha,
               "lock_sha256": lock_sha,
               "secret_hashes": hashes,
+              "anchor_head": head,
           }
           with open(out, "w", encoding = "utf-8") as fh:
               json.dump(expected, fh)
@@ -1366,8 +1376,15 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
           IDENTITY: ${{ steps.identity.outputs.identity }}
           PLAN_SHA: ${{ steps.digest.outputs.plan_sha256 }}
+          ANCHOR_HEAD: ${{ steps.anchor.outputs.head }}
         run: |
           set -euo pipefail
+          # the head the plan was made from, the anchor step's read of the state, so a deploy after a moved head is
+          # refused at its verify before its claim (Round Table 125, L2)
+          if [ -z "$ANCHOR_HEAD" ]; then
+            echo "::error::the head this run read is missing, nothing is sealed"
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/sealed"
           lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
           python3 - "$RUNNER_TEMP/fields.json" "$lock_sha" <<'PY'
@@ -1377,7 +1394,7 @@ jobs:
           with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
               hashes = json.load(fh)
           fields = {
-              "schema": 1,
+              "schema": 2,
               "gate_run_id": os.environ["GITHUB_RUN_ID"],
               "gate_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "environment": os.environ["TARGET"],
@@ -1387,6 +1404,7 @@ jobs:
               "terraform_version": os.environ["TF_VERSION"],
               "lock_sha256": lock_sha,
               "secret_hashes": hashes,
+              "anchor_head": os.environ["ANCHOR_HEAD"],
               "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
           }
           with open(out, "w", encoding = "utf-8") as fh:
@@ -1451,9 +1469,13 @@ jobs:
           set -euo pipefail
           plan_sha="$(sha256sum "$RUNNER_TEMP/gate/tfplan" | cut -d' ' -f1)"
           lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
-          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" <<'PY'
+          head=none
+          if [ -f "$RUNNER_TEMP/before.json" ]; then
+            head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/before.json")"
+          fi
+          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" "$head" <<'PY'
           import json, os, sys
-          out, plan_sha, lock_sha = sys.argv[1:4]
+          out, plan_sha, lock_sha, head = sys.argv[1:5]
           with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
               hashes = json.load(fh)
           expected = {
@@ -1465,6 +1487,7 @@ jobs:
               "plan_sha256": plan_sha,
               "lock_sha256": lock_sha,
               "secret_hashes": hashes,
+              "anchor_head": head,
           }
           with open(out, "w", encoding = "utf-8") as fh:
               json.dump(expected, fh)

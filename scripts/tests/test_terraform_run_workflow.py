@@ -1925,6 +1925,17 @@ class TestTheWritersHead:
         assert _index(steps, name) + 1 == _index(steps, before)
 
 
+    def test_the_gate_seals_the_head_it_read_under_the_helpers_schema(self, flow):
+        # the seal's literal schema moved with the helper's, and its head the anchor step's read (Round Table 125, L2)
+        steps = _steps(flow, "run")
+        seal  = steps[_index(steps, "Seal the gate's manifest")]
+        assert seal["env"]["ANCHOR_HEAD"] == "${{ steps.anchor.outputs.head }}"
+        assert f'"schema": {tr.MANIFEST_SCHEMA},' in seal["run"]
+        assert '"anchor_head": os.environ["ANCHOR_HEAD"],' in seal["run"]
+        for name in VERIFY_NAMES:
+            assert '"anchor_head": head,' in steps[_index(steps, name)]["run"]
+
+
     def test_a_repair_push_holds_its_candidate_to_the_live_head_before_the_push(self, flow):
         lines = _shell_lines(_steps(flow, "run")[_index(_steps(flow, "run"), "Repair, push the candidate")]["run"])
         bind  = next(i for i, line in enumerate(lines) if "bind-push" in line)
