@@ -27,6 +27,11 @@ its floor held by `at-least` here.
   contract    The run contract the release declares in manifest/run_contract.json, read from its checkout before any
               of its scripts runs, refused by name when missing, malformed or not one this workflow supports, nothing
               taken from it but its number (design 5.6, Round Table 92, L12, D-106).
+  enrollment  The live backend credential held to a set enrollment switch's binding before any connection, and an
+              enrolled environment's anchor held to some entry (the terraform rotation's design, 5.7, D-117).
+  anchor      The anchor's check once the state is read, each entry's attestation, GitHub's token, checked by its
+              signature and claims, the chain taken forward from the state's head, the scratch connection and the
+              seal key held to the newest trusted entry, and the snapshot a contract 2 preflight is handed (D-117).
 
 Prints names, addresses and digests alone, never a secret. Exit 0 when the check passes, 1 when it finds anything,
 2 on a refusal, an input it will not read.
@@ -38,6 +43,8 @@ from __future__ import annotations
 
 # standard imports
 import argparse
+import base64
+import functools
 import hashlib
 import hmac
 import json
@@ -46,6 +53,7 @@ import re
 import stat
 import sys
 import urllib.parse
+from collections.abc import Callable
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -118,6 +126,40 @@ FINGERPRINT_PREFIX:  bytes           = b"kdf-session-secret"
 FINGERPRINT_LENGTH:  int             = 16
 SETTER_PREFIX:       str             = "kdf-set-v1"
 ENTRY_UNSIGNED_SKIP: str             = "attestation"
+
+# the anchor (the design's 5.7 and 6), deployment records in the caller's repository under an environment of this
+# prefix, each entry in its payload under one key, the kinds an entry is, the two slots, and the root output in which
+# every apply records the head, each entry's fields the reader takes frozen in rotation_vectors.json (D-117)
+ANCHOR_ENV_PREFIX: str             = "rotation-anchor-"
+ANCHOR_PAYLOAD:    str             = "rotation_anchor_entry"
+ANCHOR_OUTPUT:     str             = "rotation_anchor_head"
+ENTRY_KINDS:       tuple[str, ...] = ("bootstrap", "intent", "completion", "named-inputs", "recovery", "retirement")
+SLOT_NAMES:        tuple[str, ...] = ("A", "B")
+HELD_NAMES:        tuple[str, ...] = ("scratch", "seal_key")
+
+# an input's or a secret's name in an entry, and base64url as a signed token writes it, without padding
+ENTRY_NAME: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+B64URL:     re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]*")
+
+# the enrollment switch's text, its version, a salt and the sha256 of the salt's 64 hex characters followed by the
+# live backend credential's exact bytes, the slot commitment's form, frozen for the bootstrap and terraform's setter
+ENROLLMENT_V: str             = "v1"
+ENROLLMENT:   re.Pattern[str] = re.compile(r"v1:([0-9a-f]{64}):([0-9a-f]{64})")
+
+# an entry's attestation, GitHub's OIDC token for the anchor job of cicd's terraform-rotate.yml on main as the caller's
+# rotate.yml on main calls it, its audience the entry's digest, its signature checked against a key GitHub publishes,
+# and exp and nbf deliberately never read (the design's 5.7, step 1's probes G4 and L1)
+OIDC_ISSUER:         str             = "https://token.actions.githubusercontent.com"
+ANCHOR_WORKFLOW:     str             = ".github/workflows/rotate.yml@refs/heads/main"
+ANCHOR_JOB_WORKFLOW: str             = (
+    "NeedlessAlloy/kriegerdataforge-cicd/.github/workflows/terraform-rotate.yml@refs/heads/main"
+)
+ANCHOR_REF:          str             = "refs/heads/main"
+ANCHOR_EVENTS:       tuple[str, ...] = ("schedule", "workflow_dispatch")
+RSA_MIN_BITS:        int             = 2048
+
+# the DigestInfo of SHA-256, the bytes an RS256 signature's encoding holds before the digest (RFC 8017, 9.2, note 1)
+SHA256_DIGEST_INFO: bytes = bytes.fromhex("3031300d060960864801650304020105000420")
 
 # the cause a deploy names when the gate run's attempt is not the one its plan sealed (the design's 5.7, D-106)
 RERUN_CAUSE: str = (
@@ -1025,6 +1067,693 @@ def held_versions(versions: dict) -> str:
     return canonical(versions).decode("ascii")
 
 # ======================================================================================================================
+# The anchor's check (the terraform rotation's design, 5.7)
+# ======================================================================================================================
+
+def enrollment_binding(salt: str, credential: bytes) -> str:
+    """
+    The enrollment switch's text for a backend credential, the form the bootstrap prints and terraform's setter
+    writes, its version, the salt and the credential's commitment under it, colon separated.
+
+    Args:
+        salt: A fresh salt, 64 lower case hex digits
+        credential: The live backend credential's exact bytes
+
+    Returns:
+        The switch's text
+
+    Raises:
+        Refused: When the salt is not 64 lower case hex digits
+    """
+    return f"{ENROLLMENT_V}:{_hex64(salt, 'salt')}:{slot_commitment(salt, credential)}"
+
+
+def enrollment_findings(switch: str, credential: bytes) -> list[str]:
+    """
+    Whether the live backend credential is the one a set enrollment switch binds, checked before any connection, so a
+    substituted backend, one serving a copy of the real state among them, is refused before it is read.
+
+    Args:
+        switch: The enrollment switch as the job naming no environment read it, set
+        credential: The live backend credential's exact bytes
+
+    Returns:
+        Each finding, none when the credential is the one bound
+
+    Raises:
+        Refused: When the switch is set but holds no binding
+    """
+    match = ENROLLMENT.fullmatch(switch)
+    if match is None:
+        raise Refused(f"the enrollment switch is set but holds no binding, {ENROLLMENT_V}, a salt and a commitment")
+    if not credential:
+        return ["the live backend credential is empty"]
+    salt, commitment = match.groups()
+    if not hmac.compare_digest(slot_commitment(salt, credential), commitment):
+        return ["the live backend credential is not the one the enrollment switch binds, so no connection is made"]
+    return []
+
+
+def _b64url(text: object, what: str) -> bytes:
+    """
+    Bytes written in base64url without padding, as a signed token and a published key write them, any other letter
+    refused rather than passed over.
+
+    Args:
+        text: The text
+        what: Its name in a refusal
+
+    Returns:
+        The bytes
+
+    Raises:
+        Refused: When the text is no base64url
+    """
+    if not isinstance(text, str) or not B64URL.fullmatch(text) or len(text) % 4 == 1:
+        raise Refused(f"the {what} is not base64url")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _token_part(text: str, what: str) -> dict:
+    """
+    One of a signed token's JSON parts, its header or its claims, an object whose every key comes once.
+
+    Args:
+        text: The part as the token writes it
+        what: Its name in a refusal
+
+    Returns:
+        The object
+
+    Raises:
+        Refused: When the part is no base64url, no JSON object, or holds a key twice or no JSON number
+    """
+    data = _b64url(text, what)
+    try:
+        part = json.loads(data.decode("utf-8"), object_pairs_hook = _unique_members, parse_constant = _no_constant)
+    except Refused as exc:
+        raise Refused(f"the {what} {exc}") from None
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        # a part nested past the reader's depth is no token, never an error that ends the whole read
+        raise Refused(f"the {what} is no JSON this reader takes") from None
+    if not isinstance(part, dict):
+        raise Refused(f"the {what} is no JSON object")
+    return part
+
+
+def jwks_keys(document: object) -> dict[str, tuple[int, int]]:
+    """
+    The signing keys GitHub publishes, each RSA key for RS256 signatures of at least 2048 bits by its key id, any
+    other key passed over.
+
+    Args:
+        document: The published key set as read
+
+    Returns:
+        Each key id's modulus and exponent
+
+    Raises:
+        Refused: When there is no list of keys, a key is malformed, a usable key id comes twice, or none is usable
+    """
+    listed = document.get("keys") if isinstance(document, dict) else None
+    if not isinstance(listed, list):
+        raise Refused("the published keys hold no list of keys")
+    found: dict[str, tuple[int, int]] = {}
+    for key in listed:
+        if not isinstance(key, dict) or key.get("kty") != "RSA":
+            continue
+        if key.get("use", "sig") != "sig" or key.get("alg", "RS256") != "RS256":
+            continue
+        kid = key.get("kid")
+        if not isinstance(kid, str) or not kid:
+            continue
+        modulus  = int.from_bytes(_b64url(key.get("n"), "published key's modulus"), "big")
+        exponent = int.from_bytes(_b64url(key.get("e"), "published key's exponent"), "big")
+        if modulus.bit_length() < RSA_MIN_BITS or modulus % 2 == 0 or exponent < 3 or exponent % 2 == 0:
+            continue
+        if kid in found:
+            raise Refused(f"the published keys name the key {kid} twice")
+        found[kid] = (modulus, exponent)
+    if not found:
+        raise Refused("the published keys hold no RSA key for RS256 signatures")
+    return found
+
+
+def rs256_verifies(signed: bytes, signature: bytes, modulus: int, exponent: int) -> bool:
+    """
+    Whether an RS256 signature verifies, RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017, 8.2.2). The encoding the signed
+    bytes must have is built whole and compared with the signature's in constant time, so nothing in the signature is
+    parsed and no lenient parse can be forged.
+
+    Args:
+        signed: The bytes signed, a token's header and claims as it writes them
+        signature: The signature's bytes
+        modulus: The key's modulus
+        exponent: The key's public exponent
+
+    Returns:
+        Whether it verifies
+    """
+    size = (modulus.bit_length() + 7) // 8
+    info = SHA256_DIGEST_INFO + hashlib.sha256(signed).digest()
+    if len(signature) != size or size < len(info) + 11:
+        return False
+    value = int.from_bytes(signature, "big")
+    if value >= modulus:
+        return False
+    encoded  = pow(value, exponent, modulus).to_bytes(size, "big")
+    expected = b"\x00\x01" + b"\xff" * (size - len(info) - 3) + b"\x00" + info
+    return hmac.compare_digest(encoded, expected)
+
+
+def attestation_findings(token: object, digest: str, keys: dict[str, tuple[int, int]], repository: str) -> list[str]:
+    """
+    Whether an entry's attestation is GitHub's token for that entry, made for the anchor job of cicd's
+    terraform-rotate.yml on main as the caller's rotate.yml on main called it, on a schedule or a dispatch, its
+    audience the entry's digest. The signature is checked first, against the key the token names among those GitHub
+    publishes, then every named claim. exp and nbf are never read, since the audience binds the token to one digest and
+    an expired one grants nothing (the design's 5.7).
+
+    Args:
+        token: The entry's attestation
+        digest: The entry's digest, the audience it must name
+        keys: GitHub's published signing keys
+        repository: The caller's repository, owner and name, the terraform repo
+
+    Returns:
+        Each finding, none when the attestation is the entry's
+    """
+    if not isinstance(token, str):
+        return ["the entry carries no attestation"]
+    parts = token.split(".")
+    if len(parts) != 3:
+        return ["the attestation is no signed token"]
+    try:
+        header    = _token_part(parts[0], "attestation's header")
+        claims    = _token_part(parts[1], "attestation's claims")
+        signature = _b64url(parts[2], "attestation's signature")
+    except Refused as exc:
+        return [str(exc)]
+    if header.get("alg") != "RS256" or "crit" in header:
+        return ["the attestation is not signed RS256 alone"]
+    kid = header.get("kid")
+    if not isinstance(kid, str) or kid not in keys:
+        return ["the attestation names no key GitHub publishes"]
+    if not rs256_verifies(f"{parts[0]}.{parts[1]}".encode("ascii"), signature, *keys[kid]):
+        return ["the attestation's signature does not verify"]
+    expected = {
+        "iss": OIDC_ISSUER,
+        "aud": digest,
+        "repository": repository,
+        "workflow_ref": f"{repository}/{ANCHOR_WORKFLOW}",
+        "job_workflow_ref": ANCHOR_JOB_WORKFLOW,
+        "ref": ANCHOR_REF,
+    }
+    found    = [
+        f"the attestation's {name} is not the one expected"
+        for name, want in expected.items()
+        if claims.get(name) != want
+    ]
+    if claims.get("event_name") not in ANCHOR_EVENTS:
+        found.append("the attestation's event_name is not schedule or workflow_dispatch")
+    return found
+
+
+def anchor_records(path: str) -> list:
+    """
+    The anchor's listed records, one JSON object a line. A line that is no JSON object, or is nested past the reader's
+    depth, is passed over rather than refused, since a record proves nothing and any workflow of the caller's
+    repository may write one, so no record can end the read.
+
+    Args:
+        path: The file
+
+    Returns:
+        The objects
+
+    Raises:
+        Refused: When the file cannot be read
+    """
+    try:
+        lines = Path(path).read_text(encoding = "utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Refused(f"{path} cannot be read, {exc.__class__.__name__}") from None
+    records: list = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
+def carries_token(entry: dict) -> bool:
+    """
+    Whether an entry carries an attestation shaped as a signed token, three dot separated parts, the one case that
+    needs GitHub's published keys read.
+
+    Args:
+        entry: The entry
+
+    Returns:
+        Whether it does
+    """
+    token = entry.get(ENTRY_UNSIGNED_SKIP)
+    return isinstance(token, str) and token.count(".") == 2
+
+
+def anchor_entries(records: list) -> list[dict]:
+    """
+    The entries an anchor's listed records hold, each as its writer stored it, a record holding none passed over,
+    since a record proves nothing of its writer and only an entry's attestation or its chain to the state's head does.
+
+    Args:
+        records: The records, each with its entry under "entry"
+
+    Returns:
+        The entries
+    """
+    return [record["entry"] for record in records if isinstance(record, dict) and isinstance(record.get("entry"), dict)]
+
+
+def anchor_output(state: dict) -> dict | None:
+    """
+    The root output in which every apply records the anchor's head, its applied and head entries whole and pending,
+    None when the state records none.
+
+    Args:
+        state: A pulled state
+
+    Returns:
+        The output's value, or None
+
+    Raises:
+        Refused: When the output is not applied and head, each an object, and pending alone
+    """
+    outputs = state.get("outputs")
+    output  = outputs.get(ANCHOR_OUTPUT) if isinstance(outputs, dict) else None
+    if output is None:
+        return None
+    if not isinstance(output, dict):
+        raise Refused(f"the state's {ANCHOR_OUTPUT} is malformed")
+    value = output.get("value")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"applied", "head", "pending"}:
+        raise Refused(f"the state's {ANCHOR_OUTPUT} is not applied, head and pending alone")
+    if value["pending"] is not True and value["pending"] is not False:
+        raise Refused(f"the state's {ANCHOR_OUTPUT} pending is not true or false")
+    for name in ("applied", "head"):
+        if not isinstance(value[name], dict):
+            raise Refused(f"the state's {ANCHOR_OUTPUT} {name} is no entry")
+    return value
+
+
+def _anchor_index(
+    entries: list[dict],
+    verifies: Callable[[dict, str], bool],
+) -> tuple[dict[str, dict], set[str], dict[str | None, list[str]]]:
+    """
+    Every distinct entry by its digest, those whose attestation verifies, and each digest's followers, the entries
+    naming it their predecessor. A replayed entry is kept once and verified when any copy's attestation verifies, and
+    an entry with no digest or a predecessor that is no digest links nowhere.
+
+    Args:
+        entries: The anchor's entries
+        verifies: Whether an entry's attestation verifies, given the entry and its digest
+
+    Returns:
+        The entries without their attestations by digest, the verified digests, and each digest's followers
+    """
+    unsigned:  dict[str, dict]             = {}
+    verified:  set[str]                    = set()
+    followers: dict[str | None, list[str]] = {}
+    for entry in entries:
+        try:
+            digest = entry_digest(entry)
+        except (Refused, TypeError, ValueError, RecursionError):
+            continue
+        if verifies(entry, digest):
+            verified.add(digest)
+        if digest in unsigned:
+            continue
+        unsigned[digest] = {key: value for key, value in entry.items() if key != ENTRY_UNSIGNED_SKIP}
+        predecessor = entry.get("predecessor")
+        if predecessor is None or isinstance(predecessor, str):
+            followers.setdefault(predecessor, []).append(digest)
+    return unsigned, verified, followers
+
+
+def _trusted_path(
+    start: str | None,
+    verified: set[str],
+    followers: dict[str | None, list[str]],
+) -> tuple[list[str], int]:
+    """
+    The chain the reader takes forward from the state's head, or from the anchor's beginning when there is none. An
+    entry is authenticated when its attestation verifies or one that follows it is authenticated, since a verified
+    entry's digest covers its predecessor's. The far end of the authenticated chain is the newest trusted entry, its
+    attestation verifying, and anything after it is set aside as a redo. Two authenticated entries following one are a
+    fork, which rotate.yml under its lock never makes, the design's fork of two verified entries read with the
+    entries each one authenticates.
+
+    Args:
+        start: The state's head's digest, or None for the anchor's beginning
+        verified: The digests whose attestation verifies
+        followers: Each digest's followers
+
+    Returns:
+        The chain's digests after start in order, and how many entries after start are set aside
+
+    Raises:
+        Refused: On a fork
+    """
+    reached: list[str] = []
+    seen:    set[str]  = set() if start is None else {start}
+    stack = list(followers.get(start, []))
+    while stack:
+        digest = stack.pop()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        reached.append(digest)
+        stack.extend(followers.get(digest, []))
+    # each entry names one predecessor, so its followers are reached after it and taken first here
+    authenticated: set[str] = set()
+    for digest in reversed(reached):
+        if digest in verified or any(follower in authenticated for follower in followers.get(digest, [])):
+            authenticated.add(digest)
+    path: list[str] = []
+    node = start
+    while True:
+        after = [digest for digest in followers.get(node, []) if digest in authenticated and digest not in path]
+        if len(after) > 1:
+            raise Refused("the anchor forks, two authenticated entries follow one, which rotate.yml never makes")
+        if not after:
+            return path, len(reached) - len(path)
+        node = after[0]
+        path.append(node)
+
+
+def _checked_entry(entry: dict, environment: str, what: str) -> dict:
+    """
+    An entry the reader takes, held to its frozen first fields, version 1, the run's environment, a kind an entry is,
+    and a predecessor that is null for a bootstrap alone and a digest for every other kind.
+
+    Args:
+        entry: The entry without its attestation
+        environment: The run's environment
+        what: Its name in a refusal
+
+    Returns:
+        The entry
+
+    Raises:
+        Refused: When a field is not as frozen
+    """
+    if type(entry.get("v")) is not int or entry["v"] != ROTATION_V:
+        raise Refused(f"the {what} is not version {ROTATION_V}")
+    if entry.get("environment") != environment:
+        raise Refused(f"the {what} names another environment than {environment}")
+    kind = entry.get("kind")
+    if not isinstance(kind, str) or kind not in ENTRY_KINDS:
+        raise Refused(f"the {what} is of no kind an entry is")
+    predecessor = entry.get("predecessor")
+    if (predecessor is None) != (kind == "bootstrap"):
+        raise Refused(f"the {what} is a {kind} whose predecessor is " + ("missing" if predecessor is None else "set"))
+    if predecessor is not None:
+        _hex64(predecessor, f"{what}'s predecessor")
+    return entry
+
+
+def _commitment(value: object, what: str) -> dict:
+    """
+    A salt and a commitment alone, each 64 lower case hex digits.
+
+    Args:
+        value: The object
+        what: Its name in a refusal
+
+    Returns:
+        The object
+
+    Raises:
+        Refused: When it is anything else
+    """
+    if not isinstance(value, dict) or set(value) != {"salt", "commitment"}:
+        raise Refused(f"the {what} is not a salt and a commitment alone")
+    _hex64(value["salt"], f"{what}'s salt")
+    _hex64(value["commitment"], f"{what}'s commitment")
+    return value
+
+
+def _named(value: object, what: str) -> dict:
+    """
+    An object keyed by inputs' or secrets' names.
+
+    Args:
+        value: The object
+        what: Its name in a refusal
+
+    Returns:
+        The object
+
+    Raises:
+        Refused: When it is no object or a key is no name
+    """
+    if not isinstance(value, dict):
+        raise Refused(f"the {what} is no JSON object")
+    if not all(ENTRY_NAME.fullmatch(name) for name in value):
+        raise Refused(f"the {what} holds a key that is no input's name")
+    return value
+
+
+def _pointer(value: object, what: str) -> dict:
+    """
+    A pointer, each secret's active slot, the slot it also accepts or none, and its phase, the envelope's resources.
+
+    Args:
+        value: The pointer
+        what: Its name in a refusal
+
+    Returns:
+        The pointer
+
+    Raises:
+        Refused: When it is not as frozen
+    """
+    for name, held in _named(value, what).items():
+        if not isinstance(held, dict) or set(held) != {"active", "accepted", "phase"}:
+            raise Refused(f"the {what} at {name} is not active, accepted and phase alone")
+        if held["active"] not in SLOT_NAMES or (held["accepted"] is not None and held["accepted"] not in SLOT_NAMES):
+            raise Refused(f"the {what} at {name} names a slot that is not A or B")
+        if held["accepted"] == held["active"]:
+            raise Refused(f"the {what} at {name} accepts its active slot")
+        if type(held["phase"]) is not int or held["phase"] < 0:
+            raise Refused(f"the {what} at {name} holds no whole number phase")
+    return value
+
+
+def _slots(value: object, what: str) -> dict:
+    """
+    Each secret's slots, A or B, each a salt and a commitment.
+
+    Args:
+        value: The slots
+        what: Its name in a refusal
+
+    Returns:
+        The slots
+
+    Raises:
+        Refused: When they are not as frozen
+    """
+    for name, held in _named(value, what).items():
+        if not isinstance(held, dict) or not held or not all(slot in SLOT_NAMES for slot in held):
+            raise Refused(f"the {what} at {name} holds no slot A or B alone")
+        for slot, committed in held.items():
+            _commitment(committed, f"{what} at {name} slot {slot}")
+    return value
+
+
+def _inputs(value: object, what: str) -> dict:
+    """
+    Every other root input by its name, absent, or present with its keyed hash.
+
+    Args:
+        value: The inputs
+        what: Its name in a refusal
+
+    Returns:
+        The inputs
+
+    Raises:
+        Refused: When they are not as frozen
+    """
+    for name, held in _named(value, what).items():
+        if isinstance(held, dict) and set(held) == {"present"} and held["present"] is False:
+            continue
+        if not isinstance(held, dict) or set(held) != {"present", "hash"} or held["present"] is not True:
+            raise Refused(f"the {what} at {name} is neither absent nor present with its keyed hash")
+        _hex64(held["hash"], f"{what} at {name}'s hash")
+    return value
+
+
+def held_findings(entry: dict, held: dict[str, bytes]) -> list[str]:
+    """
+    Repair's scratch connection and the seal key held to the newest trusted entry's commitments, before any plan or
+    write (the design's 5.7).
+
+    Args:
+        entry: The newest trusted entry
+        held: The scratch connection's and the seal key's exact bytes, by "scratch" and "seal_key"
+
+    Returns:
+        Each finding, none when both are the ones committed
+
+    Raises:
+        Refused: When the entry commits either malformed or not at all
+    """
+    found: list[str] = []
+    for name in HELD_NAMES:
+        committed = _commitment(entry.get(name), f"newest trusted entry's {name}")
+        value     = held.get(name) or b""
+        if not value:
+            found.append(f"the {name} is not given, so it cannot be held to the anchor")
+        elif not hmac.compare_digest(slot_commitment(committed["salt"], value), committed["commitment"]):
+            found.append(f"the {name} is not the one the newest trusted entry commits")
+    return found
+
+
+def anchor_snapshot(
+    environment: str,
+    enrolled: bool,
+    contract: int,
+    state: dict,
+    entries: list[dict],
+    verifies: Callable[[dict, str], bool],
+    held: dict[str, bytes],
+) -> tuple[str | None, str, list[str]]:
+    """
+    The anchor's check once the run has connected and read its state (the design's 5.7 and 5.15). A release declaring
+    contract 1 runs only while neither the switch, the state nor an attested entry shows a generation. For contract 2,
+    not enrolled, the anchor is read for first use, an empty anchor and no head, and for the bootstrap's recording
+    apply, a bootstrap its newest trusted entry and no head, and is ignored after the way out, a head naming the
+    retiring entry, any other case refused. Enrolled, the state must name a head, the anchor must reach it, and the
+    chain after it gives the newest trusted entry, to which the scratch connection and the seal key are held. The
+    envelope then names the stored output unchanged, applied's pointer and the newest trusted entry's slots and
+    inputs, an ordinary run's (the rotate mode's own envelopes are its own).
+
+    Args:
+        environment: The run's environment
+        enrolled: Whether the enrollment check found the environment enrolled, the live credential bound
+        contract: The run contract the release declares
+        state: The pulled state
+        entries: The anchor's entries
+        verifies: Whether an entry's attestation verifies, given the entry and its digest
+        held: The scratch connection's and the seal key's exact bytes
+
+    Returns:
+        The envelope's text, None for contract 1, one line saying what was read, and each finding
+
+    Raises:
+        Refused: On a case the design refuses, or an entry or output not as frozen
+    """
+    if environment not in ROTATION_ENVS:
+        raise Refused(f"the environment {environment!r} is not one a run names")
+    if contract not in (1, 2):
+        raise Refused(f"the run contract {contract} is none the anchor's check reads")
+    stored = anchor_output(state)
+    if contract == 1:
+        if enrolled or stored is not None or _anchor_index(entries, verifies)[1]:
+            raise Refused("the release declares run contract 1 and the anchor shows a generation, so contract 2 runs")
+        return None, "no generation in the switch, the state or the anchor, so contract 1 runs as before", []
+    try:
+        if not enrolled and stored is not None and stored["head"].get("kind") == "retirement":
+            account = "the state's head is the retiring entry and the switch cleared, the anchor read no more"
+            return snapshot_envelope(environment, False, stored), account, []
+        unsigned, verified, followers = _anchor_index(entries, verifies)
+        if stored is None:
+            return _unrecorded(environment, enrolled, unsigned, verified, followers, held)
+        head_digest = entry_digest(stored["head"])
+    except TypeError:
+        raise Refused(f"the state's {ANCHOR_OUTPUT} holds a number that is no whole number") from None
+    _checked_entry(stored["head"], environment, "state's head")
+    if not enrolled:
+        raise Refused("the state records a head and the environment is not enrolled, set its enrollment switch")
+    if head_digest not in unsigned:
+        raise Refused("the anchor ends before the state's head, shortened or deleted, so the owner's recovery decides")
+    path, aside = _trusted_path(head_digest, verified, followers)
+    for digest in path:
+        _checked_entry(unsigned[digest], environment, "entry after the state's head")
+    newest  = path[-1] if path else head_digest
+    trusted = unsigned[newest] if path else stored["head"]
+    found   = held_findings(trusted, held)
+    try:
+        envelope = snapshot_envelope(
+            environment,
+            True,
+            stored,
+            resources = _pointer(stored["applied"].get("resources"), "applied entry's pointer"),
+            slots = _slots(trusted.get("slots"), "newest trusted entry's slots"),
+            inputs = _inputs(trusted.get("inputs"), "newest trusted entry's inputs"),
+        )
+    except TypeError:
+        raise Refused(f"the state's {ANCHOR_OUTPUT} holds a number that is no whole number") from None
+    account = (
+        f"the anchor read from the state's head {head_digest}, the newest trusted entry {newest}, its kind "
+        f"{trusted['kind']}, {aside} set aside as a redo"
+    )
+    return (None if found else envelope), account, found
+
+
+def _unrecorded(
+    environment: str,
+    enrolled: bool,
+    unsigned: dict[str, dict],
+    verified: set[str],
+    followers: dict[str | None, list[str]],
+    held: dict[str, bytes],
+) -> tuple[str | None, str, list[str]]:
+    """
+    The anchor's check when the state records no head, first use or the bootstrap's recording apply, an environment
+    not enrolled alone.
+
+    Args:
+        environment: The run's environment
+        enrolled: Whether the environment is enrolled
+        unsigned: The entries by digest
+        verified: The verified digests
+        followers: Each digest's followers
+        held: The scratch connection's and the seal key's exact bytes
+
+    Returns:
+        The envelope's text, one line saying what was read, and each finding
+
+    Raises:
+        Refused: Enrolled, or an anchor holding attested entries beyond one bootstrap
+    """
+    if enrolled:
+        raise Refused("the environment is enrolled and its state records no head, so the owner's recovery decides")
+    path, _aside = _trusted_path(None, verified, followers)
+    if not path and not verified:
+        return snapshot_envelope(environment, False, None), "first use, no attested entry and no head", []
+    if len(path) == 1 and verified <= set(path) and unsigned[path[0]].get("kind") == "bootstrap":
+        boot     = _checked_entry(unsigned[path[0]], environment, "bootstrap entry")
+        found    = held_findings(boot, held)
+        envelope = snapshot_envelope(
+            environment,
+            False,
+            {"applied": boot, "head": boot, "pending": False},
+            slots = _slots(boot.get("slots"), "bootstrap entry's slots"),
+            inputs = _inputs(boot.get("inputs"), "bootstrap entry's inputs"),
+        )
+        return (None if found else envelope), f"the bootstrap's recording apply, its entry {path[0]}", found
+    raise Refused("the environment is not enrolled, its state records no head and its anchor goes beyond one bootstrap")
+
+# ======================================================================================================================
 # CLI
 # ======================================================================================================================
 
@@ -1162,7 +1891,39 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     contract_cmd = sub.add_parser("contract", help = "hold the release to a run contract this workflow supports")
     contract_cmd.add_argument("--root", default = ".")
     contract_cmd.add_argument("--release", required = True)
+
+    enroll_cmd = sub.add_parser("enrollment", help = "hold the live backend credential to the enrollment switch")
+    enroll_cmd.add_argument("--switch-env", required = True)
+    enroll_cmd.add_argument("--credential-env", default = "PG_CONN_STR")
+    enroll_cmd.add_argument("--records", required = True)
+
+    anchor_cmd = sub.add_parser("anchor", help = "read the anchor from the state's head and write the snapshot")
+    anchor_cmd.add_argument("--records", required = True)
+    anchor_cmd.add_argument("--jwks", required = True)
+    anchor_cmd.add_argument("--state", required = True)
+    anchor_cmd.add_argument("--environment", required = True)
+    anchor_cmd.add_argument("--enrolled", choices = ("true", "false"), required = True)
+    anchor_cmd.add_argument("--contract", type = int, required = True)
+    anchor_cmd.add_argument("--out", required = True)
+    anchor_cmd.add_argument("--scratch-env", default = "TF_STATE_RECOVERY_CONN_STR")
+    anchor_cmd.add_argument("--seal-key-env", default = "TF_MANIFEST_KEY")
     return parser.parse_args(argv)
+
+
+def _attested(entry: dict, digest: str, keys: dict[str, tuple[int, int]], repository: str) -> bool:
+    """
+    Whether an entry carries an attestation that verifies.
+
+    Args:
+        entry: The entry
+        digest: Its digest
+        keys: GitHub's published signing keys
+        repository: The caller's repository
+
+    Returns:
+        Whether it verifies
+    """
+    return carries_token(entry) and not attestation_findings(entry[ENTRY_UNSIGNED_SKIP], digest, keys, repository)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1282,6 +2043,47 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "contract":
             number = read_contract(Path(args.root), args.release)
             print(f"==> the release {args.release} declares run contract {number}, which this workflow supports")
+            return 0
+        if args.command == "enrollment":
+            switch = os.environ.get(args.switch_env, "")
+            if not switch:
+                print("==> the environment is not enrolled, its enrollment switch unset")
+                _write_output("enrolled", "false")
+                return 0
+            found = enrollment_findings(switch, os.environ.get(args.credential_env, "").encode("utf-8"))
+            if not found and not anchor_entries(anchor_records(args.records)):
+                found = ["the environment is enrolled and its anchor holds no entry, so the owner's recovery decides"]
+            code = _report(found, "Enrollment check, before any connection")
+            if code == 0:
+                _write_output("enrolled", "true")
+            return code
+        if args.command == "anchor":
+            repository = os.environ.get("GITHUB_REPOSITORY", "")
+            if not repository:
+                print("REFUSED: GITHUB_REPOSITORY names no repository")
+                return 2
+            held    = {
+                "scratch": os.environ.get(args.scratch_env, "").encode("utf-8"),
+                "seal_key": os.environ.get(args.seal_key_env, "").encode("utf-8"),
+            }
+            entries = anchor_entries(anchor_records(args.records))
+            # the published keys read only when an entry carries a token to check, so first use needs none
+            keys = jwks_keys(_read_json(args.jwks)) if any(carries_token(entry) for entry in entries) else {}
+            envelope, account, found = anchor_snapshot(
+                args.environment,
+                args.enrolled == "true",
+                args.contract,
+                _state_of(Path(args.state).read_bytes(), "state"),
+                entries,
+                functools.partial(_attested, keys = keys, repository = repository),
+                held,
+            )
+            print(f"==> {account}")
+            if found:
+                return _report(found, "Anchor check")
+            if envelope is not None:
+                Path(args.out).write_text(envelope, encoding = "ascii")
+                print(f"==> the snapshot written, {args.out}")
             return 0
         print(identity(os.environ.get(args.env_var, ""), args.schema))
         return 0

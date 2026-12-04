@@ -43,5 +43,33 @@
   "held_versions": {
     "versions": {"example_project.variable[\"EXAMPLE_INPUT\"]": 3, "example_project.variable[\"EXAMPLE_SESSION_SECRET\"]": 7},
     "bytes": "{\"example_project.variable[\\\"EXAMPLE_INPUT\\\"]\":3,\"example_project.variable[\\\"EXAMPLE_SESSION_SECRET\\\"]\":7}"
+  },
+  "enrollment": {
+    "_comment": "The enrollment switch's text, which the bootstrap prints, terraform's setter writes and cicd's run reads before any connection. v1, the salt and the sha256 of the salt's 64 hex characters followed by the live backend credential's exact bytes, colon separated, nothing else.",
+    "salt": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    "credential": "postgres://synthetic:synthetic-password@db.example.invalid:5432/state?sslmode=verify-full",
+    "switch": "v1:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0:cb5fff5a25c707950f3d47ed21087ccdc94094b126bb12e85e59316f99609973"
+  },
+  "anchor": {
+    "_comment": "The anchor's names and an entry's fields the reader takes beside the digest rule's, frozen between step 3's reader and step 4's writer. Each record's payload holds its entry under payload, the entry's attestation beside its fields. Every entry carries resources, slots, inputs, scratch and seal_key as the bootstrap below does, since any may be the newest trusted entry, whose slots, inputs, scratch and seal_key the reader takes, or the applied entry, whose resources it takes. The state records the head in the root output named output, applied and head each the entry whole without its attestation.",
+    "env_prefix": "rotation-anchor-",
+    "payload": "rotation_anchor_entry",
+    "output": "rotation_anchor_head",
+    "kinds": ["bootstrap", "intent", "completion", "named-inputs", "recovery", "retirement"],
+    "attestation": {
+      "issuer": "https://token.actions.githubusercontent.com",
+      "workflow": "<the caller's repository>/.github/workflows/rotate.yml@refs/heads/main",
+      "job_workflow": "NeedlessAlloy/kriegerdataforge-cicd/.github/workflows/terraform-rotate.yml@refs/heads/main",
+      "ref": "refs/heads/main",
+      "events": ["schedule", "workflow_dispatch"]
+    },
+    "held": {
+      "scratch": {"value": "postgres://synthetic:scratch-password@scratch.example.invalid:5432/state?sslmode=verify-full", "salt": "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011", "commitment": "555758cb2fca8dc3f835c06690ce4a8ab8ed75fad222b160c01adad8c6cc0da9"},
+      "seal_key": {"value": "synthetic-seal-key-for-tests-only", "salt": "33445566778899aabbccddeeff00112233445566778899aabbccddeeff001122", "commitment": "b508b87fca902a5c96220d67cccc907d918bf108fce4f42ea2178afe228ae3b0"}
+    },
+    "bootstrap": {
+      "entry": {"environment": "dev", "inputs": {"EXAMPLE_ABSENT_INPUT": {"present": false}, "EXAMPLE_INPUT": {"hash": "3333333333333333333333333333333333333333333333333333333333333333", "present": true}}, "kind": "bootstrap", "predecessor": null, "resources": {"EXAMPLE_SESSION_SECRET": {"accepted": null, "active": "A", "phase": 0}}, "scratch": {"commitment": "555758cb2fca8dc3f835c06690ce4a8ab8ed75fad222b160c01adad8c6cc0da9", "salt": "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011"}, "seal_key": {"commitment": "b508b87fca902a5c96220d67cccc907d918bf108fce4f42ea2178afe228ae3b0", "salt": "33445566778899aabbccddeeff00112233445566778899aabbccddeeff001122"}, "slots": {"EXAMPLE_SESSION_SECRET": {"A": {"commitment": "f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02", "salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"}}}, "v": 1},
+      "digest": "4df49918e558ed55e0ed9c90e87a55c7268402f5ab84dc55cd810571f9459269"
+    }
   }
 }
