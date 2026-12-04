@@ -51,11 +51,14 @@
 #   release being applied).
 #
 # The caller's repo holds, at the commit applied, by these names (environment agnostic here, AGENTS.md rule 12):
-#   manifest/run_contract.json the run contract the release declares, {"contract": 1}, read before any of its scripts
-#                             and refused when missing, malformed or another number (D-106). Contract 1 is every
-#                             name below and each script's call in every mode, frozen wider by this repo's
+#   manifest/run_contract.json the run contract the release declares, {"contract": 1} or {"contract": 2}, read before
+#                             any of its scripts and refused when missing, malformed or another number (D-106). Contract
+#                             1 is every name below and each script's call in every mode, frozen wider by this repo's
 #                             scripts/tests/fixtures/terraform_run/contract_1.json, a change every contract 1
-#                             release still meets updating that copy with its reasons, any other declaring contract 2
+#                             release still meets updating that copy with its reasons. Contract 2 is contract 1's
+#                             interface with the preflight run once the anchor is read, handed TF_ROTATION_SNAPSHOT
+#                             and --search, the plan proof reading that file too, frozen by contract_2.json beside it,
+#                             additive during the bridge and refused once ended (D-117)
 #   manifest/manifest.json, or manifest_path     the secrets and their inputs, by resource address
 #   manifest/state_rules.json, or state_rules_path the committed rules, the proof's structural mode, run before
 #                             every plan and on a saved plan's prior states
@@ -503,10 +506,13 @@ jobs:
           python3 "$HELPER" at-least --version "$TF_VERSION" --floor "$TF_FLOOR" --what "Terraform"
 
       # a floor compares numbers alone, so the release declares the interface it holds, read here before any of its
-      # scripts runs and refused unless a contract this workflow supports, nothing taken from it but its number
-      # (design 5.6, Round Table 92, L12, D-106)
-      - name: Hold the release to a run contract this workflow supports
-        run: python3 "$HELPER" contract --root . --release "v$RELEASE"
+      # scripts runs and refused unless a contract this workflow runs, nothing taken from it but its number, which
+      # selects contract 1's steps or contract 2's, contract 2 additive beside 1 during the bridge. The helper's older
+      # contract command stays contract 1 alone, so a workflow from before contract 2 never takes a 2 (design 5.6,
+      # Round Table 92, L12, D-106, D-117)
+      - name: Hold the release to a run contract this workflow runs
+        id: contract
+        run: python3 "$HELPER" run-contract --root . --release "v$RELEASE"
 
       - name: Hold the backend's identity
         id: identity
@@ -532,6 +538,36 @@ jobs:
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
           echo "the backend is $identity"
 
+      # before any connection, the live backend credential held to the environment's enrollment switch as the job
+      # naming no environment read it, so a substituted backend is refused before it is read, and an enrolled
+      # environment's anchor held to some entry. The anchor's records and GitHub's published keys are read here for
+      # the anchor's check once the state is read. The scratch recovery's own job is step 3d's (the terraform
+      # rotation's design, 5.7, D-117)
+      - name: Hold the backend to the enrollment switch, before any connection
+        id: enrollment
+        if: inputs.mode != 'recovery'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          ANCHOR_JQ: >-
+            .[] | select(.payload.rotation_anchor_entry != null)
+            | {id: .id, entry: .payload.rotation_anchor_entry}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            dev) switch=ENROLLED_DEV ;;
+            prod) switch=ENROLLED_PROD ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/deployments?environment=rotation-anchor-$TARGET&per_page=100" --paginate \
+            --jq "$ANCHOR_JQ" > "$RUNNER_TEMP/anchor.jsonl"
+          if [ -s "$RUNNER_TEMP/anchor.jsonl" ]; then
+            curl -fsS --proto '=https' --tlsv1.2 --max-time 60 -o "$RUNNER_TEMP/jwks.json" \
+              https://token.actions.githubusercontent.com/.well-known/jwks
+          fi
+          python3 "$HELPER" enrollment --switch-env "$switch" --records "$RUNNER_TEMP/anchor.jsonl"
+
       # cicd's own step alone receives the inherited bundle, and drops the connection strings, the key and the job's
       # token from it, so the file the caller's preflight reads holds no connection string. In a recovery the live
       # string reaches this step alone, inside the bundle it drops before any of the caller's code runs, and is mapped
@@ -540,6 +576,7 @@ jobs:
       # configuration does. A caller passes a secret by name only when cicd declares that name under
       # on.workflow_call.secrets, and declaring each would name a tenant here (D-102), so the bundle is read whole
       - name: Drop the connection strings from the secrets the caller's preflight reads
+        if: steps.contract.outputs.number == '1'
         env:
           # zizmor: ignore[overprovisioned-secrets] naming each secret here would name a tenant as D-102 says
           SECRETS_JSON: ${{ toJSON(secrets) }}
@@ -549,8 +586,9 @@ jobs:
             --drop TF_STATE_PG_CONN_STR --drop TF_STATE_RECOVERY_CONN_STR --drop TF_MANIFEST_KEY --drop github_token
 
       # the preflight and the derived versions, addresses and versions printed, the values written to a file in the
-      # runner's temporary folder for this job alone
+      # runner's temporary folder for this job alone. Contract 2's runs once the anchor is read, below
       - name: Map the inputs (the caller's preflight)
+        if: steps.contract.outputs.number == '1'
         env:
           TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
           MANIFEST_PATH: ${{ inputs.manifest_path }}
@@ -694,6 +732,56 @@ jobs:
             echo
             echo "\`$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/before.json")\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # the anchor's check once the state is read, the chain taken forward from the state's head, the scratch
+      # connection and the seal key held to the newest trusted entry before any plan or write, and the snapshot written
+      # for a release declaring contract 2. A release declaring contract 1 is refused once anything shows a generation
+      # (the terraform rotation's design, 5.7 and 5.15, D-117)
+      - name: Read the anchor from the state's head
+        if: inputs.mode != 'recovery'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          TF_STATE_RECOVERY_CONN_STR: ${{ secrets.TF_STATE_RECOVERY_CONN_STR }}
+          ENROLLED: ${{ steps.enrollment.outputs.enrolled }}
+          CONTRACT: ${{ steps.contract.outputs.number }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" anchor --records "$RUNNER_TEMP/anchor.jsonl" --jwks "$RUNNER_TEMP/jwks.json" \
+            --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --enrolled "$ENROLLED" --contract "$CONTRACT" \
+            --out "$RUNNER_TEMP/tf-snapshot.json"
+
+      # contract 2's own copy of cicd's filter, word for word, written just before its preflight, so the file lives
+      # for the preflight alone and never beside init, the providers or the release's state checks (the owner's choice
+      # of 2026-12-03)
+      - name: Drop the connection strings from the secrets the caller's preflight reads, contract 2
+        if: steps.contract.outputs.number == '2'
+        env:
+          # zizmor: ignore[overprovisioned-secrets] naming each secret here would name a tenant as D-102 says
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" secrets-file --env-var SECRETS_JSON --out "$RUNNER_TEMP/tf-secrets.json" \
+            --drop TF_STATE_PG_CONN_STR --drop TF_STATE_RECOVERY_CONN_STR --drop TF_MANIFEST_KEY --drop github_token
+
+      # contract 2's preflight, once the anchor is read, handed the snapshot in its one variable and the file each
+      # member of a composite is searched for alone in, reading the secrets file written just above and removing it. A
+      # recovery, which reads no anchor, hands none, and a release declaring contract 2 refuses that (5.15) until the
+      # scratch recovery's own job (step 3d). A contract 2 deploy's order, its hashes compared after this, is 3d's
+      - name: Map the inputs with the snapshot, contract 2 (the caller's preflight)
+        if: steps.contract.outputs.number == '2'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          MANIFEST_PATH: ${{ inputs.manifest_path }}
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/tf-snapshot.json" ]; then
+            TF_ROTATION_SNAPSHOT="$(cat "$RUNNER_TEMP/tf-snapshot.json")"
+            export TF_ROTATION_SNAPSHOT
+          fi
+          python3 scripts/tf_inputs.py --environment "$TARGET" --manifest "$MANIFEST_PATH" --release "v$RELEASE" \
+            --secrets-file "$RUNNER_TEMP/tf-secrets.json" --var-file "$RUNNER_TEMP/tf-inputs.tfvars.json" \
+            --hashes "$RUNNER_TEMP/tf-secret-hashes.json" --search "$RUNNER_TEMP/tf-search.json"
+          rm -f "$RUNNER_TEMP/tf-secrets.json"
 
       # the PROD gate and deploy rest on the stored state only when the newest sealed record names it, the newest
       # judged alone, so a forged or broken newer one stops the run and never lets an older one stand in. Acceptance
@@ -861,7 +949,9 @@ jobs:
       # ── every state the saved plan carries proven, the binary read whole, in the gate, acceptance and DEV's apply
       #    (Round Table 88, L1 and L14), then the gate's plan sealed and kept three days ──────────────────────────────
       - name: Prove every state the saved plan carries
-        if: inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply'
+        if: >-
+          (inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply')
+          && steps.contract.outputs.number == '1'
         env:
           STATE_RULES: ${{ inputs.state_rules_path }}
         run: |
@@ -869,6 +959,20 @@ jobs:
             --stored "$RUNNER_TEMP/before.json" --schema "$RUNNER_TEMP/schema.json" --rules "$STATE_RULES" \
             --existing-rules "$RUNNER_TEMP/state-rules-existing.json" --full-rules "$RUNNER_TEMP/state-rules-full.json" \
             --var-file "$RUNNER_TEMP/tf-inputs.tfvars.json"
+
+      # contract 2's proof also reads the file of each composite member searched for alone
+      - name: Prove every state the saved plan carries, contract 2
+        if: >-
+          (inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply')
+          && steps.contract.outputs.number == '2'
+        env:
+          STATE_RULES: ${{ inputs.state_rules_path }}
+        run: |
+          python3 scripts/tf_plan_proof.py --plan "$RUNNER_TEMP/tfplan.proof.json" --planfile "$RUNNER_TEMP/tfplan" \
+            --stored "$RUNNER_TEMP/before.json" --schema "$RUNNER_TEMP/schema.json" --rules "$STATE_RULES" \
+            --existing-rules "$RUNNER_TEMP/state-rules-existing.json" \
+            --full-rules "$RUNNER_TEMP/state-rules-full.json" \
+            --var-file "$RUNNER_TEMP/tf-inputs.tfvars.json" --search "$RUNNER_TEMP/tf-search.json"
 
       # sealed into a folder of its own, so in acceptance the folder the deploy's verify reads is filled by the download
       # alone and the verify can pass on no copy but the one brought back (D-106)

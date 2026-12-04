@@ -47,8 +47,19 @@ ARMED_DEV = {
     "ENROLLED_DEV": "made-up-binding",
 }
 
-# contract 1, the interface as merged, frozen (design 5.6, Round Table 92, L12)
-CONTRACT_1 = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_1.json"
+# contract 1, the interface as merged, frozen (design 5.6, Round Table 92, L12), contract 2 frozen beside it, and the
+# clause a step one contract alone runs names it by (D-117)
+CONTRACT_1      = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_1.json"
+CONTRACT_2      = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_2.json"
+CONTRACT_CLAUSE = re.compile(r"steps\.contract\.outputs\.number == '([0-9]+)'")
+
+# the lines contract 2's preflight adds before its call, the snapshot handed in its one variable inside the step alone
+SNAPSHOT_LINES = [
+    'if [ -f "$RUNNER_TEMP/tf-snapshot.json" ]; then',
+    'TF_ROTATION_SNAPSHOT="$(cat "$RUNNER_TEMP/tf-snapshot.json")"',
+    "export TF_ROTATION_SNAPSHOT",
+    "fi",
+]
 
 # a call of a release script, python3 running it by its path in the caller's checkout, never one of cicd's own under
 # _kdf_cicd/, so a message naming a script is no call
@@ -627,10 +638,21 @@ class TestTheRunJob:
 
     def test_the_bundle_reaches_cicds_own_filter_alone(self, flow, text):
         # a caller passes secrets by name only when cicd declares each, so it inherits them all, and cicd's own step
-        # drops the connection strings before the caller's code sees any (the owner's answer of 2026-11-11)
-        assert text.count("toJSON(secrets)") == 1
-        steps  = _steps(flow, "run")
-        bundle = steps[_index(steps, "Drop the connection strings")]
+        # drops the connection strings before the caller's code sees any (the owner's answer of 2026-11-11). Each run
+        # contract has its own copy of that step, word for word, written just before its preflight, so the file lives
+        # for the preflight alone (the owner's choice of 2026-12-03)
+        steps   = _steps(flow, "run")
+        filters = [step for step in steps if "toJSON(secrets)" in json.dumps(step)]
+        assert text.count("toJSON(secrets)") == len(filters) == 2
+        for bundle in filters:
+            assert bundle["name"].startswith("Drop the connection strings from the secrets")
+            assert bundle["env"] == filters[0]["env"] and bundle["run"] == filters[0]["run"]
+        for contract in (1, 2):
+            seen   = _contract_steps(flow, contract)
+            places = [i for i, step in enumerate(seen) if "toJSON(secrets)" in json.dumps(step)]
+            assert len(places) == 1, f"contract {contract} runs one filter"
+            assert "python3 scripts/tf_inputs.py" in seen[places[0] + 1]["run"], "its preflight follows it at once"
+        bundle = filters[0]
         assert bundle["env"]["SECRETS_JSON"] == "${{ toJSON(secrets) }}"
         script = bundle["run"]
         assert 'python3 "$HELPER" secrets-file' in script
@@ -1066,14 +1088,63 @@ def _logical_lines(script: str) -> list[str]:
     return [line for line in _shell_lines(script) if not _prints_only(line)]
 
 
-def release_interface(flow: dict) -> dict:
+def _for_contract(step: dict, contract: int) -> dict | None:
     """
-    What the workflow asks of the release it runs, contract 1's parts. Each step that calls a release script, whole,
-    in order, its condition, its variables, whether a failure stops it, its shell and every line it runs but its
-    comments and its echoes that only print. Then the job's variables, the release's checkout, the defaults of the
-    caller's file inputs, every path in the release's checkout and name of its root the job reads (Codex's review of
-    a2bdbd1, finding 1), and every Terraform call against the root with its step's condition (its third read, of
-    bc1fca8).
+    A step as one contract's run sees it, None when another contract alone runs it. A step one contract alone runs
+    names it by the clause alone, or by the clause last after its own condition in parentheses, so the clause's && can
+    bind no other way, and the clause is left out here, so contract 1's view is the interface as merged (D-117).
+    """
+    condition = " ".join(str(step.get("if", "")).split())
+    found     = CONTRACT_CLAUSE.findall(condition)
+    if not found:
+        return step
+    assert len(found) == 1, f"{step['name']} names a contract twice"
+    if int(found[0]) != contract:
+        return None
+    clause = f"steps.contract.outputs.number == '{found[0]}'"
+    seen   = {key: value for key, value in step.items() if key != "if"}
+    if condition == clause:
+        return seen
+    rest = condition.removesuffix(f" && {clause}")
+    assert rest != condition and rest.startswith("(") and rest.endswith(")"), (
+        f"{step['name']} names its contract other than alone or last after its own condition in parentheses"
+    )
+    depth = 0
+    for at, char in enumerate(rest):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        assert depth > 0 or at == len(rest) - 1, f"{step['name']}'s parentheses do not hold its own condition whole"
+    return {**seen, "if": rest[1:-1]}
+
+
+def _release_line(call: dict) -> str:
+    """
+    The first line of a frozen call that runs a release script.
+    """
+    return next(line for line in call["run"] if RELEASE_CALL.search(line))
+
+
+def _call_of(interface: dict, script: str) -> dict:
+    """
+    The frozen call of one release script in a contract's interface.
+    """
+    return next(call for call in interface["calls"] if script in _release_line(call))
+
+
+def _contract_steps(flow: dict, contract: int) -> list[dict]:
+    """
+    The run job's steps as one contract's run sees them.
+    """
+    return [seen for step in flow["jobs"]["run"]["steps"] if (seen := _for_contract(step, contract)) is not None]
+
+
+def release_interface(flow: dict, contract: int = 1) -> dict:
+    """
+    What the workflow asks of a release declaring the contract, in the steps that contract's run sees. Each step that
+    calls a release script, whole, in order, its condition, its variables, whether a failure stops it, its shell and
+    every line it runs but its comments and its echoes that only print. Then the job's variables, the release's
+    checkout, the defaults of the caller's file inputs, every path in the release's checkout and name of its root the
+    job reads (Codex's review of a2bdbd1, finding 1), and every Terraform call against the root with its step's
+    condition (its third read, of bc1fca8).
     """
     inputs = flow[True]["workflow_call"]["inputs"]
     job    = flow["jobs"]["run"]
@@ -1083,7 +1154,7 @@ def release_interface(flow: dict) -> dict:
     for key in job.get("env") or {}:
         if key.startswith("TF_VAR_"):
             names.add("env " + key)
-    for step in job["steps"]:
+    for step in _contract_steps(flow, contract):
         lines = _logical_lines(step.get("run", ""))
         for text in [*lines, *(str(value) for value in (step.get("env") or {}).values())]:
             names.update(_names_in(text))
@@ -1095,7 +1166,7 @@ def release_interface(flow: dict) -> dict:
         frozen["run"] = lines
         calls.append(frozen)
     checkout = next(
-        step for step in job["steps"]
+        step for step in _contract_steps(flow, contract)
         if str(step.get("uses", "")).startswith("actions/checkout@") and "repository" not in (step.get("with") or {})
     )
     return {
@@ -1119,11 +1190,12 @@ class TestTheRunContract:
     two contracts (D-106, the owner's answer of 2026-11-12).
     """
     def test_the_declaration_is_read_after_the_checkouts_hold_and_before_any_release_script(self, flow):
+        # the new command the steps are chosen by, the older contract command left to contract 1 alone (D-117)
         steps    = _steps(flow, "run")
         contract = _index(steps, "run contract")
         step     = steps[contract]
-        assert "if" not in step and "id" not in step
-        assert step["run"].strip() == 'python3 "$HELPER" contract --root . --release "v$RELEASE"'
+        assert "if" not in step and step["id"] == "contract"
+        assert step["run"].strip() == 'python3 "$HELPER" run-contract --root . --release "v$RELEASE"'
         helpers = next(i for i, s in enumerate(steps) if (s.get("with") or {}).get("path") == "_kdf_cicd")
         assert _index(steps, "resolved commit") < helpers < contract
         first = next(i for i, s in enumerate(steps) if RELEASE_CALL.search(s.get("run", "")))
@@ -1225,6 +1297,58 @@ class TestTheRunContract:
     def test_cicd_keeps_contract_1_at_its_fixed_name(self):
         assert 1 in tr.SUPPORTED_CONTRACTS
         assert tr.CONTRACT_FILE == "manifest/run_contract.json"
+
+
+    def test_the_older_command_stays_contract_1_and_the_new_one_reads_both(self):
+        # a workflow from before contract 2 fetches the helper from main and calls the older command, which must never
+        # take a 2 (Codex's read of the contracts, its first condition, D-117)
+        assert tr.SUPPORTED_CONTRACTS == (1,)
+        assert tr.RUN_CONTRACTS == (1, 2)
+
+
+    def test_contract_2_is_the_interface_frozen_beside_it(self, flow):
+        frozen = json.loads(CONTRACT_2.read_text(encoding = "utf-8"))
+        assert release_interface(flow, 2) == frozen, (
+            "the frozen copy of contract 2 changed, the interface terraform's releases declaring 2 are built against. "
+            "Update scripts/tests/fixtures/terraform_run/contract_2.json only with terraform's side in step, its "
+            "decision log line naming the change (D-117)"
+        )
+
+
+    def test_contract_2_moves_the_preflight_after_the_state_and_adds_the_snapshot_and_search_alone(self, flow):
+        one, two = release_interface(flow, 1), release_interface(flow, 2)
+        assert {key: value for key, value in one.items() if key != "calls"} == {
+            key: value for key, value in two.items() if key != "calls"
+        }
+        search = ' --search "$RUNNER_TEMP/tf-search.json"'
+        first  = [_release_line(call) for call in one["calls"]]
+        later  = [_release_line(call).replace(search, "") for call in two["calls"]]
+        # the preflight after the state's own check, which the anchor's check follows, every other call in its place
+        assert "tf_inputs.py" in first[0] and later == [first[1], first[0], *first[2:]]
+        pre_1, pre_2 = _call_of(one, "tf_inputs.py"), _call_of(two, "tf_inputs.py")
+        assert pre_2["run"] == [pre_1["run"][0], *SNAPSHOT_LINES, pre_1["run"][1] + search, *pre_1["run"][2:]]
+        assert {k: v for k, v in pre_2.items() if k != "run"} == {k: v for k, v in pre_1.items() if k != "run"}
+        proof_1, proof_2 = _call_of(one, "tf_plan_proof.py"), _call_of(two, "tf_plan_proof.py")
+        assert proof_2 == {**proof_1, "run": [proof_1["run"][0] + search]}
+
+
+    @pytest.mark.parametrize("condition", [
+        "steps.contract.outputs.number == '2' && inputs.mode == 'apply'",
+        "inputs.mode == 'apply' || inputs.mode == 'deploy' && steps.contract.outputs.number == '2'",
+        "(inputs.mode == 'apply') || (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'",
+        "steps.contract.outputs.number == '1' || steps.contract.outputs.number == '2'",
+    ])
+    def test_a_contract_named_anywhere_but_alone_or_last_after_parentheses_is_refused(self, flow, condition):
+        step = {"name": "a step", "if": condition, "run": "true\n"}
+        with pytest.raises(AssertionError):
+            _for_contract(step, 2)
+
+
+    def test_each_step_one_contract_alone_runs_names_it_so(self, flow):
+        # every such step read for both contracts, so a malformed clause fails here before any view is frozen
+        for step in _steps(flow, "run"):
+            if CONTRACT_CLAUSE.search(str(step.get("if", ""))):
+                assert (_for_contract(step, 1) is None) != (_for_contract(step, 2) is None), step["name"]
 
 # ======================================================================================================================
 # The handoff inside acceptance, PROD's gate and deploy run on DEV in one job (Round Table 92)

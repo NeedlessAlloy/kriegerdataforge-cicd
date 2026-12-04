@@ -6198,3 +6198,68 @@ that refuses or allows everything and for a repo whose settings name a missing g
 tools moved. Old answer keys read as before, a verdict the tool cannot place listed rather than hidden. The kit's
 Distribute carries the change to every repo, and the review tools reach a machine when its clone of this repo is
 brought forward between pins. VERSION 0.14.0.
+
+## D-117. The terraform rotation in the run, its automation entry, its switches, run contract 2 and the anchor's check
+
+- **Date.** 2026-12-03
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Follows.** D-102 to D-106, the terraform run, its proof record and its run contract, and D-114's bot rule.
+- **Tier / scope:** Epic slice, the owner's design of the terraform rotation approved before this build ·
+  `terraform-run.yml`, `scripts/terraform_run.py`, `scripts/check_deployer.py`, `scripts/deployer_registry.json` and
+  their fixtures · one optional input added, `rotate_kind`, and one mode, `rotate`, no input, output or secret
+  removed or renamed, every caller unchanged. The rotate mode's own steps follow in the same pull request.
+
+**Context.** The rotation's design rotates the terraform environments' secrets by a scheduled workflow, the
+terraform repo's `rotate.yml` calling cicd's `terraform-rotate.yml`, which writes through this workflow. Each run
+must then know where a rotation stands. Its record is the anchor, deployment records in the caller's repository that
+any of its workflows can write, a pull request's run among them, so each entry carries GitHub's OIDC token for the one
+job that may write it, with the entry's digest as its audience, and the state's root output `rotation_anchor_head`
+names the newest entry an apply recorded. A probe found a pull request's run gets a signed token for any audience but
+naming its own workflow, ref and event, so the claims tell it apart. A release must also be told the anchor's snapshot,
+which contract 1 has no way to carry, and D-106 says a contract change moves in order, terraform first, so no workflow
+runs two contracts.
+
+**Decision.**
+
+1. **The automation entry.** A scheduled run of this workflow naming a mode is judged by an exact
+   `automation.scheduled` entry alone, its repository, caller workflow and ref, event, mode and environment, on its
+   first attempt with a full workflow commit, and never by the logins. A scheduled run naming no mode, a database
+   backup's, keeps the logins' rule.
+2. **The switches.** Every switch, `TF_ACTIONS_ON_<env>`, `ROTATION_ON_<env>` and `ROTATION_ENROLLED_<env>`, is read
+   once by a job naming no environment, since an environment's variable of the same name takes precedence in a job
+   naming it, and the jobs that decide refuse when their own read differs. A schedule runs the rotate mode alone. The
+   rotate mode needs its switch on, a first attempt, and a kind its event allows. Its scheduled run needs the
+   rotation switch naming a slice, a word such as false or off naming none. The owner's dispatches never read it.
+3. **Run contract 2, beside contract 1.** D-106 stands as written for every contract after this one. Contract 2 is
+   the exception, additive while the rotation bridges, a new `run-contract` command reading 1 or 2 and the steps
+   chosen by it, the older `contract` command kept to contract 1 alone, so a workflow from before this one, which
+   fetches the helper from `main`, never takes a 2. Contract 2 runs its preflight once the anchor is read, hands it
+   `TF_ROTATION_SNAPSHOT` and `--search`, and its plan proof reads that file too. Each contract has its own copy of
+   cicd's secrets filter, word for word, written just before its preflight, so the filtered file lives for the
+   preflight alone, never beside Terraform or the release's state checks. Each contract's view of the run is frozen,
+   `contract_1.json` unchanged and `contract_2.json` beside it. A test runs the run job's own steps in order
+   for each contract and mode against stub release scripts, each output and GITHUB_ENV write passed on, and checks
+   the arguments, variables and files each script receives. The exception ends by the floors raised to contract 2
+   before the first rotation, by the refusal of contract 1 once anything shows a generation, and by the drain of every
+   older run able to write.
+4. **The anchor's check.** Before any connection, the live backend credential is held to the enrollment switch,
+   `v1:<salt>:<commitment>`, the slot commitment's form over its exact bytes, and an enrolled environment's anchor to
+   some entry. Once the state is read, each entry's token is verified, its RS256 signature against a key GitHub
+   publishes, by building the expected encoding whole and comparing it in constant time with the standard library,
+   then its issuer, audience, repository, `workflow_ref`, `job_workflow_ref`, ref and event, never `exp` or `nbf`. The
+   chain is read forward from the state's head, the newest trusted entry its far end, the rest set aside, a fork
+   refused. The unenrolled cases are first use, the bootstrap's recording apply and the anchor ignored after the way
+   out. The scratch connection and the seal key are held to the newest trusted entry. A record, a token or an entry
+   nested past the reader's depth is set aside, never an error that ends the read.
+
+**Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
+for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
+refusal of contract 1 once a generation exists cover the mixed window, and the bridge's order needs both in place at
+once. *A pinned `cryptography` for the signature.* Not taken, by the owner's choice, since the check runs in the job
+holding the environment's secrets, and a Codex read of the hand written check found no way to pass a forged token,
+and two ways to end a read, both fixed.
+
+**Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
+an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
+releases move to contract 2 first. A contract 2 deploy's order, its hashes compared after its preflight, the scratch
+recovery's job and the rotate mode's own steps follow in this pull request.

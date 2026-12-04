@@ -27,6 +27,8 @@ its floor held by `at-least` here.
   contract    The run contract the release declares in manifest/run_contract.json, read from its checkout before any
               of its scripts runs, refused by name when missing, malformed or not one this workflow supports, nothing
               taken from it but its number (design 5.6, Round Table 92, L12, D-106).
+  run-contract The run contract the release declares, 1 or 2, written as the step's output number, the contract 1
+              steps or contract 2's run by it, contract 2 additive beside 1 during the bridge (D-117).
   enrollment  The live backend credential held to a set enrollment switch's binding before any connection, and an
               enrolled environment's anchor held to some entry (the terraform rotation's design, 5.7, D-117).
   anchor      The anchor's check once the state is read, each entry's attestation, GitHub's token, checked by its
@@ -106,6 +108,10 @@ CONTRACT_FILE:       str             = "manifest/run_contract.json"
 SUPPORTED_CONTRACTS: tuple[int, ...] = (1,)
 CONTRACT_MAX_BYTES:  int             = 4096
 CONTRACT_SHAPE:      str             = "one JSON object holding one key, contract, a whole number"
+
+# the contracts run-contract reads, contract 2 additive beside 1 during the bridge, the contract command kept to
+# contract 1 alone so a workflow from before contract 2, which fetches this helper from main, never takes a 2 (D-117)
+RUN_CONTRACTS: tuple[int, ...] = (1, 2)
 
 # the names contract 2 adds to contract 1 (the terraform rotation's design, 5.3 and 5.9), the snapshot envelope every
 # contract 2 preflight is handed, the hold's two variables in the rotate mode alone, and the file the preflight writes
@@ -839,7 +845,7 @@ def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
     return dict(pairs)
 
 
-def read_contract(root: Path, release: str) -> int:
+def read_contract(root: Path, release: str, supported: tuple[int, ...] = SUPPORTED_CONTRACTS) -> int:
     """
     The run contract the release declares, read from its checkout before any of its scripts runs.
 
@@ -849,6 +855,7 @@ def read_contract(root: Path, release: str) -> int:
     Args:
         root: The release's checkout
         release: The release's tag, for the refusal's message
+        supported: The contracts the caller runs, contract 1 alone unless run-contract names both
 
     Returns:
         The contract number, one this workflow supports
@@ -884,11 +891,9 @@ def read_contract(root: Path, release: str) -> int:
     if not isinstance(declared, dict) or set(declared) != {"contract"} or type(declared["contract"]) is not int:
         raise Refused(f"{where} is malformed, {CONTRACT_SHAPE}")
     number = declared["contract"]
-    if number not in SUPPORTED_CONTRACTS:
-        supported = ", ".join(str(n) for n in SUPPORTED_CONTRACTS)
-        raise Refused(
-            f"the release {release} declares run contract {number}, this workflow supports contract {supported}",
-        )
+    if number not in supported:
+        named = ", ".join(str(n) for n in supported)
+        raise Refused(f"the release {release} declares run contract {number}, this workflow supports contract {named}")
     return number
 
 # ======================================================================================================================
@@ -1892,6 +1897,10 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     contract_cmd.add_argument("--root", default = ".")
     contract_cmd.add_argument("--release", required = True)
 
+    run_contract_cmd = sub.add_parser("run-contract", help = "read the release's run contract, 1 or 2, as an output")
+    run_contract_cmd.add_argument("--root", default = ".")
+    run_contract_cmd.add_argument("--release", required = True)
+
     enroll_cmd = sub.add_parser("enrollment", help = "hold the live backend credential to the enrollment switch")
     enroll_cmd.add_argument("--switch-env", required = True)
     enroll_cmd.add_argument("--credential-env", default = "PG_CONN_STR")
@@ -2044,6 +2053,11 @@ def main(argv: list[str] | None = None) -> int:
             number = read_contract(Path(args.root), args.release)
             print(f"==> the release {args.release} declares run contract {number}, which this workflow supports")
             return 0
+        if args.command == "run-contract":
+            number = read_contract(Path(args.root), args.release, RUN_CONTRACTS)
+            print(f"==> the release {args.release} declares run contract {number}, which this workflow runs")
+            _write_output("number", str(number))
+            return 0
         if args.command == "enrollment":
             switch = os.environ.get(args.switch_env, "")
             if not switch:
@@ -2069,11 +2083,14 @@ def main(argv: list[str] | None = None) -> int:
             entries = anchor_entries(anchor_records(args.records))
             # the published keys read only when an entry carries a token to check, so first use needs none
             keys = jwks_keys(_read_json(args.jwks)) if any(carries_token(entry) for entry in entries) else {}
+            # a repair of an empty backend pulls an empty state, which records no head, an enrolled run refusing it
+            data  = Path(args.state).read_bytes()
+            state = _state_of(data, "state") if data.strip() else {}
             envelope, account, found = anchor_snapshot(
                 args.environment,
                 args.enrolled == "true",
                 args.contract,
-                _state_of(Path(args.state).read_bytes(), "state"),
+                state,
                 entries,
                 functools.partial(_attested, keys = keys, repository = repository),
                 held,
