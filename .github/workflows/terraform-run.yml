@@ -1062,19 +1062,29 @@ jobs:
       # the anchor's check once the state is read, the chain taken forward from the state's head, the scratch
       # connection and the seal key held to the newest trusted entry before any plan or write, and the snapshot written
       # for a release declaring contract 2. A release declaring contract 1 is refused once anything shows a generation
-      # (the terraform rotation's design, 5.7 and 5.15, D-117)
+      # (the terraform rotation's design, 5.7 and 5.15, D-117). The head read here is the step's output, the one each
+      # write holds the state to again just before it writes, and every run that writes or plans for a write, the
+      # apply, the gate, the deploy, acceptance, repair and the named certification, defers while the head is a
+      # pending intent (the design's 5.6, step 3d-2)
       - name: Read the anchor from the state's head
+        id: anchor
         if: inputs.mode != 'recovery'
         env:
           TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
           TF_STATE_RECOVERY_CONN_STR: ${{ secrets.TF_STATE_RECOVERY_CONN_STR }}
           ENROLLED: ${{ steps.enrollment.outputs.enrolled }}
           CONTRACT: ${{ steps.contract.outputs.number }}
+          CERTIFY: ${{ inputs.certify_digest }}
         run: |
           set -euo pipefail
+          case "$MODE" in
+            apply|gate-plan|deploy|acceptance|repair) writes=true ;;
+            validate) if [ -n "$CERTIFY" ]; then writes=true; else writes=false; fi ;;
+            *) writes=false ;;
+          esac
           python3 "$HELPER" anchor --records "$RUNNER_TEMP/anchor.jsonl" --jwks "$RUNNER_TEMP/jwks.json" \
             --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --enrolled "$ENROLLED" --contract "$CONTRACT" \
-            --out "$RUNNER_TEMP/tf-snapshot.json"
+            --out "$RUNNER_TEMP/tf-snapshot.json" --writes "$writes"
 
       # contract 2's own copy of cicd's filter, word for word, written just before its preflight, so the file lives
       # for the preflight alone and never beside init, the providers or the release's state checks (the owner's choice
@@ -1403,6 +1413,19 @@ jobs:
 
       # ── acceptance, the deploy's handoff on DEV in one job, the artifact brought back by this run's own id and its
       #    copy verified by the deploy's own script against the values this job computed (D-106) ─────────────────────
+      # each write holds the state to the head this run read, under the group immediately before it writes, so a head
+      # an intent's checkpoint or a recorded decision moved meanwhile stops it, whatever became of any reservation, here
+      # before acceptance's download so only the claim stands between its verify and the apply (the design's 5.9)
+      - name: Hold the state's head to this run's read, just before the write
+        if: inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+        env:
+          HEAD: ${{ steps.anchor.outputs.head }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/now.json"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/now.json" --expect "$HEAD" --for write
+          rm -f "$RUNNER_TEMP/now.json"
+
       - name: Download the sealed plan back by this run's id (acceptance)
         if: inputs.mode == 'acceptance'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1525,7 +1548,21 @@ jobs:
           python3 "$HELPER" bind-push --candidate "$RUNNER_TEMP/candidate.json" \
             --live "$RUNNER_TEMP/live.json" --candidate-sha256 "$CANDIDATE_SHA" --live-sha256 "$LIVE_SHA" \
             --lineage "$LIVE_LINEAGE" --serial "$LIVE_SERIAL" --named-release "$NAMED_RELEASE"
+          # the candidate must already carry the live state's recorded head, so a backup from before a rotation never
+          # moves the head back (the design's 5.7, Repair)
+          live_head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/live.json")"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"
           terraform -chdir="$TF_DIR" state push -force "$RUNNER_TEMP/candidate.json"
+
+      - name: Hold the state's head to this run's read, just before the import
+        if: inputs.mode == 'repair' && inputs.repair_action == 'import'
+        env:
+          HEAD: ${{ steps.anchor.outputs.head }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/now.json"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/now.json" --expect "$HEAD" --for write
+          rm -f "$RUNNER_TEMP/now.json"
 
       - name: Repair, import one object at its manifest address
         id: import

@@ -1833,6 +1833,28 @@ def _published(entry: dict, unsigned: dict[str, dict], what: str) -> None:
         raise Refused(f"the {what} is no entry the anchor publishes, so it is not handed on")
 
 
+def pending_findings(state: dict, writes: bool) -> list[str]:
+    """
+    A writer defers while the state's head is a pending intent, the one case a provider change may rest on, and only a
+    fresh rotate invocation or the recovery finishes it (the design's 5.6, step 3d-2).
+
+    Args:
+        state: The pulled state
+        writes: Whether the run writes the state or plans for a write, the apply, the gate, the deploy, acceptance,
+            repair and the named certification
+
+    Returns:
+        The finding naming the intent and the runs that end it, or none
+    """
+    stored = anchor_output(state)
+    if not writes or stored is None or not stored["pending"]:
+        return []
+    return [" ".join((
+        f"the state's head is the pending intent {entry_digest(stored['head'])}, so this run defers,",
+        "the scheduled rotation, the owner's named rotation of that batch or the recovery finishing it",
+    ))]
+
+
 def stored_head_digest(state: dict) -> str:
     """
     The digest of the root output the state records, applied, head and pending whole, the one a backup's must equal.
@@ -2160,6 +2182,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     anchor_cmd.add_argument("--out", required = True)
     anchor_cmd.add_argument("--scratch-env", default = "TF_STATE_RECOVERY_CONN_STR")
     anchor_cmd.add_argument("--seal-key-env", default = "TF_MANIFEST_KEY")
+    anchor_cmd.add_argument("--writes", choices = ("true", "false"), default = "false")
 
     public_cmd = sub.add_parser("anchor-public", help = "read the live anchor and write a recovery's public values")
     public_cmd.add_argument("--records", required = True)
@@ -2179,6 +2202,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     head_cmd = sub.add_parser("head-digest", help = "print a state's recorded head's digest, held to one expected")
     head_cmd.add_argument("--state", required = True)
     head_cmd.add_argument("--expect", default = None)
+    head_cmd.add_argument("--for", dest = "purpose", choices = ("candidate", "write"), default = "candidate")
     return parser.parse_args(argv)
 
 
@@ -2420,6 +2444,11 @@ def main(argv: list[str] | None = None) -> int:
             # a repair of an empty backend pulls an empty state, which records no head, an enrolled run refusing it
             data  = Path(args.state).read_bytes()
             state = _state_of(data, "state") if data.strip() else {}
+            # the head this run read, which every write holds the state to again just before it writes (step 3d-2)
+            _write_output("head", stored_head_digest(state))
+            deferred = pending_findings(state, args.writes == "true")
+            if deferred:
+                return _report(deferred, "Deferral to a pending intent")
             envelope, account, found = anchor_snapshot(
                 args.environment,
                 args.enrolled == "true",
@@ -2442,6 +2471,9 @@ def main(argv: list[str] | None = None) -> int:
             return _recovery_hold_command(args)
         if args.command == "head-digest":
             digest = stored_head_digest(_state_of(Path(args.state).read_bytes(), "state"))
+            if args.expect is not None and digest != args.expect and args.purpose == "write":
+                print(f"ERROR: the state's head moved to {digest} since this run read {args.expect}, nothing written")
+                return 1
             if args.expect is not None and digest != args.expect:
                 print(f"ERROR: the backup's head is {digest}, the live one {args.expect}, so it is no candidate")
                 return 1

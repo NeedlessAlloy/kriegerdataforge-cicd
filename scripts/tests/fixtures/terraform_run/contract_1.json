@@ -180,6 +180,10 @@
     },
     {
       "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+      "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/now.json\""
+    },
+    {
+      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
       "line": "terraform -chdir=\"$TF_DIR\" apply -input=false -var-file=\"$RUNNER_TEMP/tf-inputs.tfvars.json\" \"$RUNNER_TEMP/tfplan\""
     },
     {
@@ -197,6 +201,10 @@
     {
       "if": "inputs.mode == 'repair' && inputs.repair_action == 'push'",
       "line": "terraform -chdir=\"$TF_DIR\" state push -force \"$RUNNER_TEMP/candidate.json\""
+    },
+    {
+      "if": "inputs.mode == 'repair' && inputs.repair_action == 'import'",
+      "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/now.json\""
     },
     {
       "if": "always() && (steps.apply.outcome != 'skipped' || steps.push.outcome != 'skipped' || steps.import.outcome != 'skipped')",

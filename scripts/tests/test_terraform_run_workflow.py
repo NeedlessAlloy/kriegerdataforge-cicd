@@ -1881,3 +1881,53 @@ class TestTheRecoveryHead:
         report = steps[_index(steps, "Report every difference (recovery, never applied)")]
         assert report["env"]["PLANNED"] == "${{ steps.candidate.outputs.digest }}"
         assert '[ "$now" != "$PLANNED" ]' in report["run"]
+
+# ======================================================================================================================
+# A writer defers to a pending intent and holds the head it read just before it writes (step 3d-2)
+# ======================================================================================================================
+
+class TestTheWritersHead:
+    """
+    The anchor's step names the head it read and defers every writer while it is pending, and each write holds the
+    state to it again just before it writes, outside acceptance's guarded window.
+    """
+    def test_the_anchor_step_names_its_head_and_tells_the_helper_which_runs_write(self, flow):
+        steps = _steps(flow, "run")
+        step  = steps[_index(steps, "Read the anchor from the state's head")]
+        assert step["id"] == "anchor"
+        assert step["env"]["CERTIFY"] == "${{ inputs.certify_digest }}"
+        lines = _shell_lines(step["run"])
+        assert "apply|gate-plan|deploy|acceptance|repair) writes=true ;;" in lines
+        assert lines[-1].endswith('--writes "$writes"')
+
+
+    @pytest.mark.parametrize("name, condition, before", [
+        (
+            "Hold the state's head to this run's read, just before the write",
+            "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+            "Download the sealed plan back",
+        ),
+        (
+            "Hold the state's head to this run's read, just before the import",
+            "inputs.mode == 'repair' && inputs.repair_action == 'import'",
+            "Repair, import one object",
+        ),
+    ])
+    def test_each_write_holds_the_head_it_read_just_before(self, flow, name, condition, before):
+        steps = _steps(flow, "run")
+        step  = steps[_index(steps, name)]
+        assert step["if"] == condition
+        assert step["env"] == {"HEAD": "${{ steps.anchor.outputs.head }}"}
+        assert _shell_lines(step["run"])[1:3] == [
+            'terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/now.json"',
+            'python3 "$HELPER" head-digest --state "$RUNNER_TEMP/now.json" --expect "$HEAD" --for write',
+        ]
+        assert _index(steps, name) + 1 == _index(steps, before)
+
+
+    def test_a_repair_push_holds_its_candidate_to_the_live_head_before_the_push(self, flow):
+        lines = _shell_lines(_steps(flow, "run")[_index(_steps(flow, "run"), "Repair, push the candidate")]["run"])
+        bind  = next(i for i, line in enumerate(lines) if "bind-push" in line)
+        held  = lines.index('python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"')
+        push  = next(i for i, line in enumerate(lines) if "state push -force" in line)
+        assert bind < held < push

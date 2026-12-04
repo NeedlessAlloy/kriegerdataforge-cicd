@@ -191,7 +191,14 @@ elif args[:2] == ["providers", "schema"]:
 elif args[:2] == ["state", "list"]:
     print("example_project.this")
 elif args[:2] == ["state", "pull"]:
+    # the live state, or from its second pull on the moved one where a test names it
     state = os.environ["FAKE_BACKUP"] if reach == "scratch" else os.environ["FAKE_STATE"]
+    if reach != "scratch":
+        pulls = Path(os.environ["FAKE_PULLS"])
+        count = int(pulls.read_text(encoding = "utf-8")) + 1 if pulls.exists() else 1
+        pulls.write_text(str(count), encoding = "utf-8")
+        if os.environ.get("FAKE_STATE_MOVED") and count > 1:
+            state = os.environ["FAKE_STATE_MOVED"]
     print(Path(state).read_text(encoding = "utf-8"), end = "")
 elif args[:1] == ["plan"]:
     Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("-out="))).write_text("plan", encoding = "utf-8")
@@ -393,6 +400,7 @@ def _run(
     sealed: dict | None = None,
     withhold: tuple[str, ...] = (),
     attempt: str = "1",
+    moved: dict | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """
     The run job run once, the workflow's own unless a changed one is given, answering each step's outcome and every
@@ -420,6 +428,8 @@ def _run(
     stored = state if state is not None else {"version": 4, "lineage": "example-lineage", "serial": 7, "outputs": {}}
     (tmp_path / "state.json").write_text(json.dumps(stored), encoding = "utf-8")
     (tmp_path / "backup.json").write_text(json.dumps(backup if backup is not None else stored), encoding = "utf-8")
+    if moved is not None:
+        (tmp_path / "moved.json").write_text(json.dumps(moved), encoding = "utf-8")
     lines = "".join(json.dumps({"id": i, "entry": entry}) + "\n" for i, entry in enumerate(anchor or []))
     (tmp_path / "anchor.jsonl").write_text(lines, encoding = "utf-8")
     (tmp_path / "jwks.json").write_text(json.dumps({"keys": []}), encoding = "utf-8")
@@ -434,6 +444,8 @@ def _run(
         "FAKE_LOG": (tmp_path / "calls.jsonl").as_posix(),
         "FAKE_STATE": (tmp_path / "state.json").as_posix(),
         "FAKE_BACKUP": (tmp_path / "backup.json").as_posix(),
+        "FAKE_PULLS": (tmp_path / "pulls.txt").as_posix(),
+        "FAKE_STATE_MOVED": (tmp_path / "moved.json").as_posix() if moved is not None else "",
         "FAKE_ANCHOR": (tmp_path / "anchor.jsonl").as_posix(),
         "FAKE_JWKS": (tmp_path / "jwks.json").as_posix(),
         "FAKE_INSTALLED": (tmp_path / "installed.txt").as_posix(),
@@ -867,3 +879,60 @@ def test_a_switch_that_does_not_bind_the_live_credential_is_refused_before_any_c
     steps, calls = _run(tmp_path, "recovery", 2, enrolled = other, state = _recorded(BOOT), anchor = [BOOT])
     assert _stopped(steps) == ["head: Hold the backend to the enrollment switch, before any connection"]
     assert not _terraform(calls, "init")
+
+# ======================================================================================================================
+# A writer defers to a pending intent and holds the head it read (the design's 5.6 and 5.9, step 3d-2)
+# ======================================================================================================================
+
+def _pending() -> dict:
+    head = {"applied": BOOT, "head": INTENT_ENTRY, "pending": True}
+    return {
+        "version": 4,
+        "lineage": "example-lineage",
+        "serial": 8,
+        "outputs": {tr.ANCHOR_OUTPUT: {"value": head, "type": "object"}},
+    }
+
+
+@pytest.mark.parametrize("mode", ["apply", "acceptance"])
+def test_a_writer_defers_to_a_pending_intent_before_its_preflight(tmp_path, mode):
+    steps, calls = _run(
+        tmp_path,
+        mode,
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = _pending(),
+        anchor = [BOOT, INTENT_ENTRY],
+    )
+    assert _stopped(steps) == ["Read the anchor from the state's head"]
+    assert "defers" in next(step for step in steps if step["outcome"] == "failure")["stdout"]
+    assert not [call for call in _releases(calls) if call["script"] == "tf_inputs.py"]
+    assert not _terraform(calls, "plan") and not _terraform(calls, "apply")
+
+
+def test_a_run_that_writes_nothing_reads_a_pending_intent_and_goes_on(tmp_path):
+    steps, _calls_made = _run(
+        tmp_path,
+        "validate",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = _pending(),
+        anchor = [BOOT, INTENT_ENTRY],
+    )
+    assert _failed(steps) == []
+
+
+def test_a_head_moved_since_the_runs_read_stops_the_write_before_the_apply(tmp_path):
+    # an intent's checkpoint lands between the run's read and its write, whatever became of any reservation
+    steps, calls = _run(
+        tmp_path,
+        "apply",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = _recorded(BOOT),
+        anchor = [BOOT, INTENT_ENTRY],
+        moved = _pending(),
+    )
+    assert _stopped(steps) == ["Hold the state's head to this run's read, just before the write"]
+    assert "moved" in next(step for step in steps if step["outcome"] == "failure")["stdout"]
+    assert _terraform(calls, "plan") and not _terraform(calls, "apply")

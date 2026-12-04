@@ -6277,6 +6277,14 @@ runs two contracts.
    contract's frozen view gains the new job's Terraform calls, `init` and `state pull`, and the recovery's one more
    `state pull` of the scratch state before its plan, no script argument, release file, root name or exit handling
    changed (the design's 5.7, Round Table 124).
+7. **A writer's head, and its deferral.** The anchor's step writes the head it read as its output, and every run that
+   writes or plans for a write, the apply, the gate, the deploy, acceptance, repair and the named certification,
+   defers while that head is a pending intent, naming it and the runs that end it. Each write holds the state to that
+   head again under the group just before it writes, the apply's, the deploy's and acceptance's before acceptance's
+   download so only the claim stands between its verify and the apply, and repair's before its import, and a
+   repair's push requires its candidate to carry the live head. Each contract's frozen view gains those two state
+   pulls, no script argument, release file, root name or exit handling changed (the design's 5.6, 5.7 and 5.9). The
+   reservation record and a deploy's binding to its gate's head follow in this pull request.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its

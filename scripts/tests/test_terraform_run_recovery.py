@@ -244,3 +244,52 @@ class TestTheCommands:
         assert tr.main([*args, "--environment", "dev", "--enrolled", "false", "--contract", "2"]) == 0
         written = dict(line.split("=", 1) for line in out.read_text(encoding = "utf-8").splitlines())
         assert written == {"enrolled": "false", "envelope": FIRST_USE, "commitments": "none", "live_head": "none"}
+
+# ======================================================================================================================
+# A writer defers to a pending intent and holds the head it read (the design's 5.6 and 5.9, step 3d-2)
+# ======================================================================================================================
+
+class TestTheWritersDeferralAndHead:
+    """
+    Every run that writes or plans for a write defers while the head is a pending intent, and holds the state to the
+    head it read just before it writes.
+    """
+    def test_a_writer_defers_to_a_pending_intent_naming_it_and_the_runs_that_end_it(self):
+        found = tr.pending_findings(_state(INTENT, applied = BOOT, pending = True), True)
+        assert len(found) == 1 and tr.entry_digest(INTENT) in found[0]
+        assert "the scheduled rotation, the owner's named rotation of that batch or the recovery" in found[0]
+
+
+    @pytest.mark.parametrize("state, writes", [
+        (_state(INTENT, applied = BOOT, pending = True), False),
+        (_state(INTENT, applied = BOOT), True),
+        (_state(None), True),
+    ])
+    def test_a_run_that_writes_nothing_or_a_head_not_pending_never_defers(self, state, writes):
+        assert tr.pending_findings(state, writes) == []
+
+
+    def test_the_anchor_command_writes_the_head_and_defers_a_writer(self, tmp_path, monkeypatch, capsys):
+        records = tmp_path / "anchor.jsonl"
+        records.write_text("", encoding = "utf-8")
+        jwks = tmp_path / "jwks.json"
+        jwks.write_text(json.dumps(published_keys((KID, KEY))), encoding = "utf-8")
+        state = tmp_path / "before.json"
+        state.write_text(json.dumps(_state(INTENT, applied = BOOT, pending = True)), encoding = "utf-8")
+        out = tmp_path / "out"
+        out.write_text("", encoding = "utf-8")
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
+        args = ["anchor", "--records", str(records), "--jwks", str(jwks), "--state", str(state), "--environment", "dev"]
+        args += ["--enrolled", "true", "--contract", "2", "--out", str(tmp_path / "snap.json"), "--writes", "true"]
+        assert tr.main(args) == 1
+        assert out.read_text(encoding = "utf-8") == f"head={tr.stored_head_digest(json.loads(state.read_text()))}\n"
+        assert "defers" in capsys.readouterr().out
+        assert not (tmp_path / "snap.json").exists()
+
+
+    def test_head_digest_for_a_write_names_the_move(self, tmp_path, capsys):
+        state = tmp_path / "now.json"
+        state.write_text(json.dumps(_state(INTENT, applied = BOOT)), encoding = "utf-8")
+        assert tr.main(["head-digest", "--state", str(state), "--expect", "none", "--for", "write"]) == 1
+        assert "moved" in capsys.readouterr().out
