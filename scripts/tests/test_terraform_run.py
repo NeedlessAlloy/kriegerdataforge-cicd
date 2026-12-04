@@ -269,6 +269,42 @@ class TestSeal:
     def test_the_version_verified_is_returned_for_the_install(self):
         assert tr.verified_terraform_version(tr.seal(_fields(), KEY)) == "1.17.1"
 
+
+    def test_the_seals_read_passes_a_sealed_manifest_whatever_its_fields_against_the_deploy(self):
+        # contract 2's deploy reads the seal, schema and floor alone before its Terraform is installed, and the full
+        # verify after its preflight judges every compared field, the age and the hashes (D-117)
+        old = tr.seal(_fields(created_at = "2020-01-01T00:00:00Z", gate_run_id = "10", secret_hashes = {}), KEY)
+        assert tr.seal_findings(old, KEY, floor = "1.17.0") == []
+        assert tr.verify(old, KEY, _expected(), NOW, floor = "1.17.0")
+
+
+    def test_the_seals_read_refuses_a_broken_seal_and_judges_nothing_else(self):
+        manifest = tr.seal(_fields(terraform_version = "1.16.9", schema = 2), KEY)
+        manifest["fields"]["terraform_version"] = "1.17.1"
+        assert tr.seal_findings(manifest, KEY, floor = "1.17.0") == ["the manifest's seal does not hold"]
+        broken   = ["the manifest's seal does not hold"]
+        unsealed = ["the manifest holds no fields or no seal"]
+        assert tr.seal_findings(tr.seal(_fields(), KEY), "kdfmk-another", floor = "1.17.0") == broken
+        assert tr.seal_findings({"fields": _fields()}, KEY, floor = "1.17.0") == unsealed
+        assert tr.seal_findings([], KEY, floor = "1.17.0") == unsealed
+
+
+    @pytest.mark.parametrize("fields, word", [
+        ({"terraform_version": "1.16.9"}, "floor"),
+        ({"terraform_version": "1.17.1; curl"}, "X.Y.Z"),
+        ({"terraform_version": ""}, "X.Y.Z"),
+        ({"schema": 2}, "schema"),
+    ])
+    def test_the_seals_read_refuses_a_version_below_the_floor_or_another_schema(self, fields, word):
+        found = tr.seal_findings(tr.seal(_fields(**fields), KEY), KEY, floor = "1.17.0")
+        assert len(found) == 1 and word in found[0]
+        assert tr.verify(tr.seal(_fields(**fields), KEY), KEY, _expected(), NOW, floor = "1.17.0") == found
+
+
+    def test_the_seals_read_refuses_an_empty_key(self):
+        with pytest.raises(Refused):
+            tr.seal_findings(tr.seal(_fields(), KEY), "", floor = "1.17.0")
+
 # ======================================================================================================================
 # The run contract a release declares (design 5.6, Round Table 92, L12)
 # ======================================================================================================================
@@ -814,6 +850,25 @@ class TestCli:
         expected.write_text(json.dumps(_expected()), encoding = "utf-8")
         assert tr.main(["verify", "--manifest", str(manifest), "--expected", str(expected), "--floor", "1.17.0"]) == 0
         assert out.read_text(encoding = "utf-8") == "terraform_version=1.17.1\n"
+
+
+    def test_seal_version_writes_the_sealed_terraform_and_nothing_when_refused(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("TF_MANIFEST_KEY", KEY)
+        out = tmp_path / "out"
+        out.write_text("", encoding = "utf-8")
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text(json.dumps(tr.seal(_fields(), KEY)), encoding = "utf-8")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.17.0"]) == 0
+        assert out.read_text(encoding = "utf-8") == "terraform_version=1.17.1\n"
+        out.write_text("", encoding = "utf-8")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.18.0"]) == 1
+        monkeypatch.setenv("TF_MANIFEST_KEY", "kdfmk-another")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.17.0"]) == 1
+        monkeypatch.delenv("TF_MANIFEST_KEY")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.17.0"]) == 2
+        assert out.read_text(encoding = "utf-8") == ""
+        assert KEY not in capsys.readouterr().out
 
 
     @pytest.mark.parametrize("version, floor, code", [

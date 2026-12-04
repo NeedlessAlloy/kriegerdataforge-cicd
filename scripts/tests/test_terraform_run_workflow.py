@@ -99,6 +99,22 @@ GATE_LINES  = [
     'cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"',
 ]
 
+# the one step besides the verifies that reads the folder a download fills, contract 2's deploy reading the manifest's
+# seal, schema and floor and its Terraform before that Terraform is installed, its lines these and the plan never named
+# (the deploy mode's order, D-117)
+SEAL_READ  = "Check the gate's seal and read its Terraform"
+SEAL_LINES = [
+    "set -euo pipefail",
+    'python3 "$HELPER" seal-version --manifest "$RUNNER_TEMP/gate/manifest.json" --floor "$TF_FLOOR"',
+]
+
+# the three verifies by name, the deploy's under each contract and acceptance's
+VERIFY_NAMES = (
+    "Verify the gate's manifest",
+    "Verify the gate's manifest, contract 2",
+    "Verify the downloaded copy",
+)
+
 # the apply's own lines, the verified plan at its fixed path and nothing else applied
 APPLY_LINES = [
     "set -euo pipefail",
@@ -780,8 +796,9 @@ class TestThePlanProofAndTheRecord:
         assert "tfplan.proof.json" not in steps[_index(steps, "The policies")]["run"]
 
 
-    def test_a_deploy_decodes_the_gates_binary_with_the_manifests_terraform(self, flow):
-        steps  = _steps(flow, "run")
+    @pytest.mark.parametrize("contract", [1, 2])
+    def test_a_deploy_decodes_the_gates_binary_with_the_manifests_terraform(self, flow, contract):
+        steps  = _contract_steps(flow, contract)
         decode = _index(steps, "Decode the gate's plan")
         assert _if(steps, "Decode the gate's plan") == "inputs.mode == 'deploy'"
         assert 'show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/tfplan.proof.json"' in steps[decode]["run"]
@@ -1361,35 +1378,73 @@ def _downloads(steps: list[dict]) -> list[int]:
 def handoff_faults(flow: dict) -> list[str]:
     """
     Every way acceptance could verify or apply a copy the download did not bring back, or skip the seal or the upload,
-    so the handoff it runs is the deploy's (Codex's review of a2bdbd1, finding 2).
+    so the handoff it runs is the deploy's (Codex's review of a2bdbd1, finding 2), in each contract's run, each fault
+    named with the contract whose run shows it.
+    """
+    return [
+        f"contract {contract}, {fault}"
+        for contract in (1, 2)
+        for fault in _contract_handoff_faults(_contract_steps(flow, contract), contract)
+    ]
+
+
+def _contract_handoff_faults(steps: list[dict], contract: int) -> list[str]:
+    """
+    The handoff's faults in one contract's run. The deploy verifies before its Terraform is installed under contract
+    1, and under contract 2 reads the manifest's seal and Terraform alone then and verifies at once after its preflight
+    has made the hashes the verify compares, word for word acceptance's either way (the deploy mode's order, D-117).
     """
     faults: list[str] = []
-    steps  = _steps(flow, "run")
     seal   = _index(steps, "Seal the gate's manifest")
     upload = _index(steps, "Keep the plan and its manifest")
     for place in (seal, upload):
         if steps[place].get("if") != "inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'":
             faults.append(f"{steps[place]['name']} does not run in both the gate and acceptance")
-    verifies = (_index(steps, "Verify the gate's manifest"), _index(steps, "Verify the downloaded copy"))
+    deploy   = _index(steps, "Verify the gate's manifest")
+    back     = _index(steps, "Verify the downloaded copy")
+    verifies = (deploy, back)
+    reads    = [i for i, step in enumerate(steps) if SEAL_READ in step.get("name", "")]
     for i, step in enumerate(steps):
         text = json.dumps({key: value for key, value in step.items() if key != "name"})
         if "sealed" in text and i not in (seal, upload):
             faults.append(f"{step['name']} names the sealed folder")
-        gate = [line for line in _shell_lines(step.get("run", "")) if "$RUNNER_TEMP/gate" in line]
+        lines = _shell_lines(step.get("run", ""))
+        gate  = [line for line in lines if "$RUNNER_TEMP/gate" in line]
         if i in verifies and gate != GATE_LINES:
             faults.append(f"{step['name']} touches the downloaded copy other than to read, verify and apply it")
-        if i not in verifies and gate:
+        if i in reads and lines != SEAL_LINES:
+            faults.append(f"{step['name']} reads the downloaded copy other than to check its seal")
+        if i not in verifies and i not in reads and gate:
             faults.append(f"{step['name']} touches the folder a download fills")
         # inside a verify, the plan is named only to read the copy and to copy it to the apply's path, that copy its
         # last line (Codex's third read of 3b, of bc1fca8, finding 1)
-        lines = _shell_lines(step.get("run", ""))
         if i in verifies and ([line for line in lines if "tfplan" in line] != [GATE_LINES[0], GATE_LINES[2]]
                               or lines[-1:] != [GATE_LINES[2]]):
             faults.append(f"{step['name']} names the plan other than to read the copy and apply it last")
+    if steps[deploy].get("if") != "inputs.mode == 'deploy'":
+        faults.append("the deploy's verify runs in another mode")
+    if steps[deploy].get("run") != steps[back].get("run"):
+        faults.append("acceptance's verify is not the deploy's word for word")
+    own = ("GATE_RUN_ID", "GATE_RUN_ATTEMPT")
+    if ({key: value for key, value in (steps[deploy].get("env") or {}).items() if key not in own}
+            != {key: value for key, value in (steps[back].get("env") or {}).items() if key not in own}):
+        faults.append("acceptance's verify reads other values than the deploy's but its run's own")
+    download = _downloads(steps)[0]
+    setup    = _index(steps, "Set up Terraform for the deploy")
+    if contract == 1 and reads:
+        faults.append("contract 1's deploy reads the manifest's seal alone")
+    if contract == 1 and not download < deploy < setup:
+        faults.append("the deploy verifies other than between its download and its Terraform's installation")
+    if contract == 2 and (len(reads) != 1 or not download < reads[0] < setup):
+        faults.append("the deploy reads its Terraform other than once between its download and its installation")
+    if contract == 2 and any(steps[i].get("if") != "inputs.mode == 'deploy'" for i in reads):
+        faults.append("the seal's read runs in another mode")
+    if contract == 2 and deploy != _index(steps, "Map the inputs with the snapshot") + 1:
+        faults.append("the deploy's verify does not follow its preflight at once")
     # the verified copy is the plan applied, so between acceptance's verify and the apply stands the claim alone, and
     # nothing there touches the plan (Codex's second read of 3b, of e5cdd09, finding 1)
     apply  = _index(steps, "Terraform apply")
-    window = range(verifies[1] + 1, apply)
+    window = range(back + 1, apply)
     if [steps[i]["name"] for i in window] != ["Claim the gate run"]:
         faults.append("a step other than the claim stands between acceptance's verify and the apply")
     for i in window:
@@ -1439,7 +1494,7 @@ class TestTheAcceptanceHandoff:
         claim   = steps[_index(steps, "Claim the gate run")]
         if change.startswith("the verifies"):
             filled = 'if [ -d "$RUNNER_TEMP/sealed" ]; then cp "$RUNNER_TEMP/sealed/"* "$RUNNER_TEMP/gate/"; fi\n'
-            for name in ("Verify the gate's manifest", "Verify the downloaded copy"):
+            for name in VERIFY_NAMES:
                 step = steps[_index(steps, name)]
                 step["run"] = step["run"].replace("set -euo pipefail\n", "set -euo pipefail\n" + filled)
         elif change == "the seal skips acceptance":
@@ -1460,11 +1515,60 @@ class TestTheAcceptanceHandoff:
                 if change.startswith("the verifies end")
                 else 'cd "$RUNNER_TEMP" && cp local-plan tfplan\n'
             )
-            for name in ("Verify the gate's manifest", "Verify the downloaded copy"):
+            for name in VERIFY_NAMES:
                 steps[_index(steps, name)]["run"] += swap
         else:
             apply = steps[_index(steps, "Terraform apply")]
             apply["run"] = apply["run"].replace('"$RUNNER_TEMP/tfplan"', '"$RUNNER_TEMP/local-plan"')
+        assert handoff_faults(changed)
+
+
+    @pytest.mark.parametrize("change", [
+        "the seal's read copies the plan to the apply's path",
+        "the seal's read hashes the plan",
+        "the seal's read runs under contract 1 too",
+        "the seal's read runs in every mode",
+        "the seal's read is dropped",
+        "the seal's read follows Terraform's installation",
+        "contract 2's verify runs before its preflight",
+        "a step stands between contract 2's preflight and its verify",
+        "contract 2's verify runs a line acceptance's does not",
+        "contract 2's verify reads another value",
+        "contract 1's verify follows Terraform's installation",
+    ])
+    def test_each_way_around_the_deploy_modes_order_is_a_fault(self, flow, change):
+        # contract 2's deploy reads the seal and its Terraform alone before installing it and verifies at once after
+        # its preflight, word for word (the deploy mode's order, D-117)
+        changed = copy.deepcopy(flow)
+        steps   = _steps(changed, "run")
+        read    = steps[_index(steps, SEAL_READ)]
+        later   = steps[_index(steps, "Verify the gate's manifest, contract 2")]
+        if change == "the seal's read copies the plan to the apply's path":
+            read["run"] += 'cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"\n'
+        elif change == "the seal's read hashes the plan":
+            read["run"] += "sha256sum \"$RUNNER_TEMP/gate/tfplan\"\n"
+        elif change == "the seal's read runs under contract 1 too":
+            read["if"] = "inputs.mode == 'deploy'"
+        elif change == "the seal's read runs in every mode":
+            read["if"] = "steps.contract.outputs.number == '2'"
+        elif change == "the seal's read is dropped":
+            steps.remove(read)
+        elif change == "the seal's read follows Terraform's installation":
+            steps.remove(read)
+            steps.insert(_index(steps, "Set up Terraform for the deploy") + 1, read)
+        elif change == "contract 2's verify runs before its preflight":
+            steps.remove(later)
+            steps.insert(_index(steps, "Map the inputs with the snapshot"), later)
+        elif change == "a step stands between contract 2's preflight and its verify":
+            steps.insert(_index(steps, "Verify the gate's manifest, contract 2"), {"name": "Note it", "run": "true\n"})
+        elif change == "contract 2's verify runs a line acceptance's does not":
+            later["run"] = later["run"].replace("set -euo pipefail\n", "set -euo pipefail\nexport NOTE=1\n")
+        elif change == "contract 2's verify reads another value":
+            later["env"] = {**later["env"], "MAX_AGE": "${{ inputs.terraform_floor }}"}
+        else:
+            first = steps[_index(steps, "Verify the gate's manifest")]
+            steps.remove(first)
+            steps.insert(_index(steps, "Set up Terraform for the deploy") + 1, first)
         assert handoff_faults(changed)
 
 
@@ -1506,7 +1610,12 @@ class TestTheAcceptanceHandoff:
         assert _downloads(steps)[1] < place < _index(steps, "Claim the gate run")
         assert 'cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"' in back["run"]
         verifies = [s for s in steps if 'python3 "$HELPER" verify' in s.get("run", "")]
-        assert len(verifies) == 2
+        assert [steps.index(s) for s in verifies] == [_index(steps, name) for name in VERIFY_NAMES]
+        # each contract's run verifies twice, its deploy and acceptance, contract 2's deploy at its own place
+        for contract in (1, 2):
+            seen = [s for s in _contract_steps(flow, contract) if 'python3 "$HELPER" verify' in s.get("run", "")]
+            assert len(seen) == 2
+            assert all(s["run"] == deploy["run"] for s in seen)
 
 
     def test_acceptance_claims_its_own_run_then_applies_the_copy_and_marks_the_claim(self, flow):
@@ -1522,11 +1631,32 @@ class TestTheAcceptanceHandoff:
         assert _if(steps, "Mark the gate run's deployment") == "always() && steps.claim.outcome == 'success'"
 
 
-    def test_the_deploy_keeps_its_own_values(self, flow):
-        # nothing of the deploy changes, its run, attempt and artifact the named gate's
-        steps  = _steps(flow, "run")
+    @pytest.mark.parametrize("contract", [1, 2])
+    def test_the_deploy_keeps_its_own_values(self, flow, contract):
+        # nothing of the deploy changes, its run, attempt and artifact the named gate's, under either contract
+        steps  = _contract_steps(flow, contract)
         verify = steps[_index(steps, "Verify the gate's manifest")]
         assert verify["if"] == "inputs.mode == 'deploy'"
         assert verify["env"]["GATE_RUN_ID"] == "${{ steps.gate.outputs.gate_run_id }}"
         assert verify["env"]["GATE_RUN_ATTEMPT"] == "${{ steps.gate.outputs.gate_run_attempt }}"
-        assert _index(steps, "Verify the gate's manifest") < _index(steps, "Set up Terraform for the deploy")
+        before = _index(steps, SEAL_READ) if contract == 2 else _index(steps, "Verify the gate's manifest")
+        assert before < _index(steps, "Set up Terraform for the deploy")
+
+
+    def test_the_deploy_installs_the_terraform_its_contracts_check_read(self, flow):
+        # contract 1's from the verify, contract 2's from the seal's read, the only two steps that write it
+        steps = _steps(flow, "run")
+        setup = steps[_index(steps, "Set up Terraform for the deploy")]["with"]["terraform_version"]
+        assert " ".join(setup.split()) == (
+            "${{ steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version"
+            " || steps.verify.outputs.terraform_version }}"
+        )
+        wanted = steps[_index(steps, "Read the installed Terraform back")]["env"]["WANTED"]
+        assert " ".join(wanted.split()) == (
+            "${{ inputs.mode == 'deploy'"
+            " && (steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version"
+            " || steps.verify.outputs.terraform_version) || inputs.terraform_version }}"
+        )
+        assert steps[_index(steps, SEAL_READ)]["id"] == "seal_version"
+        assert steps[_index(steps, "Verify the gate's manifest")]["id"] == "verify"
+        assert "id" not in steps[_index(steps, "Verify the gate's manifest, contract 2")]

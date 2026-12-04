@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 import terraform_run as tr
 import yaml
-from tests.workflow_runner import posix_env, run_job
+from tests.workflow_runner import expand, posix_env, run_job
 
 ROOT     = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "terraform-run.yml"
@@ -55,9 +55,8 @@ MODES = {
     "rotate": ("dev", "true"),
 }
 
-# each contract and mode run, the rotate mode's runs contract 2's alone, and a contract 2 deploy, whose hashes are
-# compared after its preflight, step 3d's order, outside this matrix until then
-CASES = [(mode, 1) for mode in MODES if mode != "rotate"] + [(mode, 2) for mode in MODES if mode != "deploy"]
+# each contract and mode run, the rotate mode's runs contract 2's alone
+CASES = [(mode, 1) for mode in MODES if mode != "rotate"] + [(mode, 2) for mode in MODES]
 
 # the release's scripts each mode calls, in order, under either contract
 CALLED = {
@@ -133,7 +132,7 @@ if args[0] == os.environ.get("HELPER"):
     log({"kind": "helper", "command": args[1]})
     if args[1] in HANDOFF:
         sys.exit(subprocess.run([REAL, *args]).returncode)
-    if args[1] == "verify":
+    if args[1] in ("verify", "seal-version"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding = "utf-8") as handle:
             handle.write("terraform_version=" + os.environ["FAKE_TF_VERSION"] + "\n")
     if args[1] in ("seal", "record-seal"):
@@ -312,10 +311,15 @@ def _context(mode: str, environment: str, switch: str, enrolled: str, temp: Path
     return context
 
 
-def _uses(temp: Path):
+def _uses(temp: Path, log: Path):
     def play(step: dict, context: dict[str, object]) -> str:
         name = step["name"]
-        if name == "Download the gate's plan":
+        if name.startswith("Set up Terraform"):
+            # the version the step would install, as GitHub would render it
+            version = expand(str(step["with"]["terraform_version"]), context)
+            with log.open("a", encoding = "utf-8") as handle:
+                handle.write(json.dumps({"kind": "setup", "version": version}) + "\n")
+        elif name == "Download the gate's plan":
             (temp / "gate").mkdir(exist_ok = True)
             (temp / "gate" / "tfplan").write_text("plan", encoding = "utf-8")
             (temp / "gate" / "manifest.json").write_text("{}", encoding = "utf-8")
@@ -389,7 +393,7 @@ def _run(
         temp = tmp_path,
         base_env = env,
         bash = BASH,
-        uses = _uses(temp),
+        uses = _uses(temp, tmp_path / "calls.jsonl"),
     )
     log   = tmp_path / "calls.jsonl"
     calls = [json.loads(line) for line in log.read_text(encoding = "utf-8").splitlines()] if log.exists() else []
@@ -455,6 +459,32 @@ def test_each_contract_and_mode_hands_the_release_what_its_contract_names(tmp_pa
     assert not [call for call in releases if call is not preflight and call["secrets_file"]]
     assert all(call["env"]["TF_ROTATION_SNAPSHOT"] is None for call in releases if call is not preflight)
     assert all(call["env"]["TF_ROTATION_HELD_VERSIONS"] is None for call in releases)
+
+
+@pytest.mark.parametrize("contract", [1, 2])
+def test_a_deploy_installs_the_sealed_terraform_and_verifies_once_its_hashes_exist(tmp_path, contract):
+    # contract 1's deploy verifies before its Terraform is installed, contract 2's reads the seal and its Terraform
+    # alone then and verifies once its preflight has made the hashes, after the state is read (the deploy mode's order,
+    # D-117)
+    steps, calls = _run(tmp_path, "deploy", contract)
+    assert _failed(steps) == []
+    helper    = [call["command"] for call in calls if call["kind"] == "helper"]
+    setups    = [call["version"] for call in calls if call["kind"] == "setup"]
+    init      = _first(calls, lambda call: call["kind"] == "terraform" and call["args"][:1] == ["init"])
+    verify    = _first(calls, lambda call: call["kind"] == "helper" and call["command"] == "verify")
+    preflight = _first(calls, lambda call: call["kind"] == "release" and call["script"] == "tf_inputs.py")
+    apply     = _first(calls, lambda call: call["kind"] == "terraform" and call["args"][:1] == ["apply"])
+    assert setups == [TF_VERSION]
+    assert helper.count("verify") == 1
+    if contract == 1:
+        assert "seal-version" not in helper
+        assert preflight < verify < init < apply
+    else:
+        read = _first(calls, lambda call: call["kind"] == "helper" and call["command"] == "seal-version")
+        assert helper.count("seal-version") == 1
+        assert read < init < preflight < verify < apply
+        assert _first(calls, lambda call: call["kind"] == "terraform" and call["args"] == ["state", "pull"]) < preflight
+    assert (tmp_path / "runner-temp" / "tfplan").read_text(encoding = "utf-8") == "plan"
 
 
 def test_a_snapshot_exported_through_github_env_is_caught(tmp_path):

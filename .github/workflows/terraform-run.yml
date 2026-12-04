@@ -624,7 +624,7 @@ jobs:
 
       - name: Verify the gate's manifest
         id: verify
-        if: inputs.mode == 'deploy'
+        if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '1'
         env:
           TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
           TF_FLOOR: ${{ inputs.terraform_floor }}
@@ -659,6 +659,19 @@ jobs:
             --expected "$RUNNER_TEMP/expected.json" --floor "$TF_FLOOR" --max-age-hours "$MAX_AGE"
           cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"
 
+      # contract 2's deploy reads the Terraform the gate sealed before installing it, the seal, the schema and the floor
+      # checked and the plan left alone, its full check waiting for the hashes its preflight makes once the state is
+      # read, and running word for word after it (the deploy mode's order, D-117)
+      - name: Check the gate's seal and read its Terraform, contract 2
+        id: seal_version
+        if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          TF_FLOOR: ${{ inputs.terraform_floor }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" seal-version --manifest "$RUNNER_TEMP/gate/manifest.json" --floor "$TF_FLOOR"
+
       # ── Terraform, the caller's version for a plan, the manifest's for a deploy, read back either way ──────────────
       - name: Set up Terraform for a plan
         if: inputs.mode != 'deploy'
@@ -671,12 +684,17 @@ jobs:
         if: inputs.mode == 'deploy'
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
-          terraform_version: ${{ steps.verify.outputs.terraform_version }}
+          terraform_version: >-
+            ${{ steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version
+            || steps.verify.outputs.terraform_version }}
           terraform_wrapper: false
 
       - name: Read the installed Terraform back
         env:
-          WANTED: ${{ inputs.mode == 'deploy' && steps.verify.outputs.terraform_version || inputs.terraform_version }}
+          WANTED: >-
+            ${{ inputs.mode == 'deploy'
+            && (steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version
+            || steps.verify.outputs.terraform_version) || inputs.terraform_version }}
         run: |
           set -euo pipefail
           installed="$(terraform version -json \
@@ -766,7 +784,7 @@ jobs:
       # contract 2's preflight, once the anchor is read, handed the snapshot in its one variable and the file each
       # member of a composite is searched for alone in, reading the secrets file written just above and removing it. A
       # recovery, which reads no anchor, hands none, and a release declaring contract 2 refuses that (5.15) until the
-      # scratch recovery's own job (step 3d). A contract 2 deploy's order, its hashes compared after this, is 3d's
+      # scratch recovery's own job (step 3d). A contract 2 deploy compares the hashes it makes just below
       - name: Map the inputs with the snapshot, contract 2 (the caller's preflight)
         if: steps.contract.outputs.number == '2'
         env:
@@ -782,6 +800,44 @@ jobs:
             --secrets-file "$RUNNER_TEMP/tf-secrets.json" --var-file "$RUNNER_TEMP/tf-inputs.tfvars.json" \
             --hashes "$RUNNER_TEMP/tf-secret-hashes.json" --search "$RUNNER_TEMP/tf-search.json"
           rm -f "$RUNNER_TEMP/tf-secrets.json"
+
+      # contract 2's full check of the gate's manifest, word for word the deploy's above, once the preflight has made
+      # the hashes it compares, the plan copied to the apply's path only now (the deploy mode's order, D-117)
+      - name: Verify the gate's manifest, contract 2
+        if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          TF_FLOOR: ${{ inputs.terraform_floor }}
+          MAX_AGE: ${{ inputs.max_plan_age_hours }}
+          GATE_RUN_ID: ${{ steps.gate.outputs.gate_run_id }}
+          GATE_RUN_ATTEMPT: ${{ steps.gate.outputs.gate_run_attempt }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          IDENTITY: ${{ steps.identity.outputs.identity }}
+        run: |
+          set -euo pipefail
+          plan_sha="$(sha256sum "$RUNNER_TEMP/gate/tfplan" | cut -d' ' -f1)"
+          lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
+          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" <<'PY'
+          import json, os, sys
+          out, plan_sha, lock_sha = sys.argv[1:4]
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
+              hashes = json.load(fh)
+          expected = {
+              "gate_run_id": os.environ["GATE_RUN_ID"],
+              "gate_run_attempt": os.environ["GATE_RUN_ATTEMPT"],
+              "environment": os.environ["TARGET"],
+              "backend_identity": os.environ["IDENTITY"],
+              "commit": os.environ["EXPECTED_COMMIT"],
+              "plan_sha256": plan_sha,
+              "lock_sha256": lock_sha,
+              "secret_hashes": hashes,
+          }
+          with open(out, "w", encoding = "utf-8") as fh:
+              json.dump(expected, fh)
+          PY
+          python3 "$HELPER" verify --manifest "$RUNNER_TEMP/gate/manifest.json" \
+            --expected "$RUNNER_TEMP/expected.json" --floor "$TF_FLOOR" --max-age-hours "$MAX_AGE"
+          cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"
 
       # the PROD gate and deploy rest on the stored state only when the newest sealed record names it, the newest
       # judged alone, so a forged or broken newer one stops the run and never lets an older one stand in. Acceptance

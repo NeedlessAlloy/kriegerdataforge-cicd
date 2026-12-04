@@ -6251,15 +6251,24 @@ runs two contracts.
    refused. The unenrolled cases are first use, the bootstrap's recording apply and the anchor ignored after the way
    out. The scratch connection and the seal key are held to the newest trusted entry. A record, a token or an entry
    nested past the reader's depth is set aside, never an error that ends the read.
+5. **The deploy mode's order under contract 2.** A deploy installs the Terraform its gate sealed, and its full check
+   compares the secret hashes its preflight makes, which under contract 2 runs once the state is read. So contract 2's
+   deploy first checks the manifest's seal, schema and floor alone with the `seal-version` command and installs the
+   version it names, reading the manifest and never the plan, then reads the state and the anchor, runs its preflight,
+   and runs the deploy's verify word for word at once after it, the plan copied to the apply's path only then.
+   Contract 1's deploy is as it was. The handoff test holds each contract's run to two verifies, the deploy's and
+   acceptance's, alike word for word, and the seal's read to its one fixed line.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
 refusal of contract 1 once a generation exists cover the mixed window, and the bridge's order needs both in place at
 once. *A pinned `cryptography` for the signature.* Not taken, by the owner's choice, since the check runs in the job
 holding the environment's secrets, and a Codex read of the hand written check found no way to pass a forged token,
-and two ways to end a read, both fixed.
+and two ways to end a read, both fixed. *The existing verify run twice under contract 2, its hashes skipped the first
+time.* Not taken, by the owner's choice of 2026-12-04, since one command would then mean two checks the handoff test
+must tell apart, where a command of its own reads the manifest alone.
 
 **Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
 an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
-releases move to contract 2 first. A contract 2 deploy's order, its hashes compared after its preflight, the scratch
-recovery's job and the rotate mode's own steps follow in this pull request.
+releases move to contract 2 first. The scratch recovery's job and the rotate mode's own steps follow in this pull
+request.

@@ -321,6 +321,61 @@ def _parse_time(value: object) -> datetime | None:
         return None
 
 
+def _opened(manifest: object, key: str) -> tuple[dict, list[str]]:
+    """
+    The manifest's fields once its seal holds, the one check every other check of a manifest waits on.
+
+    Args:
+        manifest: The manifest the gate uploaded
+        key: TF_MANIFEST_KEY
+
+    Returns:
+        The fields and no finding, or no fields and the one finding that stops every other check
+    """
+    fields = manifest.get("fields") if isinstance(manifest, dict) else None
+    given  = manifest.get("seal") if isinstance(manifest, dict) else None
+    if not isinstance(fields, dict) or not isinstance(given, str) or not given:
+        return {}, ["the manifest holds no fields or no seal"]
+    if not hmac.compare_digest(_mac(fields, key), given):
+        return {}, ["the manifest's seal does not hold"]
+    return fields, []
+
+
+def _schema_findings(fields: dict) -> list[str]:
+    """
+    The sealed manifest's schema.
+
+    Args:
+        fields: The fields of a manifest whose seal holds
+
+    Returns:
+        The finding when the schema is not this workflow's, else none
+    """
+    if fields.get("schema") != MANIFEST_SCHEMA:
+        return [f"the manifest's schema is {fields.get('schema')!r}, not {MANIFEST_SCHEMA}"]
+    return []
+
+
+def _floor_findings(fields: dict, floor: str) -> list[str]:
+    """
+    The sealed manifest's Terraform version against the supported floor.
+
+    Args:
+        fields: The fields of a manifest whose seal holds
+        floor: The supported Terraform floor, X.Y.Z
+
+    Returns:
+        The finding when the version is below the floor or is no version, else none
+    """
+    version = fields.get("terraform_version")
+    try:
+        if version_tuple(version) < version_tuple(floor):
+            return [f"the manifest's Terraform {version} is below the floor {floor}"]
+    except Refused:
+        return ["the manifest's terraform_version is no version of the form X.Y.Z"]
+    return []
+
+
 def verify(
     manifest: dict,
     key: str,
@@ -344,15 +399,10 @@ def verify(
     Returns:
         One finding per failed check, empty when the manifest may be applied
     """
-    fields = manifest.get("fields") if isinstance(manifest, dict) else None
-    given  = manifest.get("seal") if isinstance(manifest, dict) else None
-    if not isinstance(fields, dict) or not isinstance(given, str) or not given:
-        return ["the manifest holds no fields or no seal"]
-    if not hmac.compare_digest(_mac(fields, key), given):
-        return ["the manifest's seal does not hold"]
-    found: list[str] = []
-    if fields.get("schema") != MANIFEST_SCHEMA:
-        found.append(f"the manifest's schema is {fields.get('schema')!r}, not {MANIFEST_SCHEMA}")
+    fields, refused = _opened(manifest, key)
+    if refused:
+        return refused
+    found = _schema_findings(fields)
     for name in COMPARED_FIELDS:
         if fields.get(name) != expected.get(name):
             cause = RERUN_CAUSE if name == "gate_run_attempt" else ""
@@ -364,13 +414,29 @@ def verify(
         found.append("the manifest was created after the deploy's own time")
     elif (now - created).total_seconds() > max_age_hours * 3600:
         found.append(f"the gate's plan is older than {max_age_hours} hours, a new gate is needed")
-    version = fields.get("terraform_version")
-    try:
-        if version_tuple(version) < version_tuple(floor):
-            found.append(f"the manifest's Terraform {version} is below the floor {floor}")
-    except Refused:
-        found.append("the manifest's terraform_version is no version of the form X.Y.Z")
+    found.extend(_floor_findings(fields, floor))
     return found
+
+
+def seal_findings(manifest: dict, key: str, *, floor: str) -> list[str]:
+    """
+    What a deploy under run contract 2 reads of the gate's manifest before its Terraform is installed, since its full
+    check waits for the secret hashes the preflight makes once the state is read. The seal first and nothing else
+    judged when it fails, then the schema and the floor, so the Terraform installed is the version the gate sealed.
+    The full check, ``verify``, runs after the preflight all the same (the deploy mode's order, D-117).
+
+    Args:
+        manifest: The manifest the gate uploaded
+        key: TF_MANIFEST_KEY
+        floor: The supported Terraform floor, X.Y.Z
+
+    Returns:
+        One finding per failed check, empty when the manifest's Terraform may be installed
+    """
+    fields, refused = _opened(manifest, key)
+    if refused:
+        return refused
+    return _schema_findings(fields) + _floor_findings(fields, floor)
 
 
 def verified_terraform_version(manifest: dict) -> str:
@@ -1849,6 +1915,11 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     verify_cmd.add_argument("--max-age-hours", type = int, default = DEFAULT_MAX_AGE_HOURS)
     verify_cmd.add_argument("--key-env", default = "TF_MANIFEST_KEY")
 
+    version_cmd = sub.add_parser("seal-version", help = "check the manifest's seal and floor, write its Terraform")
+    version_cmd.add_argument("--manifest", required = True)
+    version_cmd.add_argument("--floor", required = True)
+    version_cmd.add_argument("--key-env", default = "TF_MANIFEST_KEY")
+
     least_cmd = sub.add_parser("at-least", help = "check a version is at or above a floor")
     least_cmd.add_argument("--version", required = True)
     least_cmd.add_argument("--floor", required = True)
@@ -1971,6 +2042,13 @@ def main(argv: list[str] | None = None) -> int:
                 max_age_hours = args.max_age_hours,
             )
             code     = _report(found, "Manifest check")
+            if code == 0:
+                _write_output("terraform_version", verified_terraform_version(manifest))
+            return code
+        if args.command == "seal-version":
+            manifest = _read_json(args.manifest)
+            found    = seal_findings(manifest, os.environ.get(args.key_env, ""), floor = args.floor)
+            code     = _report(found, "Manifest seal")
             if code == 0:
                 _write_output("terraform_version", verified_terraform_version(manifest))
             return code
