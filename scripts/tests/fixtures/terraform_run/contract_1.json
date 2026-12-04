@@ -55,6 +55,9 @@
         "fi",
         "fi",
         "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/before.json\"",
+        "if [ \"$MODE\" = rotate ]; then",
+        "python3 \"$HELPER\" marker --state \"$RUNNER_TEMP/before.json\" --release \"$RELEASE\"",
+        "fi",
         "if ! { python3 scripts/tf_state_rules.py --existing-only --base \"$STATE_RULES\" --stored \"$RUNNER_TEMP/before.json\" --existing-out \"$RUNNER_TEMP/state-rules-stored.json\" && python3 scripts/tf_state_extra.py --state \"$RUNNER_TEMP/before.json\" --schema \"$RUNNER_TEMP/schema.json\" --rules \"$RUNNER_TEMP/state-rules-stored.json\" && python3 scripts/tf_state_proof.py --state \"$RUNNER_TEMP/before.json\" --schema \"$RUNNER_TEMP/schema.json\" --rules \"$RUNNER_TEMP/state-rules-stored.json\"; }; then",
         "if [ \"$MODE\" != repair ]; then",
         "exit 1",
@@ -66,7 +69,7 @@
       ]
     },
     {
-      "if": "inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'deploy'",
+      "if": "inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'deploy' || inputs.mode == 'rotate'",
       "env": {
         "STATE_RULES": "${{ inputs.state_rules_path }}",
         "MANIFEST_PATH": "${{ inputs.manifest_path }}"
@@ -179,11 +182,11 @@
       "line": "terraform -chdir=\"$TF_DIR\" show -no-color \"$RUNNER_TEMP/tfplan\""
     },
     {
-      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance' || (inputs.mode == 'validate' && inputs.certify_digest != '')",
+      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance' || (inputs.mode == 'validate' && inputs.certify_digest != '') || inputs.mode == 'rotate'",
       "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/now.json\""
     },
     {
-      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance' || inputs.mode == 'rotate'",
       "line": "terraform -chdir=\"$TF_DIR\" apply -input=false -var-file=\"$RUNNER_TEMP/tf-inputs.tfvars.json\" \"$RUNNER_TEMP/tfplan\""
     },
     {

@@ -44,6 +44,9 @@
         "fi",
         "fi",
         "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/before.json\"",
+        "if [ \"$MODE\" = rotate ]; then",
+        "python3 \"$HELPER\" marker --state \"$RUNNER_TEMP/before.json\" --release \"$RELEASE\"",
+        "fi",
         "if ! { python3 scripts/tf_state_rules.py --existing-only --base \"$STATE_RULES\" --stored \"$RUNNER_TEMP/before.json\" --existing-out \"$RUNNER_TEMP/state-rules-stored.json\" && python3 scripts/tf_state_extra.py --state \"$RUNNER_TEMP/before.json\" --schema \"$RUNNER_TEMP/schema.json\" --rules \"$RUNNER_TEMP/state-rules-stored.json\" && python3 scripts/tf_state_proof.py --state \"$RUNNER_TEMP/before.json\" --schema \"$RUNNER_TEMP/schema.json\" --rules \"$RUNNER_TEMP/state-rules-stored.json\"; }; then",
         "if [ \"$MODE\" != repair ]; then",
         "exit 1",
@@ -57,7 +60,8 @@
     {
       "env": {
         "TF_MANIFEST_KEY": "${{ secrets.TF_MANIFEST_KEY }}",
-        "MANIFEST_PATH": "${{ inputs.manifest_path }}"
+        "MANIFEST_PATH": "${{ inputs.manifest_path }}",
+        "HOLD_KIND": "${{ steps.anchor.outputs.hold_kind }}"
       },
       "run": [
         "set -euo pipefail",
@@ -65,12 +69,17 @@
         "TF_ROTATION_SNAPSHOT=\"$(cat \"$RUNNER_TEMP/tf-snapshot.json\")\"",
         "export TF_ROTATION_SNAPSHOT",
         "fi",
+        "if [ -f \"$RUNNER_TEMP/tf-held.json\" ]; then",
+        "TF_ROTATION_HELD_VERSIONS=\"$(cat \"$RUNNER_TEMP/tf-held.json\")\"",
+        "TF_ROTATION_HOLD_KIND=\"$HOLD_KIND\"",
+        "export TF_ROTATION_HELD_VERSIONS TF_ROTATION_HOLD_KIND",
+        "fi",
         "python3 scripts/tf_inputs.py --environment \"$TARGET\" --manifest \"$MANIFEST_PATH\" --release \"v$RELEASE\" --secrets-file \"$RUNNER_TEMP/tf-secrets.json\" --var-file \"$RUNNER_TEMP/tf-inputs.tfvars.json\" --hashes \"$RUNNER_TEMP/tf-secret-hashes.json\" --search \"$RUNNER_TEMP/tf-search.json\"",
         "rm -f \"$RUNNER_TEMP/tf-secrets.json\""
       ]
     },
     {
-      "if": "inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'deploy'",
+      "if": "inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'deploy' || inputs.mode == 'rotate'",
       "env": {
         "STATE_RULES": "${{ inputs.state_rules_path }}",
         "MANIFEST_PATH": "${{ inputs.manifest_path }}"
@@ -81,7 +90,7 @@
       ]
     },
     {
-      "if": "inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply'",
+      "if": "inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply' || inputs.mode == 'rotate'",
       "env": {
         "STATE_RULES": "${{ inputs.state_rules_path }}"
       },
@@ -183,11 +192,11 @@
       "line": "terraform -chdir=\"$TF_DIR\" show -no-color \"$RUNNER_TEMP/tfplan\""
     },
     {
-      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance' || (inputs.mode == 'validate' && inputs.certify_digest != '')",
+      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance' || (inputs.mode == 'validate' && inputs.certify_digest != '') || inputs.mode == 'rotate'",
       "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/now.json\""
     },
     {
-      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance' || inputs.mode == 'rotate'",
       "line": "terraform -chdir=\"$TF_DIR\" apply -input=false -var-file=\"$RUNNER_TEMP/tf-inputs.tfvars.json\" \"$RUNNER_TEMP/tfplan\""
     },
     {

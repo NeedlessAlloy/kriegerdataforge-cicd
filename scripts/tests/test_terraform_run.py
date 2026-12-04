@@ -32,6 +32,17 @@ DROPS  = ["TF_STATE_PG_CONN_STR", "TF_STATE_RECOVERY_CONN_STR", "TF_MANIFEST_KEY
 # a backend identity the proof records bind, made up
 IDENTITY = "db.example.test:5432/terraform?schema=dev"
 
+# the least bootstrap and the intent chained to it, the design's 5.15 vectors, as the anchor's root output holds them
+BOOTSTRAP  = {"environment": "dev", "kind": "bootstrap", "predecessor": None, "v": 1}
+INTENT     = {
+    "environment": "dev",
+    "kind": "intent",
+    "predecessor": "30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c",
+    "v": 1,
+}
+RECORDED   = {"applied": BOOTSTRAP, "head": BOOTSTRAP, "pending": False}
+CHECKPOINT = {"applied": BOOTSTRAP, "head": INTENT, "pending": True}
+
 # ======================================================================================================================
 # Versions
 # ======================================================================================================================
@@ -148,6 +159,80 @@ class TestNoChanges:
 
     def test_a_plan_marked_errored_is_a_change(self):
         assert tr.no_change_findings({"errored": True}, "v0.11.0")
+
+
+def _anchor(actions: list[str], after: object, before: object = None) -> dict:
+    return {"rotation_anchor_head": {"actions": actions, "before": before, "after": after}}
+
+
+class TestTheAnchorsOutput:
+    """
+    The anchor's root output may move only to exactly the output the run's snapshot names, a recorded head's one
+    change, every other move a change as before (the terraform rotation's design, 5.15, step 3d-3).
+    """
+    @pytest.mark.parametrize(
+        "change",
+        [_anchor(["create"], RECORDED), _anchor(["update"], CHECKPOINT, RECORDED)],
+        ids = ["the-bootstrap-recorded", "a-checkpoint"],
+    )
+    def test_the_move_to_the_snapshots_output_passes(self, change):
+        expected = change["rotation_anchor_head"]["after"]
+        plan     = _plan([("a", ["no-op"])], {**_marker("v0.10.0", "v0.11.0"), **change})
+        assert tr.no_change_findings(plan, "v0.11.0", expected) == []
+        assert tr.differences(plan, "v0.11.0", expected) == []
+
+
+    def test_with_no_snapshot_every_move_of_the_output_is_a_change(self):
+        found = tr.no_change_findings(_plan([], _anchor(["create"], RECORDED)), "v0.11.0")
+        assert len(found) == 1 and "rotation_anchor_head" in found[0] and "snapshot" in found[0]
+
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            {**CHECKPOINT, "pending": False},
+            {**CHECKPOINT, "pending": 1},
+            {**CHECKPOINT, "head": BOOTSTRAP},
+            {**CHECKPOINT, "extra": True},
+            None,
+            json.dumps(CHECKPOINT),
+        ],
+        ids = ["pending-flipped", "pending-one", "another-head", "an-extra-key", "unknown", "a-string"],
+    )
+    def test_a_move_to_anything_else_is_a_change(self, after):
+        plan = _plan([], _anchor(["update"], after, RECORDED))
+        assert len(tr.no_change_findings(plan, "v0.11.0", CHECKPOINT)) == 1
+
+
+    def test_the_outputs_delete_is_a_change_whatever_the_snapshot(self):
+        plan = _plan([], _anchor(["delete"], None, RECORDED))
+        assert len(tr.no_change_findings(plan, "v0.11.0", RECORDED)) == 1
+
+
+    def test_a_resource_change_beside_the_admitted_move_is_still_a_change(self):
+        plan  = _plan([("a.b", ["update"])], _anchor(["update"], CHECKPOINT, RECORDED))
+        found = tr.no_change_findings(plan, "v0.11.0", CHECKPOINT)
+        assert found == ["a.b plans ['update']"]
+
+
+    def test_the_cli_reads_the_snapshots_output_and_none_where_no_file_is(self, tmp_path):
+        plan     = tmp_path / "plan.json"
+        snapshot = tmp_path / "tf-snapshot.json"
+        plan.write_text(json.dumps(_plan([], _anchor(["update"], CHECKPOINT, RECORDED))), encoding = "utf-8")
+        argv = ["no-changes", "--plan", str(plan), "--release", "v0.11.0", "--snapshot", str(snapshot)]
+        assert tr.main(argv) == 1
+        snapshot.write_text(tr.snapshot_envelope("dev", True, CHECKPOINT), encoding = "utf-8")
+        assert tr.main(argv) == 0
+
+
+    @pytest.mark.parametrize("text", ["[]", "{}", '{"output": 3}', "not json"])
+    def test_a_snapshot_that_is_no_envelope_is_refused(self, tmp_path, text):
+        plan     = tmp_path / "plan.json"
+        snapshot = tmp_path / "tf-snapshot.json"
+        plan.write_text(json.dumps(_plan([])), encoding = "utf-8")
+        snapshot.write_text(text, encoding = "utf-8")
+        argv = ["no-changes", "--plan", str(plan), "--release", "v0.11.0", "--snapshot", str(snapshot)]
+        assert tr.main(argv) == 2
 
 # ======================================================================================================================
 # The sealed plan manifest

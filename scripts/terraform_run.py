@@ -9,7 +9,8 @@ The release's tag is resolved once by `check_release_commit.py`, the one release
 its floor held by `at-least` here.
 
   no-changes  A plan of no changes, no resource change and no output change, the release marker's move to the run's
-              own release the one change expected and checked to be the marker alone (Round Table 80, L4).
+              own release the one change expected and checked to be the marker alone (Round Table 80, L4), and with
+              --snapshot the anchor's root output moving to exactly the output the run's snapshot names (D-117).
   seal        The gate's plan manifest sealed by an HMAC-SHA256 under TF_MANIFEST_KEY over its canonical JSON.
   verify      A deploy's check of that manifest, the seal first, then each field equal to the deploy's own, the plan's
               age within its limit, the Terraform version's syntax and floor, in that order, since every field is
@@ -34,6 +35,10 @@ its floor held by `at-least` here.
   anchor      The anchor's check once the state is read, each entry's attestation, GitHub's token, checked by its
               signature and claims, the chain taken forward from the state's head, the scratch connection and the
               seal key held to the newest trusted entry, and the snapshot a contract 2 preflight is handed (D-117).
+  held-versions The version the state holds at every instance with a write only attribute's version, by address, the
+              rotate mode's hold variable, the caller's resolver choosing which it holds (D-117).
+  marker      The rotate mode's hold of the state's release marker, exactly vX.Y.Z, to the release its caller
+              resolved, a moved release deferring the run to the next (Round Table 126).
 
 Prints names, addresses and digests alone, never a secret. Exit 0 when the check passes, 1 when it finds anything,
 2 on a refusal, an input it will not read.
@@ -72,6 +77,9 @@ SCHEMA: re.Pattern[str] = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 # a sha256 as the helper prints one, 64 lower case hex digits
 SHA256: re.Pattern[str] = re.compile(r"[0-9a-f]{64}")
+
+# a full commit as git names one, 40 lower case hex digits, the form the caller resolves and an intent binds
+COMMIT_SHA: re.Pattern[str] = re.compile(r"[0-9a-f]{40}")
 
 # the manifest's schema, and how long a gate's plan stays good unless the owner sets another limit
 MANIFEST_SCHEMA:       int = 2
@@ -125,6 +133,12 @@ HOLD_KINDS:        tuple[str, ...] = ("decision", "intent")
 SEARCH_ARGUMENT:   str             = "--search"
 SEARCH_FILE:       str             = "tf-search.json"
 
+# a write only attribute's version, Terraform's own naming, the one attribute of a resource instance whose version the
+# hold reads from the state, the provider and the address never named here (the design's 5.9), and what a repair's
+# candidate keeps at each such address beside its version, its identity and its targets (the design's 5.7, Repair)
+WO_VERSION_SUFFIX: str             = "_wo_version"
+HELD_ATTRIBUTES:   tuple[str, ...] = ("id", "target")
+
 # the rotation's literal forms (the design's 5.15), each version 1, the environments a run names, the fingerprint's
 # and the setter commitment's fixed prefixes, and the one field an entry's digest leaves out
 ROTATION_V:          int             = 1
@@ -140,9 +154,29 @@ ENTRY_UNSIGNED_SKIP: str             = "attestation"
 ANCHOR_ENV_PREFIX: str             = "rotation-anchor-"
 ANCHOR_PAYLOAD:    str             = "rotation_anchor_entry"
 ANCHOR_OUTPUT:     str             = "rotation_anchor_head"
-ENTRY_KINDS:       tuple[str, ...] = ("bootstrap", "intent", "completion", "named-inputs", "recovery", "retirement")
+ENTRY_KINDS:       tuple[str, ...] = (
+    "bootstrap",
+    "intent",
+    "completion",
+    "named-inputs",
+    "recovery",
+    "retirement",
+    "commitment",
+    "proof",
+)
 SLOT_NAMES:        tuple[str, ...] = ("A", "B")
 HELD_NAMES:        tuple[str, ...] = ("scratch", "seal_key")
+
+# the two entries the driver appends after an intent and the state never records, a minted slot's commitment and the
+# time a phase's completion was proved, each naming the intent it serves, the proof's time UTC to the whole second
+# (the design's 5.6, job graph steps 5 and 9, the owner's answer of 2026-12-04)
+TAIL_KINDS: tuple[str, ...] = ("commitment", "proof")
+UTC_SECOND: re.Pattern[str] = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+# the rotate mode's steps, each one plan and one apply under the group, and the entries a recorded decision names, a
+# phase's completion, a named input's accepted binding and a retirement (the design's 5.6, step 3d-3)
+ROTATE_STEPS:   tuple[str, ...] = ("checkpoint", "apply", "confirm", "record")
+DECISION_KINDS: tuple[str, ...] = ("completion", "named-inputs", "retirement")
 
 # what a scratch recovery's preliminary job hands the scratch job, each a job output read as HEAD_<NAME>, every one
 # public (the design's 5.7, Round Table 124)
@@ -230,13 +264,30 @@ def version_tuple(version: str) -> tuple[int, int, int]:
 # A plan of no changes
 # ======================================================================================================================
 
-def no_change_findings(plan: dict, release: str) -> list[str]:
+def _same_json(value: object, expected: dict) -> bool:
     """
-    Every change a plan holds beyond the release marker's move to the run's own release.
+    Whether a value a plan shows is exactly the expected object, compared as canonical JSON so true is never 1.
+
+    Args:
+        value: The value the plan shows
+        expected: The object it must be
+
+    Returns:
+        True when the two are the same JSON
+    """
+    return isinstance(value, dict) and canonical(value) == canonical(expected)
+
+
+def no_change_findings(plan: dict, release: str, anchor: dict | None = None) -> list[str]:
+    """
+    Every change a plan holds beyond the release marker's move to the run's own release, and beyond the anchor's root
+    output moving to exactly the output the run's snapshot names, the one change of a recorded head (the terraform
+    rotation's design, 5.6 and 5.15).
 
     Args:
         plan: The plan as `terraform show -json` writes it
         release: The run's release, the tag's name, e.g. v0.11.0
+        anchor: The snapshot envelope's output, the root output this run's apply writes, None when it hands none
 
     Returns:
         One finding per change, by address or output name, empty for a plan of no changes
@@ -254,23 +305,60 @@ def no_change_findings(plan: dict, release: str) -> list[str]:
             continue
         if name == RELEASE_OUTPUT and actions in (["update"], ["create"]) and change.get("after") == release:
             continue
-        found.append(f"output {name} plans {actions}, only {RELEASE_OUTPUT} may move, and only to {release}")
+        if (
+            name == ANCHOR_OUTPUT
+            and anchor is not None
+            and actions in (["update"], ["create"])
+            and _same_json(change.get("after"), anchor)
+        ):
+            continue
+        if name == ANCHOR_OUTPUT:
+            found.append(f"output {name} plans {actions}, and may move only to the output the run's snapshot names")
+        else:
+            found.append(f"output {name} plans {actions}, only {RELEASE_OUTPUT} may move, and only to {release}")
     return found
 
 
-def differences(plan: dict, release: str) -> list[str]:
+def snapshot_output(path: str | None) -> dict | None:
     """
-    What validate lists for the owner, every change beyond the release marker's move and every address a refresh
-    found drifted from the stored state, which a no-op change hides and a certify would record (D-103).
+    The root output a run's snapshot names, read from the file the anchor's check wrote, None when it wrote none,
+    contract 1 and a recovery's plan among them.
+
+    Args:
+        path: The snapshot file, or None
+
+    Returns:
+        The envelope's output, None when there is no file or it names none
+
+    Raises:
+        Refused: When the file is no envelope
+    """
+    if path is None or not Path(path).is_file():
+        return None
+    envelope = _read_json(path)
+    if not isinstance(envelope, dict) or "output" not in envelope:
+        raise Refused("the snapshot is no envelope holding an output")
+    output = envelope["output"]
+    if output is not None and not isinstance(output, dict):
+        raise Refused("the snapshot's output is neither none nor an object")
+    return output
+
+
+def differences(plan: dict, release: str, anchor: dict | None = None) -> list[str]:
+    """
+    What validate lists for the owner, every change beyond the release marker's move and the anchor output's move to
+    the snapshot's, and every address a refresh found drifted from the stored state, which a no-op change hides and a
+    certify would record (D-103).
 
     Args:
         plan: The plan as `terraform show -json` writes it
         release: The run's release, the tag's name
+        anchor: The snapshot envelope's output, None when the run hands none
 
     Returns:
         One line per change or drifted address, names alone
     """
-    found = no_change_findings(plan, release)
+    found = no_change_findings(plan, release, anchor)
     for drift in plan.get("resource_drift") or []:
         actions = (drift.get("change") or {}).get("actions")
         found.append(f"{drift.get('address')} drifted from the stored state, {actions}")
@@ -804,6 +892,37 @@ def _marker(state: dict) -> str | None:
     return value[1:] if value.startswith("v") else value
 
 
+def marker_findings(state: dict, release: str) -> list[str]:
+    """
+    The rotate mode's hold of the state's release marker to the release its caller resolved, read from the state
+    pulled under the group before any of the release's scripts reads it, the marker exactly v and X.Y.Z. A marker
+    naming another release is a release that moved since the caller's read, so the run defers and the next run
+    resolves afresh (Round Table 126, L10, L7 and L16).
+
+    Args:
+        state: The state pulled under the group
+        release: The release the caller passed, X.Y.Z
+
+    Returns:
+        The deferral, none when the marker names the release
+
+    Raises:
+        Refused: When the release is no X.Y.Z, or the state holds no marker of the form vX.Y.Z
+    """
+    version_tuple(release)
+    outputs = state.get("outputs")
+    output  = outputs.get(RELEASE_OUTPUT) if isinstance(outputs, dict) else None
+    value   = output.get("value") if isinstance(output, dict) else None
+    if not isinstance(value, str) or not value.startswith("v") or not VERSION.fullmatch(value[1:]):
+        raise Refused("the state holds no release marker of the form vX.Y.Z, so the rotate mode applies nothing")
+    if value == f"v{release}":
+        return []
+    return [" ".join((
+        f"the state's marker is {value} and this run was handed v{release}, a release that moved since its caller",
+        "resolved it, so this run defers and the next run resolves the live release afresh",
+    ))]
+
+
 def bind_push_findings(
     candidate: bytes,
     live: bytes,
@@ -821,6 +940,8 @@ def bind_push_findings(
     The candidate must be the one reviewed, the live state unchanged since its digest, lineage and serial were read,
     a live state that moved sending the repair back to the recovery mode, and the candidate's release marker no older
     than the live one's unless the dispatch names that release, since an old version forgets every object made since.
+    Once the live state records a head, the candidate also agrees with it at every address holding a write only
+    version (the design's 5.7, Repair, step 3d-3).
 
     Args:
         candidate: The candidate pulled from the scratch schema
@@ -857,6 +978,8 @@ def bind_push_findings(
         named = named_release[1:] if named_release.startswith("v") else named_release
         if named != older:
             found.append(f"the candidate's release v{older} is older than the live v{newer}, and no dispatch named it")
+    if anchor_output(live_state) is not None:
+        found.extend(held_agreement_findings(candidate_state, live_state))
     return found
 
 # ======================================================================================================================
@@ -1161,6 +1284,148 @@ def held_versions(versions: dict) -> str:
         if type(version) is not int or version < 0:
             raise Refused(f"the state holds no whole number version at {address}")
     return canonical(versions).decode("ascii")
+
+
+def _instances(state: dict) -> dict[str, dict]:
+    """
+    Every current managed resource instance's attributes by the address Terraform prints, a data source and a deposed
+    object left out, since no plan writes either.
+
+    Args:
+        state: A pulled state, format 4
+
+    Returns:
+        Each address to its attributes
+
+    Raises:
+        Refused: When the state is not format 4, an index is neither a string nor a whole number, or two instances
+            print one address
+    """
+    if not isinstance(state, dict) or state.get("version") != 4:
+        raise Refused("the state is not of format 4")
+    found: dict[str, dict] = {}
+    for resource in state.get("resources") or []:
+        if not isinstance(resource, dict) or resource.get("mode") != "managed":
+            continue
+        module = resource.get("module") or ""
+        head   = (f"{module}." if module else "") + f"{resource.get('type')}.{resource.get('name')}"
+        for instance in resource.get("instances") or []:
+            if not isinstance(instance, dict) or instance.get("deposed"):
+                continue
+            attributes = instance.get("attributes")
+            address    = head + _index_text(instance.get("index_key"))
+            if address in found:
+                raise Refused(f"two instances of the state print the address {address}")
+            found[address] = attributes if isinstance(attributes, dict) else {}
+    return found
+
+
+def _index_text(key: object) -> str:
+    """
+    A resource instance's index as Terraform prints it in an address, none, a whole number, or a JSON string.
+
+    Args:
+        key: The instance's index_key
+
+    Returns:
+        The bracketed index, or nothing for none
+
+    Raises:
+        Refused: When the key is neither a string nor a whole number
+    """
+    if key is None:
+        return ""
+    if type(key) is int:
+        return f"[{key}]"
+    if isinstance(key, str):
+        return "[" + json.dumps(key, ensure_ascii = False) + "]"
+    raise Refused("a resource instance's index is neither a string nor a whole number")
+
+
+def state_versions(state: dict) -> dict[str, int]:
+    """
+    The version the state holds at every managed resource instance carrying a write only attribute's version, by the
+    address Terraform prints, read under the group in the job that plans, the hold's variable built from it. The
+    caller's resolver picks the addresses it holds from its own manifest, so nothing here names one (the terraform
+    rotation's design, 5.9). A deposed object is left out, since no plan writes it.
+
+    Args:
+        state: A pulled state, format 4
+
+    Returns:
+        Each address to its whole number version
+
+    Raises:
+        Refused: When the state is not format 4, an instance holds two such versions or one that is no whole number of
+            zero or more, or two instances print one address
+    """
+    return {address: version for address, (version, _attributes) in _versioned(state).items()}
+
+
+def _versioned(state: dict) -> dict[str, tuple[int, dict]]:
+    """
+    Every current managed instance holding a write only attribute's version, its version and its attributes, by the
+    address Terraform prints.
+
+    Args:
+        state: A pulled state, format 4
+
+    Returns:
+        Each address to its version and attributes
+
+    Raises:
+        Refused: As state_versions refuses
+    """
+    found: dict[str, tuple[int, dict]] = {}
+    for address, attributes in _instances(state).items():
+        versions = [
+            value
+            for name, value in attributes.items()
+            if isinstance(name, str) and name.endswith(WO_VERSION_SUFFIX) and value is not None
+        ]
+        if not versions:
+            continue
+        if len(versions) > 1:
+            raise Refused(f"{address} holds more than one write only version, so the hold cannot read it")
+        if type(versions[0]) is not int or versions[0] < 0:
+            raise Refused(f"the state holds no whole number version at {address}")
+        found[address] = (versions[0], attributes)
+    return found
+
+
+def held_agreement_findings(candidate: dict, live: dict) -> list[str]:
+    """
+    A repair's candidate agreeing with the live state at every address holding a write only version, the address on
+    both sides, its version, its identity and its targets the same, so a backup from before an ordinary apply that
+    carried a held change, or from another rotation, is refused and nothing is grafted onto it (the design's 5.7,
+    Repair, step 3d-3). Names alone, never a value.
+
+    Args:
+        candidate: The candidate pulled from the scratch schema
+        live: The live state pulled under the group
+
+    Returns:
+        One finding per address the two hold apart, none when they agree
+
+    Raises:
+        Refused: When either state cannot be read so
+    """
+    live_held, candidate_held = _versioned(live), _versioned(candidate)
+    found: list[str] = []
+    for address in sorted(set(live_held) | set(candidate_held)):
+        if address not in candidate_held:
+            found.append(f"{address} holds a write only version in the live state and none in the candidate")
+            continue
+        if address not in live_held:
+            found.append(f"{address} holds a write only version in the candidate and none in the live state")
+            continue
+        (live_version, live_attributes), (version, attributes) = live_held[address], candidate_held[address]
+        if version != live_version:
+            found.append(f"{address} holds another version in the candidate than in the live state")
+        for name in HELD_ATTRIBUTES:
+            if _state_json(attributes.get(name)) != _state_json(live_attributes.get(name)):
+                found.append(f"{address} holds another {name} in the candidate than in the live state")
+    return found
 
 # ======================================================================================================================
 # The anchor's check (the terraform rotation's design, 5.7)
@@ -1556,7 +1821,8 @@ def _trusted_path(
 def _checked_entry(entry: dict, environment: str, what: str) -> dict:
     """
     An entry the reader takes, held to its frozen first fields, version 1, the run's environment, a kind an entry is,
-    and a predecessor that is null for a bootstrap alone and a digest for every other kind.
+    and a predecessor that is null for a bootstrap alone and a digest for every other kind, a commitment or a proof
+    naming the intent it serves and a proof the time completion was proved.
 
     Args:
         entry: The entry without its attestation
@@ -1581,7 +1847,34 @@ def _checked_entry(entry: dict, environment: str, what: str) -> dict:
         raise Refused(f"the {what} is a {kind} whose predecessor is " + ("missing" if predecessor is None else "set"))
     if predecessor is not None:
         _hex64(predecessor, f"{what}'s predecessor")
+    if kind in TAIL_KINDS:
+        _hex64(entry.get("intent"), f"{what}'s intent")
+    if kind == "proof":
+        _utc_second(entry.get("proved_at"), f"{what}'s proved_at")
     return entry
+
+
+def _utc_second(value: object, what: str) -> str:
+    """
+    A time UTC to the whole second, YYYY-MM-DDTHH:MM:SSZ and a real date and time.
+
+    Args:
+        value: The time's text
+        what: Its name in a refusal
+
+    Returns:
+        The text
+
+    Raises:
+        Refused: When it is any other form or no real time
+    """
+    if not isinstance(value, str) or not UTC_SECOND.fullmatch(value):
+        raise Refused(f"the {what} is no time of the form YYYY-MM-DDTHH:MM:SSZ")
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise Refused(f"the {what} is no real date and time") from None
+    return value
 
 
 def _commitment(value: object, what: str) -> dict:
@@ -1874,6 +2167,278 @@ def pending_findings(state: dict, writes: bool) -> list[str]:
         f"the state's head is the pending intent {entry_digest(stored['head'])}, so this run defers,",
         "the scheduled rotation, the owner's named rotation of that batch or the recovery finishing it",
     ))]
+
+# ======================================================================================================================
+# The rotate mode's steps (the design's 5.6 and 5.9, step 3d-3)
+# ======================================================================================================================
+
+def _no_fraction(value: object, what: str) -> None:
+    """
+    A public value an intent's fact holds, JSON with no fraction, so it compares with the state's exactly.
+
+    Args:
+        value: The value
+        what: Its name in a refusal
+
+    Raises:
+        Refused: When it holds a fraction anywhere
+    """
+    if isinstance(value, (float, Decimal)):
+        raise Refused(f"the {what} holds a fraction, which no fact holds")
+    if isinstance(value, dict):
+        for item in value.values():
+            _no_fraction(item, what)
+    elif isinstance(value, list):
+        for item in value:
+            _no_fraction(item, what)
+
+
+def _fact(value: object, what: str) -> dict:
+    """
+    One side of an address's fact, absent, or present with the attributes the phase's definition names and their
+    values, a write only attribute's version among them and never a secret.
+
+    Args:
+        value: The fact
+        what: Its name in a refusal
+
+    Returns:
+        The fact
+
+    Raises:
+        Refused: When it is not as frozen
+    """
+    if isinstance(value, dict) and set(value) == {"present"} and value["present"] is False:
+        return value
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"present", "attributes"}
+        or value["present"] is not True
+        or not isinstance(value["attributes"], dict)
+        or not value["attributes"]
+    ):
+        raise Refused(f"the {what} is neither absent nor present with the attributes it holds")
+    for name, held in value["attributes"].items():
+        if not isinstance(name, str) or not name:
+            raise Refused(f"the {what} names an attribute with no name")
+        _no_fraction(held, what)
+    return value
+
+
+def intent_fields(entry: dict) -> dict:
+    """
+    The fields of an intent the rotate mode reads beside every entry's, the digest of the applied entry its facts were
+    computed from, the state digest they start from, the release and full commit they were derived from, the pointer
+    after the phase, and each address the phase changes with its fact before and after (the design's 5.6, Round
+    Table 126, L10), its generation, phase and obligations the driver's own.
+
+    Args:
+        entry: The intent without its attestation
+
+    Returns:
+        The intent
+
+    Raises:
+        Refused: When a field is not as frozen
+    """
+    if entry.get("kind") != "intent":
+        raise Refused(f"the entry is a {entry.get('kind')}, not an intent")
+    _hex64(entry.get("applied"), "intent's applied entry")
+    _hex64(entry.get("proof"), "intent's starting proof")
+    release = entry.get("release")
+    if not isinstance(release, str) or not release.startswith("v") or not VERSION.fullmatch(release[1:]):
+        raise Refused("the intent's release is no marker of the form vX.Y.Z")
+    if not isinstance(entry.get("commit"), str) or not COMMIT_SHA.fullmatch(entry["commit"]):
+        raise Refused("the intent's commit is no full commit of 40 lower case hex digits")
+    _pointer(entry.get("resources"), "intent's pointer")
+    facts = entry.get("facts")
+    if not isinstance(facts, dict) or not facts:
+        raise Refused("the intent names no address its phase changes")
+    for address, pair in facts.items():
+        if not isinstance(address, str) or not address:
+            raise Refused("the intent's facts name an empty address")
+        if not isinstance(pair, dict) or set(pair) != {"before", "after"}:
+            raise Refused(f"the intent's fact at {address} is not before and after alone")
+        _fact(pair["before"], f"intent's fact before at {address}")
+        _fact(pair["after"], f"intent's fact after at {address}")
+    return entry
+
+
+def facts_findings(state: dict, facts: dict, side: str) -> list[str]:
+    """
+    Each address an intent's phase changes that the state does not hold as its fact on one side, its presence and
+    every attribute the fact names, compared as canonical JSON, names alone and never a value.
+
+    Args:
+        state: A pulled state
+        facts: The intent's facts by address
+        side: before or after
+
+    Returns:
+        Each finding, none when every address holds its fact
+    """
+    held:  dict[str, dict] = _instances(state)
+    found: list[str]       = []
+    for address in sorted(facts):
+        fact       = facts[address][side]
+        attributes = held.get(address)
+        if fact["present"] is False:
+            if attributes is not None:
+                found.append(f"{address} is present, and the intent's fact {side} holds it absent")
+            continue
+        if attributes is None:
+            found.append(f"{address} is absent, and the intent's fact {side} holds it present")
+            continue
+        for name in sorted(fact["attributes"]):
+            if name not in attributes or _state_json(attributes[name]) != _state_json(fact["attributes"][name]):
+                found.append(f"{address} holds {name} other than the intent's fact {side}")
+    return found
+
+
+def _intent_pair(intent: dict, release: str, commit: str) -> None:
+    """
+    An intent is acted on only by a run handed the release and full commit its facts were derived from, so a release
+    or a tag that moved since its verify stops the step (Round Table 126, L10).
+
+    Args:
+        intent: The intent, its fields checked
+        release: The run's release, X.Y.Z
+        commit: The run's expected commit
+
+    Raises:
+        Refused: When either differs
+    """
+    if intent["release"] != f"v{release}" or intent["commit"] != commit:
+        raise Refused(" ".join((
+            f"the intent was derived from {intent['release']} at {intent['commit']}, and this run was handed",
+            f"v{release} at {commit}, so it acts on no other release or commit",
+        )))
+
+
+def _step_envelope(environment: str, slots: dict, inputs: dict, resources: dict, output: dict) -> str:
+    """
+    A rotate step's envelope, enrolled, its pointer and root output the step's own.
+
+    Args:
+        environment: The run's environment
+        slots: The newest trusted entry's slots
+        inputs: The newest trusted entry's inputs
+        resources: The pointer the plan's resources carry
+        output: The root output the apply writes
+
+    Returns:
+        The envelope's text
+    """
+    return snapshot_envelope(environment, True, output, resources = resources, slots = slots, inputs = inputs)
+
+
+def rotation_step(
+    step: str,
+    named: str,
+    environment: str,
+    data: bytes,
+    entries: list[dict],
+    verifies: Callable[[dict, str], bool],
+    release: str,
+    commit: str,
+) -> tuple[str, str, str]:
+    """
+    The snapshot a rotate step's one plan carries and the hold's kind, each step's envelope as the design's 5.15 table
+    gives it, once the state and the anchor show the step is the one due for the named entry (the design's 5.6), an
+    intent's steps each held to the release and commit its facts were derived from (Round Table 126, L10).
+
+    A checkpoint records an intent appended after the state's head, computed from the applied entry and starting from
+    the very state pulled, every resource on applied's pointer and the head the intent, pending. A resumed run finding
+    its own intent checkpointed with every address before plans no change and goes on. A phase's apply carries the
+    intent's pointer with the output as the checkpoint wrote it, every address still before, a partial result being
+    the reconciliation's. A confirmation, every address after, makes the intent applied and clears pending. A recorded
+    decision makes a completion, a named input's binding or a retirement the head over applied's pointer, never while
+    an intent is pending.
+
+    Args:
+        step: checkpoint, apply, confirm or record
+        named: The digest of the entry the step acts on, the caller's own
+        environment: The run's environment
+        data: The pulled state's bytes
+        entries: The anchor's entries
+        verifies: Whether an entry's attestation verifies, given the entry and its digest
+        release: The run's release, X.Y.Z, the one the state's marker names
+        commit: The run's expected commit
+
+    Returns:
+        The envelope's text, the hold's kind, and one line saying what was read
+
+    Raises:
+        Refused: When the step is not the one due, its entry stale, or a field not as frozen
+    """
+    if step not in ROTATE_STEPS:
+        raise Refused(f"the rotate step {step!r} is none of {', '.join(ROTATE_STEPS)}")
+    _hex64(named, "named entry")
+    state  = _state_of(data, "state")
+    stored = anchor_output(state)
+    if stored is None:
+        raise Refused("the state records no head, so no rotate step runs before the bootstrap is recorded")
+    try:
+        head_digest    = entry_digest(stored["head"])
+        applied_digest = entry_digest(stored["applied"])
+    except TypeError:
+        raise Refused(f"the state's {ANCHOR_OUTPUT} holds a number that is no whole number") from None
+    unsigned, verified, followers = _anchor_index(entries, verifies)
+    if head_digest not in unsigned:
+        raise Refused("the anchor ends before the state's head, shortened or deleted, so the owner's recovery decides")
+    path, _aside = _trusted_path(head_digest, verified, followers)
+    newest  = unsigned[path[-1]] if path else stored["head"]
+    pointer = _pointer(stored["applied"].get("resources"), "applied entry's pointer")
+    # every step's envelope enrolled, its slots and inputs the newest trusted entry's, given its pointer and output
+    envelope = functools.partial(
+        _step_envelope,
+        environment,
+        _slots(newest.get("slots"), "newest trusted entry's slots"),
+        _inputs(newest.get("inputs"), "newest trusted entry's inputs"),
+    )
+    if step == "record":
+        if stored["pending"]:
+            raise Refused(f"the state's head is the pending intent {head_digest}, and no decision is recorded over it")
+        if named not in path:
+            raise Refused(f"{named} is no trusted entry after the state's head {head_digest}")
+        entry = _checked_entry(unsigned[named], environment, "named decision")
+        if entry["kind"] not in DECISION_KINDS:
+            raise Refused(f"the named entry is a {entry['kind']}, which no recorded decision is")
+        output = {"applied": stored["applied"], "head": entry, "pending": False}
+        return envelope(pointer, output), "decision", f"the {entry['kind']} {named} recorded as the state's head"
+    if step == "checkpoint" and not stored["pending"]:
+        if named not in path:
+            raise Refused(f"{named} is no trusted entry after the state's head {head_digest}")
+        intent = intent_fields(_checked_entry(unsigned[named], environment, "named intent"))
+        _intent_pair(intent, release, commit)
+        if intent["applied"] != applied_digest:
+            raise Refused("the intent was computed from another applied entry, stale, so the driver supersedes it")
+        if intent["proof"] != state_digest(data):
+            raise Refused("the state moved since the intent's starting proof, stale, so the driver supersedes it")
+        output = {"applied": stored["applied"], "head": intent, "pending": True}
+        return envelope(pointer, output), "intent", f"the intent {named} checkpointed over {applied_digest}"
+    if not stored["pending"] or head_digest != named:
+        raise Refused(f"the state's head is not the pending intent {named}, so its checkpoint comes first")
+    intent = intent_fields(_checked_entry(stored["head"], environment, "state's pending head"))
+    _intent_pair(intent, release, commit)
+    if intent["applied"] != applied_digest:
+        raise Refused("the pending intent names another applied entry than the state's, so the recovery decides")
+    side  = "after" if step == "confirm" else "before"
+    found = facts_findings(state, intent["facts"], side)
+    if found:
+        cause = (
+            "not every address carries the intent's facts after, so pending stays set"
+            if step == "confirm"
+            else "the phase's apply left the state partly changed, so the reconciliation decides"
+        )
+        raise Refused(f"{cause}, " + "; ".join(found))
+    if step == "checkpoint":
+        # the checkpoint's own output over applied's pointer, a plan of no changes, so a resumed run goes on
+        return envelope(pointer, stored), "intent", f"the intent {named} is checkpointed already, its apply next"
+    if step == "apply":
+        return envelope(intent["resources"], stored), "intent", f"the intent {named} applied at its own pointer"
+    output = {"applied": stored["head"], "head": stored["head"], "pending": False}
+    return envelope(intent["resources"], output), "intent", f"the intent {named} confirmed, every address after"
 
 
 def stored_head_digest(state: dict) -> str:
@@ -2224,10 +2789,12 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     quiet_cmd = sub.add_parser("no-changes", help = "check a plan is a plan of no changes")
     quiet_cmd.add_argument("--plan", required = True)
     quiet_cmd.add_argument("--release", required = True)
+    quiet_cmd.add_argument("--snapshot", default = None)
 
     diff_cmd = sub.add_parser("differences", help = "list each change and drifted address, names alone")
     diff_cmd.add_argument("--plan", required = True)
     diff_cmd.add_argument("--release", required = True)
+    diff_cmd.add_argument("--snapshot", default = None)
 
     seal_cmd = sub.add_parser("seal", help = "seal the gate's plan manifest")
     seal_cmd.add_argument("--fields", required = True)
@@ -2314,6 +2881,14 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     anchor_cmd.add_argument("--scratch-env", default = "TF_STATE_RECOVERY_CONN_STR")
     anchor_cmd.add_argument("--seal-key-env", default = "TF_MANIFEST_KEY")
     anchor_cmd.add_argument("--writes", choices = ("true", "false"), default = "false")
+    anchor_cmd.add_argument("--rotate-step", choices = ROTATE_STEPS, default = None)
+    anchor_cmd.add_argument("--rotate-entry", default = "")
+    anchor_cmd.add_argument("--release", default = "")
+    anchor_cmd.add_argument("--commit", default = "")
+
+    marker_cmd = sub.add_parser("marker", help = "hold the state's release marker to the release the caller resolved")
+    marker_cmd.add_argument("--state", required = True)
+    marker_cmd.add_argument("--release", required = True)
 
     public_cmd = sub.add_parser("anchor-public", help = "read the live anchor and write a recovery's public values")
     public_cmd.add_argument("--records", required = True)
@@ -2334,6 +2909,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     head_cmd.add_argument("--state", required = True)
     head_cmd.add_argument("--expect", default = None)
     head_cmd.add_argument("--for", dest = "purpose", choices = ("candidate", "write"), default = "candidate")
+    head_cmd.add_argument("--entry", action = "store_true")
 
     reserve_cmd = sub.add_parser("reservations", help = "list the runs to look up, or defer to a live reservation")
     reserve_cmd.add_argument("--deployments", required = True)
@@ -2341,6 +2917,10 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     reserve_cmd.add_argument("--runs", default = None)
     reserve_cmd.add_argument("--defer-to", action = "append", choices = RESERVATION_KINDS, default = [])
     reserve_cmd.add_argument("--own-run", default = "")
+
+    held_cmd = sub.add_parser("held-versions", help = "write the versions the state holds, the hold's variable")
+    held_cmd.add_argument("--state", required = True)
+    held_cmd.add_argument("--out", required = True)
     return parser.parse_args(argv)
 
 
@@ -2476,9 +3056,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_cli_args(argv)
     try:
         if args.command == "no-changes":
-            return _report(no_change_findings(_read_json(args.plan), args.release), "Plan of no changes")
+            anchor = snapshot_output(args.snapshot)
+            return _report(no_change_findings(_read_json(args.plan), args.release, anchor), "Plan of no changes")
         if args.command == "differences":
-            listed = differences(_read_json(args.plan), args.release)
+            listed = differences(_read_json(args.plan), args.release, snapshot_output(args.snapshot))
             for line in listed:
                 print(line)
             print(f"==> {len(listed)} differences from the stored state and the configuration")
@@ -2638,6 +3219,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"==> {account}")
             if found:
                 return _report(found, "Anchor check")
+            if args.rotate_step is not None:
+                # the rotate step's own envelope in place of an ordinary run's
+                envelope, kind, account = rotation_step(
+                    args.rotate_step,
+                    args.rotate_entry,
+                    args.environment,
+                    data,
+                    entries,
+                    functools.partial(_attested, keys = keys, repository = repository),
+                    args.release,
+                    args.commit,
+                )
+                print(f"==> {account}")
+                _write_output("hold_kind", kind)
             if envelope is not None:
                 Path(args.out).write_text(envelope, encoding = "ascii")
                 print(f"==> the snapshot written, {args.out}")
@@ -2648,6 +3243,14 @@ def main(argv: list[str] | None = None) -> int:
             return _reservations_command(args)
         if args.command == "recovery-hold":
             return _recovery_hold_command(args)
+        if args.command == "head-digest" and args.entry:
+            # the digest of the entry the state records as its head, what a rotate step returns, none refused
+            stored = anchor_output(_state_of(Path(args.state).read_bytes(), "state"))
+            if stored is None:
+                print("REFUSED: the state records no head")
+                return 2
+            print(entry_digest(stored["head"]))
+            return 0
         if args.command == "head-digest":
             digest = stored_head_digest(_state_of(Path(args.state).read_bytes(), "state"))
             if args.expect is not None and digest != args.expect and args.purpose == "write":
@@ -2657,6 +3260,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERROR: the backup's head is {digest}, the live one {args.expect}, so it is no candidate")
                 return 1
             print(digest)
+            return 0
+        if args.command == "marker":
+            state = _state_of(Path(args.state).read_bytes(), "state")
+            return _report(marker_findings(state, args.release), "The state's marker held to the caller's release")
+        if args.command == "held-versions":
+            versions = state_versions(_state_of(Path(args.state).read_bytes(), "state"))
+            Path(args.out).write_text(held_versions(versions), encoding = "ascii", newline = "\n")
+            print(f"==> {len(versions)} addresses' versions as the state holds them, for the hold")
             return 0
         print(identity(os.environ.get(args.env_var, ""), args.schema))
         return 0

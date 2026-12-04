@@ -219,3 +219,125 @@ class TestHeldVersions:
     def test_each_malformed_hold_is_refused(self, versions, match):
         with pytest.raises(Refused, match = match):
             tr.held_versions(versions)
+
+
+def _instance(index: object, /, **attributes) -> dict:
+    return {"index_key": index, "attributes": attributes}
+
+
+def _resource(rtype: str, name: str, instances: list[dict], module: str = "", mode: str = "managed") -> dict:
+    resource = {"mode": mode, "type": rtype, "name": name, "instances": instances}
+    if module:
+        resource["module"] = module
+    return resource
+
+
+def _state(*resources: dict) -> dict:
+    return {"version": 4, "lineage": "made-up-lineage", "serial": 4, "resources": list(resources)}
+
+
+def _vector_state() -> dict:
+    """
+    The vector's two addresses as a state holds them, a write only value beside each version and a public attribute.
+    """
+    return _state(
+        _resource(
+            "example_project",
+            "variable",
+            [
+                _instance("EXAMPLE_INPUT", value_wo = None, value_wo_version = 3, key = "EXAMPLE_INPUT"),
+                _instance(
+                    "EXAMPLE_SESSION_SECRET",
+                    value_wo = None,
+                    value_wo_version = 7,
+                    key = "EXAMPLE_SESSION_SECRET",
+                ),
+                _instance("EXAMPLE_PLAIN", value = "public", key = "EXAMPLE_PLAIN"),
+            ],
+        ),
+    )
+
+
+class TestStateVersions:
+    """
+    The versions the state holds, read by the address Terraform prints at every instance with a write only
+    attribute's version, so the caller's resolver picks the ones it holds and cicd names none (the design's 5.9).
+    """
+    def test_the_vectors_state_gives_the_vectors_bytes(self):
+        case = VECTORS["held_versions"]
+        assert tr.state_versions(_vector_state()) == case["versions"]
+        assert tr.held_versions(tr.state_versions(_vector_state())) == case["bytes"]
+
+
+    def test_modules_numbers_and_no_index_print_as_terraform_prints_them(self):
+        state = _state(
+            _resource("example_secret", "one", [_instance(None, token_wo_version = 1)], module = "module.app"),
+            _resource(
+                "example_secret",
+                "many",
+                [_instance(0, token_wo_version = 2), _instance(1, token_wo_version = 3)],
+            ),
+            _resource("example_secret", "named", [_instance("Ä b\"c", token_wo_version = 4)], module = 'module.a["x"]'),
+        )
+        assert tr.state_versions(state) == {
+            "module.app.example_secret.one": 1,
+            "example_secret.many[0]": 2,
+            "example_secret.many[1]": 3,
+            'module.a["x"].example_secret.named["Ä b\\"c"]': 4,
+        }
+
+
+    def test_a_data_source_a_deposed_object_and_no_version_are_left_out(self):
+        deposed = {**_instance("X", value_wo_version = 9), "deposed": "00000001"}
+        state   = _state(
+            _resource("example_secret", "read", [_instance(None, value_wo_version = 5)], mode = "data"),
+            _resource("example_secret", "old", [deposed]),
+            _resource("example_secret", "unset", [_instance(None, value_wo_version = None)]),
+            _resource("example_secret", "plain", [_instance(None, value = "x")]),
+        )
+        assert tr.state_versions(state) == {}
+
+
+    @pytest.mark.parametrize(
+        "state, match",
+        [
+            ({"version": 3, "resources": []}, "format 4"),
+            ([], "format 4"),
+            (_state(_resource("t", "n", [_instance(None, a_wo_version = 1, b_wo_version = 2)])), "more than one"),
+            (_state(_resource("t", "n", [_instance(None, value_wo_version = "1")])), "whole number"),
+            (_state(_resource("t", "n", [_instance(None, value_wo_version = True)])), "whole number"),
+            (_state(_resource("t", "n", [_instance(None, value_wo_version = -1)])), "whole number"),
+            (_state(_resource("t", "n", [_instance(1.5, value_wo_version = 1)])), "neither a string"),
+            (_state(_resource("t", "n", [_instance(True, value_wo_version = 1)])), "neither a string"),
+            (
+                _state(
+                    _resource("t", "n", [_instance(None, value_wo_version = 1)]),
+                    _resource("t", "n", [_instance(None, value_wo_version = 2)]),
+                ),
+                "two instances",
+            ),
+        ],
+        ids = [
+            "format-3", "no-object", "two-versions", "a-string", "a-boolean", "negative", "float-key", "boolean-key",
+            "one-address-twice",
+        ],
+    )
+    def test_each_state_the_hold_cannot_read_is_refused(self, state, match):
+        with pytest.raises(Refused, match = match):
+            tr.state_versions(state)
+
+
+    def test_the_cli_writes_the_variables_bytes_alone(self, tmp_path, capsys):
+        state = tmp_path / "before.json"
+        out   = tmp_path / "tf-held.json"
+        state.write_text(json.dumps(_vector_state()), encoding = "utf-8")
+        assert tr.main(["held-versions", "--state", str(state), "--out", str(out)]) == 0
+        assert out.read_bytes() == VECTORS["held_versions"]["bytes"].encode("ascii")
+        said = capsys.readouterr().out
+        assert "2 addresses" in said and "EXAMPLE" not in said
+
+
+    def test_the_cli_refuses_a_state_holding_no_version(self, tmp_path):
+        state = tmp_path / "before.json"
+        state.write_text(json.dumps(_state()), encoding = "utf-8")
+        assert tr.main(["held-versions", "--state", str(state), "--out", str(tmp_path / "out.json")]) == 2

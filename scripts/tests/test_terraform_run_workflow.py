@@ -62,6 +62,16 @@ SNAPSHOT_LINES = [
     "fi",
 ]
 
+# the hold's two variables beside the snapshot, the rotate mode's alone, its versions file written by that mode only
+# (the design's 5.9, step 3d-3)
+HOLD_LINES = [
+    'if [ -f "$RUNNER_TEMP/tf-held.json" ]; then',
+    'TF_ROTATION_HELD_VERSIONS="$(cat "$RUNNER_TEMP/tf-held.json")"',
+    'TF_ROTATION_HOLD_KIND="$HOLD_KIND"',
+    "export TF_ROTATION_HELD_VERSIONS TF_ROTATION_HOLD_KIND",
+    "fi",
+]
+
 # a call of a release script, python3 running it by its path in the caller's checkout, never one of cicd's own under
 # _kdf_cicd/, so a message naming a script is no call
 RELEASE_CALL = re.compile(r"(?<![\w/.$-])python3 scripts/[a-z_]+\.py")
@@ -890,11 +900,13 @@ class TestThePlanProofAndTheRecord:
 
 
     def test_the_prod_gate_and_deploy_require_the_last_sealed_record_before_anything_rests_on_the_state(self, flow):
-        # acceptance runs the same check on DEV (Round Table 92, the owner's answers of 2026-11-12)
+        # acceptance runs the same check on DEV (Round Table 92, the owner's answers of 2026-11-12), and the rotate mode
+        # in either environment (step 3d-3)
         steps   = _steps(flow, "run")
         require = _index(steps, "Require the last proof record")
-        assert _if(steps, "Require the last proof record") == (
+        assert " ".join(_if(steps, "Require the last proof record").split()) == (
             "inputs.mode == 'gate-plan' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'"
+            " || inputs.mode == 'rotate'"
         )
         script = steps[require]["run"]
         assert "--paginate" in script and 'python3 "$HELPER" record-check' in script
@@ -1383,10 +1395,24 @@ class TestTheRunContract:
         # the preflight after the state's own check, which the anchor's check follows, every other call in its place
         assert "tf_inputs.py" in first[0] and later == [first[1], first[0], *first[2:]]
         pre_1, pre_2 = _call_of(one, "tf_inputs.py"), _call_of(two, "tf_inputs.py")
-        assert pre_2["run"] == [pre_1["run"][0], *SNAPSHOT_LINES, pre_1["run"][1] + search, *pre_1["run"][2:]]
-        assert {k: v for k, v in pre_2.items() if k != "run"} == {k: v for k, v in pre_1.items() if k != "run"}
+        assert pre_2["run"] == [
+            pre_1["run"][0],
+            *SNAPSHOT_LINES,
+            *HOLD_LINES,
+            pre_1["run"][1] + search,
+            *pre_1["run"][2:],
+        ]
+        assert pre_2["env"] == {**pre_1["env"], "HOLD_KIND": "${{ steps.anchor.outputs.hold_kind }}"}
+        assert {k: v for k, v in pre_2.items() if k not in ("run", "env")} == {
+            k: v for k, v in pre_1.items() if k not in ("run", "env")
+        }
+        # contract 2's proof alone proves the rotate mode's plan, a contract 1 release never running in that mode
         proof_1, proof_2 = _call_of(one, "tf_plan_proof.py"), _call_of(two, "tf_plan_proof.py")
-        assert proof_2 == {**proof_1, "run": [proof_1["run"][0] + search]}
+        assert proof_2 == {
+            **proof_1,
+            "if": proof_1["if"] + " || inputs.mode == 'rotate'",
+            "run": [proof_1["run"][0] + search],
+        }
 
 
     @pytest.mark.parametrize("condition", [
@@ -1900,7 +1926,35 @@ class TestTheWritersHead:
         assert step["env"]["CERTIFY"] == "${{ inputs.certify_digest }}"
         lines = _shell_lines(step["run"])
         assert "apply|gate-plan|deploy|acceptance|repair) writes=true ;;" in lines
-        assert lines[-1].endswith('--writes "$writes"')
+        # the rotate mode no deferring writer, its own step deciding what a pending intent allows, an intent's steps
+        # held to the run's release and commit (step 3d-3, Round Table 126, L10)
+        rotate = lines.index("rotate)")
+        assert lines[rotate + 1:rotate + 4] == [
+            "writes=false",
+            'rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT")',
+            ";;",
+        ]
+        assert lines[-1].endswith('--writes "$writes" "${rotate[@]}"')
+        assert step["env"]["STEP"] == "${{ inputs.rotate_step }}"
+        assert step["env"]["ENTRY"] == "${{ inputs.rotate_entry }}"
+        assert step["env"]["EXPECTED_COMMIT"] == "${{ inputs.expected_commit }}"
+
+
+    def test_the_rotate_mode_holds_the_states_marker_before_any_release_script_reads_the_state(self, flow):
+        # right after the pull, before the release's three state checks, the anchor, the reservations, both
+        # preflights and the plan, the release read from the job's own input (Round Table 126, L10, L15 and L14)
+        steps = _steps(flow, "run")
+        state = steps[_index(steps, "Hold the state before the plan")]
+        lines = _shell_lines(state["run"])
+        pull  = lines.index('terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/before.json"')
+        assert lines[pull + 1:pull + 4] == [
+            'if [ "$MODE" = rotate ]; then',
+            'python3 "$HELPER" marker --state "$RUNNER_TEMP/before.json" --release "$RELEASE"',
+            "fi",
+        ]
+        assert "scripts/tf_state_rules.py" in lines[pull + 4]
+        assert flow["jobs"]["run"]["env"]["RELEASE"] == "${{ inputs.release }}"
+        assert _index(steps, "Hold the state before the plan") < _index(steps, "Read the anchor from the state's head")
 
 
     @pytest.mark.parametrize("name, condition, before", [
@@ -1908,7 +1962,7 @@ class TestTheWritersHead:
             "Hold the state's head to this run's read, just before the write",
             " ".join([
                 "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
-                "|| (inputs.mode == 'validate' && inputs.certify_digest != '')",
+                "|| (inputs.mode == 'validate' && inputs.certify_digest != '') || inputs.mode == 'rotate'",
             ]),
             "Download the sealed plan back",
         ),
@@ -1946,9 +2000,13 @@ class TestTheWritersHead:
         hold  = steps[_index(steps, "Hold the run to the live reservations, before any plan")]
         modes = {"apply", "gate-plan", "deploy", "acceptance", "repair"}
         for mode in [*modes, "validate", "recovery", "rotate"]:
-            context = {"inputs.mode": mode, "inputs.certify_digest": ""}
+            context = {"inputs.mode": mode, "inputs.certify_digest": "", "inputs.rotate_step": ""}
             assert truthy(evaluate(hold["if"], context)) is (mode in modes)
         assert truthy(evaluate(hold["if"], {"inputs.mode": "validate", "inputs.certify_digest": "a" * 64}))
+        # a rotate step defers before a checkpoint or a recorded decision, never once its own intent is pending
+        for step in ("checkpoint", "apply", "confirm", "record"):
+            context = {"inputs.mode": "rotate", "inputs.certify_digest": "", "inputs.rotate_step": step}
+            assert truthy(evaluate(hold["if"], context)) is (step in ("checkpoint", "record"))
         anchor = _index(steps, "Read the anchor from the state's head")
         assert anchor < _index(
             steps,
@@ -1959,7 +2017,15 @@ class TestTheWritersHead:
             "Reserve the environment",
         ) < _index(steps, "Drop the connection strings from the secrets the caller's preflight reads, contract 2")
         assert _index(steps, "Reserve the environment") < _index(steps, "Terraform plan")
-        assert '--defer-to rotation --own-run "$GITHUB_RUN_ID"' in " ".join(_shell_lines(hold["run"]))
+        # every writer defers to a live rotation's, and the rotate mode to a live gate's too
+        lines = _shell_lines(hold["run"])
+        assert lines[-5:-1] == [
+            "defer=(--defer-to rotation)",
+            'if [ "$MODE" = rotate ]; then',
+            "defer+=(--defer-to gate)",
+            "fi",
+        ]
+        assert lines[-1].endswith('"${defer[@]}" --own-run "$GITHUB_RUN_ID"')
 
 
     def test_each_listing_selects_its_own_payload_key_and_the_gates_record_never_the_claims(self, flow):

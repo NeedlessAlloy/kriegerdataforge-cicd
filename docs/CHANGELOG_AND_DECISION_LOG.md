@@ -6307,6 +6307,41 @@ runs two contracts.
    lives in the run's own environment rather than an environment named `terraform-<env>`, both the owner's choice of
    2026-12-04 after Round Table 125, against every writer acquiring under a namespace of its own with leases and an
    explicit release.
+10. **The rotate mode's call.** Two optional inputs, `rotate_step`, one of `checkpoint`, `apply`, `confirm` and
+   `record`, and `rotate_entry`, the digest of the anchor entry the step acts on, and two outputs, `rotate_head`, the
+   entry the state records as its head after the step, and `rotate_proved_at`, a confirmation's UTC time. Each call
+   makes one plan and one apply under the group, so the design's apply job is two calls, the checkpoint and the
+   phase's apply, by the owner's choice of 2026-12-04. The mode runs a release declaring contract 2 alone, refuses
+   `allow_older_release`, reads the last proof record, the versions the state holds and the reservations as a writer
+   does, and holds the head again just before its write.
+11. **The live release.** The caller resolves the live release and passes `release` and `expected_commit` as every
+   caller does, and right after the state is pulled under the group, before any of the release's scripts reads it,
+   the rotate mode holds the state's marker, exactly `v` and X.Y.Z, to `release`, a marker naming another release
+   deferring the run to the next, which resolves afresh, and a missing or malformed one refused. An intent binds the
+   release and full commit its facts were derived from, and its checkpoint, apply and confirmation each refuse a run
+   handed any other pair (Round Table 126, its verdict built on the owner's word of 2026-12-04).
+12. **The intent and the entries after it.** Beside every entry's fields an intent holds `applied`, the digest of the
+   applied entry its facts were computed from, `proof`, the digest of the whole pulled state they start from, so a
+   moved marker makes it stale, `release`, `commit`, `resources`, the pointer after its phase, and `facts`, each
+   address its phase changes with its fact before and after, absent or present with the attributes its phase's
+   definition names, compared with the state's as canonical JSON, its generation, phase and obligations the driver's
+   own. A `commitment` entry names the intent whose slot it carries, and a `proof` entry the intent and the time its
+   completion was proved, UTC to the whole second, both appended after an intent and never recorded in the state.
+   The shapes are frozen with synthetic vectors, the owner's answers of 2026-12-04.
+13. **Each step's envelope.** A checkpoint records an intent trusted after the state's head, computed from applied
+   and starting from the very state pulled, over applied's pointer with the intent the head and pending set, and a
+   run finding its own checkpoint with every address before plans no change and goes on. A phase's apply carries the
+   intent's pointer with the output its checkpoint wrote, every address still before. A confirmation, every address
+   after, makes the intent applied and clears pending. A recorded decision makes a completion, a named input's
+   binding or a retirement the head over applied's pointer, never over a pending intent. The plan check admits the
+   anchor's root output moving to exactly the output the run's snapshot names and nothing else, and the hold's
+   versions are the state's at every instance with a write only attribute's version, by address, the caller's
+   resolver choosing which it holds. A checkpoint and a recorded decision defer to a live gate's reservation too,
+   and a step on an intent already pending defers to none, by the owner's choice of 2026-12-04.
+14. **A repair's held addresses.** Once the live state records a head, a forced push also requires the candidate to
+   agree with it at every address holding a write only attribute's version, the address on both sides, its version,
+   its `id` and its `target` the same, so a backup from before an ordinary apply that carried a held change, or from
+   another rotation, is refused and nothing is grafted onto it. cicd names no address, reading each from the states.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
@@ -6321,10 +6356,19 @@ two reads within the deploy's trust, since only a holder of the seal key could s
 and the release the deploy trusts holds it under both contracts. *The scratch job building its own envelope from the
 backup's head, or the scratch recovery left to contract 1.* Not taken, by the owner's choice of 2026-12-04 after
 Round Table 124, the first giving a stale backup a say in the pointer and the second leaving an enrolled environment
-no scratch recovery.
+no scratch recovery. *The rotate mode reading the live marker through a bootstrap checkout of the caller's `main`.*
+Not taken, by the owner's word of 2026-12-04 after Round Table 126, since contract 2's preflight already follows the
+pull, the bootstrap would rewire every step that reads the release and could read another state than the apply
+writes, and the caller's verify resolves the release anyway. *The checkpoint and the phase's apply in one call.* Not
+taken, since one run job makes one plan, and a second preflight, plan, apply and proof in it would double its steps.
+*A rotate step deferring to a live gate at every step.* Not taken, since a pending intent already holds every other
+writer and waiting would hold both until the record lapses. *The commitment and proof entries left to the driver's
+build.* Not taken, so the driver builds against a whole contract.
 
 **Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
 an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
 releases move to contract 2 first. A scratch recovery now needs the live backend reachable and its head readable,
-the case of a live state lost going to a restore by hand first. The reservations, the deferral and the rotate mode's
-own steps follow in this pull request.
+the case of a live state lost going to a restore by hand first. The rotate mode's phase apply waits on the
+rotation's checker, refused until it is built, and the checker, the seal binding a plan to its intent and the
+reconciliation of an interrupted apply follow in this pull request. A rotation stops whenever a release lands
+between its verify and its call, and the next run resolves afresh.
