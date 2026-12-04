@@ -1106,16 +1106,24 @@ jobs:
           RESERVED_JQ: >-
             .[] | select(.payload.terraform_reservation != null or .payload.terraform_gate_run != null)
             | {id: .id, created_at: .created_at, payload: .payload}
-          RUN_JQ: '{id: .id, status: .status, conclusion: .conclusion, run_attempt: .run_attempt}'
+          RUN_JQ: >-
+            {id: .id, status: .status, conclusion: .conclusion, run_attempt: .run_attempt, path: .path,
+            head_branch: .head_branch}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$TARGET&per_page=100" --paginate \
             --jq "$RESERVED_JQ" > "$RUNNER_TEMP/reserved.jsonl"
           : > "$RUNNER_TEMP/runs.jsonl"
+          # the runs to look up written first, so a failed listing stops the writer rather than looking up none
+          python3 "$HELPER" reservations --deployments "$RUNNER_TEMP/reserved.jsonl" \
+            --list-runs "$RUNNER_TEMP/runs-to-read"
           # a run GitHub does not return ends its record, and any other error stops the writer
-          for id in $(python3 "$HELPER" reservations --deployments "$RUNNER_TEMP/reserved.jsonl" --list-runs); do
-            if run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq "$RUN_JQ" 2> "$RUNNER_TEMP/run-error")"
-            then
+          while read -r id; do
+            case "$id" in
+              ''|*[!0-9]*) echo "::error::a run to look up is no run id"; exit 1 ;;
+            esac
+            if run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq "$RUN_JQ" \
+                2> "$RUNNER_TEMP/run-error" < /dev/null)"; then
               printf '%s\n' "$run" >> "$RUNNER_TEMP/runs.jsonl"
             elif grep -q 'HTTP 404' "$RUNNER_TEMP/run-error"; then
               printf '{"id": "%s", "missing": true}\n' "$id" >> "$RUNNER_TEMP/runs.jsonl"
@@ -1123,7 +1131,7 @@ jobs:
               cat "$RUNNER_TEMP/run-error" >&2
               exit 1
             fi
-          done
+          done < "$RUNNER_TEMP/runs-to-read"
           python3 "$HELPER" reservations --deployments "$RUNNER_TEMP/reserved.jsonl" --runs "$RUNNER_TEMP/runs.jsonl" \
             --defer-to rotation --own-run "$GITHUB_RUN_ID"
 
@@ -1508,7 +1516,9 @@ jobs:
       # an intent's checkpoint or a recorded decision moved meanwhile stops it, whatever became of any reservation, here
       # before acceptance's download so only the claim stands between its verify and the apply (the design's 5.9)
       - name: Hold the state's head to this run's read, just before the write
-        if: inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+        if: >-
+          inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+          || (inputs.mode == 'validate' && inputs.certify_digest != '')
         env:
           HEAD: ${{ steps.anchor.outputs.head }}
         run: |
@@ -1629,6 +1639,7 @@ jobs:
           LIVE_LINEAGE: ${{ inputs.repair_live_lineage }}
           LIVE_SERIAL: ${{ inputs.repair_live_serial }}
           NAMED_RELEASE: ${{ inputs.repair_named_release }}
+          HEAD: ${{ steps.anchor.outputs.head }}
         run: |
           set -euo pipefail
           # the candidate read from the scratch schema in the root itself, a data folder of the runner's own keeping
@@ -1644,8 +1655,10 @@ jobs:
           python3 "$HELPER" bind-push --candidate "$RUNNER_TEMP/candidate.json" \
             --live "$RUNNER_TEMP/live.json" --candidate-sha256 "$CANDIDATE_SHA" --live-sha256 "$LIVE_SHA" \
             --lineage "$LIVE_LINEAGE" --serial "$LIVE_SERIAL" --named-release "$NAMED_RELEASE"
-          # the candidate must already carry the live state's recorded head, so a backup from before a rotation never
-          # moves the head back (the design's 5.7, Repair)
+          # the live head the one this run read, so nothing a rotation checkpointed since is pushed over, and the
+          # candidate must already carry it, so a backup from before a rotation never moves the head back (the
+          # design's 5.7, Repair, Codex's read of 09cd732, finding 1)
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/live.json" --expect "$HEAD" --for write
           live_head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/live.json")"
           python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"
           terraform -chdir="$TF_DIR" state push -force "$RUNNER_TEMP/candidate.json"

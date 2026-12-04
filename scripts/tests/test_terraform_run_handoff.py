@@ -48,7 +48,8 @@ ENROLLED_SWITCH = VECTORS["enrollment"]["switch"]
 INTENT_ENTRY    = {**BOOT, "kind": "intent", "predecessor": tr.entry_digest(BOOT)}
 
 # a run in progress, the one a live reservation names in the job runner's cases
-RUNNING = {"555": {"id": 555, "status": "in_progress", "conclusion": None, "run_attempt": 1}}
+ROTATING = {"path": tr.ROTATION_RUN_PATH, "head_branch": tr.ROTATION_RUN_BRANCH}
+RUNNING  = {"555": {"id": 555, "status": "in_progress", "conclusion": None, "run_attempt": 1, **ROTATING}}
 
 # the search file contract 2's preflight and plan proof read, and the snapshot's file
 SEARCH = ' --search "$RUNNER_TEMP/tf-search.json"'
@@ -1037,14 +1038,16 @@ def test_a_live_rotation_holds_every_writer_back_before_any_plan_or_deployment(t
         runs = RUNNING,
     )
     assert _stopped(steps) == ["Hold the run to the live reservations, before any plan"]
-    assert "run 555" in next(step for step in steps if step["outcome"] == "failure")["stdout"]
+    # the deferral itself, never a refusal that also names the run
+    said = next(step for step in steps if step["outcome"] == "failure")["stdout"]
+    assert "run 555, so this run defers until its run completes" in said and "REFUSED" not in said
     assert not _terraform(calls, "plan") and not _terraform(calls, "apply")
     assert [row["id"] for row in _deployments_written(tmp_path)] == [7]
 
 
 @pytest.mark.parametrize("runs", [
-    {"555": {"id": 555, "status": "completed", "conclusion": "success", "run_attempt": 1}},
-    {"555": {"id": 555, "status": "in_progress", "conclusion": None, "run_attempt": 2}},
+    {"555": {"id": 555, "status": "completed", "conclusion": "success", "run_attempt": 1, **ROTATING}},
+    {"555": {"id": 555, "status": "in_progress", "conclusion": None, "run_attempt": 2, **ROTATING}},
     {},
 ])
 def test_a_rotation_ended_by_its_run_another_attempt_or_its_run_gone_holds_nothing(tmp_path, runs):

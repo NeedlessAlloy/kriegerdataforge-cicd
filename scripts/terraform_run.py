@@ -56,7 +56,7 @@ import stat
 import sys
 import urllib.parse
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -157,6 +157,11 @@ CLAIM_KEY:         str             = "terraform_gate_run"
 RESERVATION_KINDS: tuple[str, ...] = ("gate", "rotation")
 RESERVATION_HOURS: int             = DEFAULT_MAX_AGE_HOURS
 RUN_ID:            re.Pattern[str] = re.compile(r"[0-9]{1,20}")
+
+# the one workflow and branch a rotation's run is, so a record naming any other run holds no writer back (Codex's
+# read of 09cd732, finding 4)
+ROTATION_RUN_PATH:   str = ".github/workflows/rotate.yml"
+ROTATION_RUN_BRANCH: str = "main"
 
 # an input's or a secret's name in an entry, and base64url as a signed token writes it, without padding
 ENTRY_NAME: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
@@ -2015,7 +2020,8 @@ def _reservation(record: object, now: datetime) -> dict | None:
     created = _parse_time(record.get("created_at"))
     if created is None or created > now or (now - created).total_seconds() > RESERVATION_HOURS * 3600:
         return None
-    return {"id": record.get("id"), "kind": held["kind"], "run": run, "attempt": attempt}
+    lapses = (created + timedelta(hours = RESERVATION_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"id": record.get("id"), "kind": held["kind"], "run": run, "attempt": attempt, "lapses": lapses}
 
 
 def reservation_runs(records: list[dict], now: datetime) -> list[str]:
@@ -2049,9 +2055,12 @@ def live_reservations(records: list[dict], runs: dict[str, dict], *, now: dateti
     Returns:
         Each live reservation, its id, kind and run
     """
+    # a claim the workflow's own filter reads, its run named as a string, so the two readers agree (Codex's read of
+    # 09cd732, finding 5)
     claimed = {
-        str(record["payload"][CLAIM_KEY]) for record in records
-        if isinstance(record, dict) and isinstance(record.get("payload"), dict) and CLAIM_KEY in record["payload"]
+        record["payload"][CLAIM_KEY] for record in records
+        if isinstance(record, dict) and isinstance(record.get("payload"), dict)
+        and isinstance(record["payload"].get(CLAIM_KEY), str)
     }
     live: list[dict] = []
     for record in records:
@@ -2060,6 +2069,10 @@ def live_reservations(records: list[dict], runs: dict[str, dict], *, now: dateti
             continue
         run = runs.get(held["run"])
         if not isinstance(run, dict) or run.get("missing") or str(run.get("run_attempt")) != held["attempt"]:
+            continue
+        if held["kind"] == "rotation" and (
+            run.get("path") != ROTATION_RUN_PATH or run.get("head_branch") != ROTATION_RUN_BRANCH
+        ):
             continue
         going = run.get("status") != "completed"
         if going or (held["kind"] == "gate" and run.get("conclusion") == "success" and held["run"] not in claimed):
@@ -2080,13 +2093,14 @@ def reservation_findings(live: list[dict], defer_to: tuple[str, ...]) -> list[st
         Each finding
     """
     ends = {
-        "rotation": "its run completing",
-        "gate": "its deploy's claim, its run failing, or its age",
+        "rotation": "its run completes, and cancelling run {run} ends it now",
+        "gate": "its deploy claims it or its run fails, and deploying that gate ends it now",
     }
     return [
         " ".join((
             f"deployment {held['id']} reserves the environment for the {held['kind']} of run {held['run']},",
-            f"so this run defers until {ends[held['kind']]}",
+            f"so this run defers until {ends[held['kind']].format(run = held['run'])}, the record lapsing at",
+            f"{held['lapses']} at the latest",
         ))
         for held in live if held["kind"] in defer_to
     ]
@@ -2323,7 +2337,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     reserve_cmd = sub.add_parser("reservations", help = "list the runs to look up, or defer to a live reservation")
     reserve_cmd.add_argument("--deployments", required = True)
-    reserve_cmd.add_argument("--list-runs", action = "store_true")
+    reserve_cmd.add_argument("--list-runs", default = None, metavar = "OUT")
     reserve_cmd.add_argument("--runs", default = None)
     reserve_cmd.add_argument("--defer-to", action = "append", choices = RESERVATION_KINDS, default = [])
     reserve_cmd.add_argument("--own-run", default = "")
@@ -2379,13 +2393,23 @@ def _reservations_command(args: argparse.Namespace) -> int:
     """
     now     = datetime.now(timezone.utc)
     records = anchor_records(args.deployments)
-    if args.list_runs:
-        for run in reservation_runs(records, now):
-            print(run)
+    if args.list_runs is not None:
+        # one id a line ending in a newline alone on every platform, so the shell's read takes digits and nothing else
+        runs = reservation_runs(records, now)
+        Path(args.list_runs).write_text("".join(f"{run}\n" for run in runs), encoding = "ascii", newline = "\n")
+        print(f"==> {len(runs)} runs to look up")
         return 0
     if args.runs is None:
         raise Refused("the looked up runs are not given")
     runs = {str(run.get("id")): run for run in anchor_records(args.runs) if isinstance(run, dict)}
+    # a run asked for and not answered, or answered without its status or attempt, stops the writer, only GitHub's
+    # own 404 ending a record (Codex's read of 09cd732, finding 2)
+    for wanted in reservation_runs(records, now):
+        answer = runs.get(wanted)
+        if answer is None:
+            raise Refused(f"run {wanted} a reservation names was not looked up, so nothing can be read live")
+        if not answer.get("missing") and (answer.get("status") is None or answer.get("run_attempt") is None):
+            raise Refused(f"run {wanted} was answered without its status or attempt, so nothing can be read live")
     live = live_reservations(records, runs, now = now, own_run = args.own_run)
     for held in live:
         print(f"==> deployment {held['id']} reserves the environment for the {held['kind']} of run {held['run']}")

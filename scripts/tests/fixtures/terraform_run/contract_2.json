@@ -183,7 +183,7 @@
       "line": "terraform -chdir=\"$TF_DIR\" show -no-color \"$RUNNER_TEMP/tfplan\""
     },
     {
-      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+      "if": "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance' || (inputs.mode == 'validate' && inputs.certify_digest != '')",
       "line": "terraform -chdir=\"$TF_DIR\" state pull > \"$RUNNER_TEMP/now.json\""
     },
     {

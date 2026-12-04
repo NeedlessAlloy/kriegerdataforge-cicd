@@ -426,6 +426,8 @@ def _run_push(flow: dict, tmp_path: Path, live_sha: str | None = None) -> tuple[
         "LIVE_LINEAGE": "l",
         "LIVE_SERIAL": "5",
         "NAMED_RELEASE": "",
+        # the head this run's anchor step read, none for states that record no rotation
+        "HEAD": "none",
     }
     env.pop("TF_DATA_DIR", None)
     run   = subprocess.run(
@@ -1904,7 +1906,10 @@ class TestTheWritersHead:
     @pytest.mark.parametrize("name, condition, before", [
         (
             "Hold the state's head to this run's read, just before the write",
-            "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+            " ".join([
+                "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+                "|| (inputs.mode == 'validate' && inputs.certify_digest != '')",
+            ]),
             "Download the sealed plan back",
         ),
         (
@@ -1916,7 +1921,7 @@ class TestTheWritersHead:
     def test_each_write_holds_the_head_it_read_just_before(self, flow, name, condition, before):
         steps = _steps(flow, "run")
         step  = steps[_index(steps, name)]
-        assert step["if"] == condition
+        assert " ".join(step["if"].split()) == condition
         assert step["env"] == {"HEAD": "${{ steps.anchor.outputs.head }}"}
         assert _shell_lines(step["run"])[1:3] == [
             'terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/now.json"',
@@ -1976,6 +1981,7 @@ class TestTheWritersHead:
     def test_a_repair_push_holds_its_candidate_to_the_live_head_before_the_push(self, flow):
         lines = _shell_lines(_steps(flow, "run")[_index(_steps(flow, "run"), "Repair, push the candidate")]["run"])
         bind  = next(i for i, line in enumerate(lines) if "bind-push" in line)
-        held  = lines.index('python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"')
-        push  = next(i for i, line in enumerate(lines) if "state push -force" in line)
-        assert bind < held < push
+        own = lines.index('python3 "$HELPER" head-digest --state "$RUNNER_TEMP/live.json" --expect "$HEAD" --for write')
+        held = lines.index('python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"')
+        push = next(i for i, line in enumerate(lines) if "state push -force" in line)
+        assert bind < own < held < push

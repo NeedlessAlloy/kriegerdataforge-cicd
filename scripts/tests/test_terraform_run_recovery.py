@@ -300,15 +300,16 @@ class TestTheWritersDeferralAndHead:
 # The reservation, live by what GitHub keeps alone (Round Table 125, the owner's choice of 2026-12-04)
 # ======================================================================================================================
 
-def _held(of: str, run: str = "555", attempt: str = "1", hours: float = 1.0, **payload: object) -> dict:
-    created = (NOW - timedelta(hours = hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    body    = {"v": 1, "kind": of, "environment": "prod", "run_id": run, "run_attempt": attempt, "follows": "none"}
+def _held(of: str, run: str = "555", hours: float = 1.0, at: datetime = NOW, **payload: object) -> dict:
+    created = (at - timedelta(hours = hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body    = {"v": 1, "kind": of, "environment": "prod", "run_id": run, "run_attempt": "1", "follows": "none"}
     body.update(payload)
     return {"id": 9, "created_at": created, "payload": {tr.RESERVATION_KEY: body}}
 
 
-def _run_of(status: str, conclusion: str | None = None, attempt: int = 1) -> dict:
-    return {"555": {"id": 555, "status": status, "conclusion": conclusion, "run_attempt": attempt}}
+def _run_of(status: str, conclusion: str | None = None, attempt: int = 1, path: str = tr.ROTATION_RUN_PATH) -> dict:
+    run = {"id": 555, "status": status, "conclusion": conclusion, "run_attempt": attempt, "path": path}
+    return {"555": {**run, "head_branch": tr.ROTATION_RUN_BRANCH}}
 
 
 def _live(records: list[dict], runs: dict, own: str = "100") -> list[dict]:
@@ -371,20 +372,50 @@ class TestTheReservation:
         assert tr.reservation_runs([record], NOW) == [] and _live([record], _run_of("in_progress")) == []
 
 
-    def test_a_writer_defers_to_a_live_rotation_and_never_to_a_gate(self):
-        rotation = tr.reservation_findings([{"id": 9, "kind": "rotation", "run": "555", "attempt": "1"}], ("rotation",))
-        gate     = tr.reservation_findings([{"id": 9, "kind": "gate", "run": "555", "attempt": "1"}], ("rotation",))
+    def test_a_writer_defers_to_a_live_rotation_naming_its_way_out_and_never_to_a_gate(self):
+        held     = {"id": 9, "run": "555", "attempt": "1", "lapses": "2026-12-07T11:00:00Z"}
+        rotation = tr.reservation_findings([{**held, "kind": "rotation"}], ("rotation",))
+        gate     = tr.reservation_findings([{**held, "kind": "gate"}], ("rotation",))
         assert len(rotation) == 1 and "deployment 9" in rotation[0] and "run 555" in rotation[0]
+        assert "cancelling run 555 ends it now" in rotation[0] and "2026-12-07T11:00:00Z" in rotation[0]
         assert gate == []
 
 
-    def test_the_command_lists_runs_then_defers(self, tmp_path, capsys):
+    def test_a_rotation_record_naming_a_run_of_another_workflow_or_branch_holds_nothing(self):
+        # a deployment writer naming an unrelated queued run never holds the writers back (Codex's read, finding 4)
+        other = _run_of("in_progress", path = ".github/workflows/ci.yml")
+        stray = {"555": {**_run_of("in_progress")["555"], "head_branch": "feature"}}
+        assert _live([_held("rotation")], other) == [] and _live([_held("rotation")], stray) == []
+
+
+    def test_a_claim_naming_its_run_as_a_number_is_none_the_workflow_reads(self):
+        # the workflow's filter compares strings, so the helper reads only those (Codex's read, finding 5)
+        claim = {"id": 10, "created_at": "2026-12-04T11:00:00Z", "payload": {tr.CLAIM_KEY: 555}}
+        assert len(_live([_held("gate"), claim], _run_of("completed", "success"))) == 1
+
+
+    def test_the_command_lists_runs_then_defers(self, tmp_path):
+        # a record of the real time, as the command reads the real clock (Codex's read, finding 3)
         deployments = tmp_path / "reserved.jsonl"
-        deployments.write_text(json.dumps(_held("rotation", hours = 0.1)) + "\n", encoding = "utf-8")
-        assert tr.main(["reservations", "--deployments", str(deployments), "--list-runs"]) == 0
-        assert capsys.readouterr().out.split() == ["555"]
+        record      = _held("rotation", hours = 0.1, at = datetime.now(timezone.utc))
+        deployments.write_text(json.dumps(record) + "\n", encoding = "utf-8")
+        listed = tmp_path / "runs-to-read"
+        assert tr.main(["reservations", "--deployments", str(deployments), "--list-runs", str(listed)]) == 0
+        assert listed.read_bytes() == b"555\n"
         runs = tmp_path / "runs.jsonl"
         runs.write_text(json.dumps(_run_of("in_progress")["555"]) + "\n", encoding = "utf-8")
         args = ["reservations", "--deployments", str(deployments), "--runs", str(runs), "--own-run", "100"]
         assert tr.main([*args, "--defer-to", "rotation"]) == 1
         assert tr.main([*args, "--defer-to", "gate"]) == 0
+
+
+    @pytest.mark.parametrize("answer", [None, {"id": 555, "conclusion": None}])
+    def test_a_run_asked_for_and_not_answered_stops_the_writer(self, tmp_path, answer):
+        # only GitHub's own 404 ends a record, an absent or partial answer stopping the writer (Codex's read, finding 2)
+        deployments = tmp_path / "reserved.jsonl"
+        record      = _held("rotation", hours = 0.1, at = datetime.now(timezone.utc))
+        deployments.write_text(json.dumps(record) + "\n", encoding = "utf-8")
+        runs = tmp_path / "runs.jsonl"
+        runs.write_text("" if answer is None else json.dumps(answer) + "\n", encoding = "utf-8")
+        args = ["reservations", "--deployments", str(deployments), "--runs", str(runs), "--defer-to", "rotation"]
+        assert tr.main(args) == 2

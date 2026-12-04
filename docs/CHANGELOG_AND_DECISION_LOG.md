@@ -6280,9 +6280,10 @@ runs two contracts.
 7. **A writer's head, and its deferral.** The anchor's step writes the head it read as its output, and every run that
    writes or plans for a write, the apply, the gate, the deploy, acceptance, repair and the named certification,
    defers while that head is a pending intent, naming it and the runs that end it. Each write holds the state to that
-   head again under the group just before it writes, the apply's, the deploy's and acceptance's before acceptance's
-   download so only the claim stands between its verify and the apply, and repair's before its import, and a
-   repair's push requires its candidate to carry the live head. Each contract's frozen view gains those two state
+   head again under the group just before it writes, the apply's, the deploy's, acceptance's and the named
+   certification's before acceptance's download so only the claim stands between its verify and the apply, and
+   repair's before its import, and a repair's push holds its live pull to that head and requires its candidate to
+   carry it (Codex's read of 09cd732, finding 1). Each contract's frozen view gains those two state
    pulls, no script argument, release file, root name or exit handling changed (the design's 5.6, 5.7 and 5.9). The
    reservation record follows in this pull request.
 8. **A deploy held to the head its gate planned from.** The gate seals the digest of the state's recorded
@@ -6296,8 +6297,12 @@ runs two contracts.
    `terraform_reservation`, never the claim's, written by the gate's plan and by acceptance, and by a rotation in its
    own step. It is live only by what GitHub keeps, the run it names while that run is not complete, and a gate's after
    its run ended well while no claim names the run, within 72 hours of the record's creation, a run GitHub does not
-   return or whose latest attempt is another ending it, nothing in the record trusted for that. Every writer reads the
-   live reservations before any plan and defers to a rotation's, the head check holding all the same. The writers
+   return or whose latest attempt is another ending it, nothing in the record trusted for that. A rotation's counts
+   only while its run is of `.github/workflows/rotate.yml` on `main`, a claim only when it names its run as a string,
+   as the workflow's own filter reads it, and a run asked for and not answered, or answered without its status or
+   attempt, stops the writer, only GitHub's 404 ending a record (Codex's read of 09cd732, findings 2, 4 and 5). Every
+   writer reads the live reservations before any plan and defers to a rotation's, its message naming the record's
+   latest lapse and how to end it now, cancelling that run, the head check holding all the same. The writers
    whose whole hold is one job under the group write none, an amendment of the design's one rule, and the reservation
    lives in the run's own environment rather than an environment named `terraform-<env>`, both the owner's choice of
    2026-12-04 after Round Table 125, against every writer acquiring under a namespace of its own with leases and an
