@@ -22,8 +22,30 @@ import terraform_run as tr
 import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "terraform-run.yml"
-MODES    = ("apply", "gate-plan", "deploy", "validate", "recovery", "repair", "acceptance")
+MODES    = ("apply", "gate-plan", "deploy", "validate", "recovery", "repair", "acceptance", "rotate")
 PINNED   = re.compile(r"[^@\s]+@[0-9a-f]{40}")
+
+# each switch as the switch step names it, the switches job's output that carries it and the variable read, read once
+# where no environment can shadow it and again under OWN_ in each job that decides (design 5.3)
+SWITCHES = (
+    ("SWITCH_DEV", "actions_dev", "TF_ACTIONS_ON_DEV"),
+    ("SWITCH_PROD", "actions_prod", "TF_ACTIONS_ON_PROD"),
+    ("ROTATION_DEV", "rotation_dev", "ROTATION_ON_DEV"),
+    ("ROTATION_PROD", "rotation_prod", "ROTATION_ON_PROD"),
+    ("ENROLLED_DEV", "enrolled_dev", "ROTATION_ENROLLED_DEV"),
+    ("ENROLLED_PROD", "enrolled_prod", "ROTATION_ENROLLED_PROD"),
+)
+
+# a scheduled DEV rotation with its slice armed, its enrollment switch a made up binding
+ARMED_DEV = {
+    "MODE":         "rotate",
+    "TARGET":       "dev",
+    "EVENT":        "schedule",
+    "KIND":         "scheduled",
+    "SWITCH_DEV":   "true",
+    "ROTATION_DEV": "slice-a",
+    "ENROLLED_DEV": "made-up-binding",
+}
 
 # contract 1, the interface as merged, frozen (design 5.6, Round Table 92, L12)
 CONTRACT_1 = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_1.json"
@@ -166,6 +188,11 @@ class TestInterface:
             assert mode in description
 
 
+    def test_the_rotate_kind_is_an_optional_string(self, flow):
+        spec = flow[True]["workflow_call"]["inputs"]["rotate_kind"]
+        assert spec["required"] is False and spec["type"] == "string" and spec["default"] == ""
+
+
     def test_the_workflow_grants_nothing_itself(self, flow):
         assert flow["permissions"] == {}
 
@@ -184,16 +211,27 @@ class TestJobs:
     """
     The deployer and switch check holding nothing, then one job in the environment.
     """
+    def test_the_switches_are_read_in_a_job_that_names_no_environment_and_holds_nothing(self, flow):
+        # an environment's variable takes precedence over the repository's of the same name in a job naming it, and
+        # the writer can write variables in every terraform environment (design 5.3)
+        job = flow["jobs"]["switches"]
+        assert "environment" not in job and "needs" not in job
+        assert job["permissions"] == {}
+        assert job["outputs"] == {output: "${{ vars.%s }}" % variable for _, output, variable in SWITCHES}
+        assert all("uses" not in step for step in job["steps"])
+
+
     def test_the_authorize_job_holds_no_environment_and_reads_alone(self, flow):
         job = flow["jobs"]["authorize"]
         assert "environment" not in job
         assert job["permissions"] == {"contents": "read"}
+        assert job["needs"] == "switches"
 
 
     def test_the_run_job_is_in_the_environment_after_the_check(self, flow):
         job = flow["jobs"]["run"]
         assert job["environment"] == "${{ inputs.environment }}"
-        assert job["needs"] == "authorize"
+        assert job["needs"] == ["switches", "authorize"]
         assert job["if"] == "github.actor == github.triggering_actor"
 
 
@@ -215,24 +253,31 @@ class TestJobs:
 # The switch, run as a shell
 # ======================================================================================================================
 
-def _switch(flow: dict, mode: str, target: str, dev: str, prod: str, tmp_path: Path) -> int:
+def _switch(flow: dict, tmp_path: Path, job: str = "authorize", **values: str) -> subprocess.CompletedProcess:
     """
-    The authorize job's switch step run in bash with the given mode, environment and switch variables.
+    A job's switch step run in bash. The switches as the job naming no environment read them, empty unless given, the
+    job's own read equal to them unless an OWN_ value is given, and the owner's dispatch on its first attempt unless
+    EVENT or ATTEMPT is.
     """
     shell = _bash()
     if shell is None:
         pytest.skip("no bash to run the step's shell")
-    steps  = _steps(flow, "authorize")
+    steps  = _steps(flow, job)
     script = steps[_index(steps, "switch")]["run"]
     (tmp_path / "step.sh").write_text(script, encoding = "utf-8", newline = "\n")
-    env = {**os.environ, "MODE": mode, "TARGET": target, "SWITCH_DEV": dev, "SWITCH_PROD": prod}
+    env = {"MODE": "", "TARGET": "", "KIND": "", "EVENT": "workflow_dispatch", "ATTEMPT": "1"}
+    env.update({name: "" for name, _, _ in SWITCHES})
+    env.update(values)
+    for name, _, _ in SWITCHES:
+        env.setdefault("OWN_" + name, env[name])
     return subprocess.run(
         [shell, "step.sh"],
         cwd = tmp_path,
-        env = env,
+        env = {**os.environ, **env},
         capture_output = True,
+        text = True,
         check = False,
-    ).returncode
+    )
 
 
 def _run_certify(flow: dict, tmp_path: Path, state: bytes, named: str) -> tuple[subprocess.CompletedProcess, Path]:
@@ -371,8 +416,140 @@ class TestTheSwitch:
         ("apply", "staging", "true", "true", False),
     ])
     def test_each_mode_against_its_switch(self, flow, tmp_path, mode, target, dev, prod, allowed):
-        code = _switch(flow, mode, target, dev, prod, tmp_path)
-        assert (code == 0) is allowed
+        run = _switch(flow, tmp_path, MODE = mode, TARGET = target, SWITCH_DEV = dev, SWITCH_PROD = prod)
+        assert (run.returncode == 0) is allowed
+
+
+    def test_the_switch_step_decides_on_the_read_passed_and_holds_its_own_to_it(self, flow):
+        steps = _steps(flow, "authorize")
+        env   = steps[_index(steps, "switch")]["env"]
+        for name, output, variable in SWITCHES:
+            assert env[name] == "${{ needs.switches.outputs.%s }}" % output
+            assert env["OWN_" + name] == "${{ vars.%s }}" % variable
+        assert env["EVENT"] == "${{ github.event_name }}"
+        assert env["ATTEMPT"] == "${{ github.run_attempt }}"
+        assert env["KIND"] == "${{ inputs.rotate_kind }}"
+
+
+    @pytest.mark.parametrize("mode, target", [
+        ("apply", "dev"),
+        ("gate-plan", "prod"),
+        ("deploy", "prod"),
+        ("validate", "dev"),
+        ("recovery", "dev"),
+        ("repair", "prod"),
+        ("acceptance", "dev"),
+    ])
+    def test_a_scheduled_event_is_refused_in_every_other_mode(self, flow, tmp_path, mode, target):
+        # each passing on the owner's dispatch, so the schedule alone refuses it (design 5.8)
+        switch = {"SWITCH_" + target.upper(): "" if mode in ("validate", "repair") else "true"}
+        owner  = _switch(flow, tmp_path, MODE = mode, TARGET = target, **switch)
+        timed  = _switch(flow, tmp_path, MODE = mode, TARGET = target, EVENT = "schedule", **switch)
+        assert owner.returncode == 0 and timed.returncode != 0
+        assert "scheduled" in timed.stdout
+
+
+    def test_a_kind_named_outside_the_rotate_mode_is_refused(self, flow, tmp_path):
+        run = _switch(flow, tmp_path, MODE = "apply", TARGET = "dev", SWITCH_DEV = "true", KIND = "named")
+        assert run.returncode != 0
+
+
+    def test_a_rerun_of_another_mode_is_held_as_before(self, flow, tmp_path):
+        run = _switch(flow, tmp_path, MODE = "apply", TARGET = "dev", SWITCH_DEV = "true", ATTEMPT = "2")
+        assert run.returncode == 0
+
+
+class TestTheRotateModesSwitches:
+    """
+    The rotate mode runs with both switches on, or with TF_ACTIONS_ON_<env> alone under the owner's dispatch of the
+    recovery, of a named rotation or of the anchor of named inputs, the mode itself holding a named rotation to its
+    pending intent and named inputs to their output only change (design 4 and 5.9). The rotation switch names the
+    slices armed, comma separated, and is off while it names none, a word such as false or off, set to stop it,
+    naming none. The owner's dispatches are never held by its value. A scheduled event runs this mode alone and a
+    rerun of it is refused.
+    """
+    @pytest.mark.parametrize("event, kind, actions, rotation, allowed", [
+        ("schedule", "scheduled", "true", "slice-a", True),
+        ("schedule", "scheduled", "true", "slice-a,slice-b", True),
+        ("schedule", "scheduled", "true", "slice_a", True),
+        ("schedule", "scheduled", "true", "", False),
+        ("schedule", "scheduled", "true", " ", False),
+        ("schedule", "scheduled", "true", "false", False),
+        ("schedule", "scheduled", "true", "off", False),
+        ("schedule", "scheduled", "true", "none", False),
+        ("schedule", "scheduled", "true", "true", False),
+        ("schedule", "scheduled", "true", "slice-a,false", False),
+        ("schedule", "scheduled", "true", "Slice-A", False),
+        ("schedule", "scheduled", "true", "slice-a, slice-b", False),
+        ("schedule", "scheduled", "true", "slice-a,", False),
+        ("schedule", "scheduled", "true", "slice-a\nslice-b", False),
+        ("workflow_dispatch", "recovery", "true", "false", True),
+        ("workflow_dispatch", "named", "true", "off", True),
+        ("workflow_dispatch", "named-inputs", "true", "slice-a, slice-b", True),
+        ("schedule", "scheduled", "", "slice-a", False),
+        ("schedule", "scheduled", "false", "slice-a", False),
+        ("schedule", "named", "true", "slice-a", False),
+        ("schedule", "recovery", "true", "slice-a", False),
+        ("workflow_dispatch", "named", "true", "slice-a", True),
+        ("workflow_dispatch", "named", "true", "", True),
+        ("workflow_dispatch", "recovery", "true", "", True),
+        ("workflow_dispatch", "named-inputs", "true", "", True),
+        ("workflow_dispatch", "recovery", "", "slice-a", False),
+        ("workflow_dispatch", "named-inputs", "false", "", False),
+        ("workflow_dispatch", "scheduled", "true", "slice-a", False),
+        ("workflow_dispatch", "", "true", "slice-a", False),
+        ("workflow_dispatch", "bootstrap", "true", "slice-a", False),
+        ("push", "named", "true", "slice-a", False),
+        ("workflow_run", "recovery", "true", "", False),
+    ])
+    @pytest.mark.parametrize("target", ["dev", "prod"])
+    def test_each_run_against_both_switches(self, flow, tmp_path, event, kind, actions, rotation, allowed, target):
+        values = {"SWITCH_" + target.upper(): actions, "ROTATION_" + target.upper(): rotation}
+        run    = _switch(flow, tmp_path, MODE = "rotate", TARGET = target, EVENT = event, KIND = kind, **values)
+        assert (run.returncode == 0) is allowed
+
+
+    def test_the_other_environments_switches_admit_nothing(self, flow, tmp_path):
+        prod = {**ARMED_DEV, "ROTATION_DEV": "", "SWITCH_PROD": "true", "ROTATION_PROD": "slice-a"}
+        run  = _switch(flow, tmp_path, **prod)
+        assert run.returncode != 0
+
+
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    @pytest.mark.parametrize("event, kind", [("schedule", "scheduled"), ("workflow_dispatch", "recovery")])
+    def test_a_rerun_is_refused(self, flow, tmp_path, job, event, kind):
+        # a new run reads everything afresh, and a rerun would pass a switch turned off since (design 5.5)
+        first = _switch(flow, tmp_path, job, **{**ARMED_DEV, "EVENT": event, "KIND": kind})
+        again = _switch(flow, tmp_path, job, **{**ARMED_DEV, "EVENT": event, "KIND": kind, "ATTEMPT": "2"})
+        assert first.returncode == 0 and again.returncode != 0
+        assert "rerun" in again.stdout
+
+
+class TestTheOwnRead:
+    """
+    The switches decide as the job naming no environment read them, and each job's own read, where an environment's
+    variable of the same name would take precedence, must equal them, so such a variable admits nothing (design 5.3).
+    """
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    @pytest.mark.parametrize("name", [name for name, _, _ in SWITCHES])
+    def test_a_read_that_differs_refuses(self, flow, tmp_path, job, name):
+        same   = _switch(flow, tmp_path, job, **ARMED_DEV)
+        shadow = _switch(flow, tmp_path, job, **{**ARMED_DEV, "OWN_" + name: ARMED_DEV.get(name, "") + "-shadowed"})
+        assert same.returncode == 0 and shadow.returncode != 0
+        assert "differs" in shadow.stdout
+
+
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    def test_an_environments_switch_turned_on_admits_nothing_the_repositorys_refuses(self, flow, tmp_path, job):
+        run = _switch(flow, tmp_path, job, MODE = "apply", TARGET = "dev", SWITCH_DEV = "", OWN_SWITCH_DEV = "true")
+        assert run.returncode != 0
+
+
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    def test_an_environments_rotation_switch_admits_no_scheduled_rotation(self, flow, tmp_path, job):
+        armed = {**ARMED_DEV, "ROTATION_DEV": "", "OWN_ROTATION_DEV": "slice-a"}
+        run   = _switch(flow, tmp_path, job, **armed)
+        assert run.returncode != 0
 
 # ======================================================================================================================
 # The run job's order and its guards
@@ -394,9 +571,9 @@ class TestTheRunJob:
         first     = run_steps[0]
         assert "switch" in first["name"]
         authorize = _steps(flow, "authorize")
-        assert first["run"] == authorize[_index(authorize, "switch")]["run"]
-        assert first["env"]["SWITCH_DEV"] == "${{ vars.TF_ACTIONS_ON_DEV }}"
-        assert first["env"]["SWITCH_PROD"] == "${{ vars.TF_ACTIONS_ON_PROD }}"
+        held      = authorize[_index(authorize, "switch")]
+        assert first["run"] == held["run"]
+        assert first["env"] == held["env"]
 
 
     def test_a_repair_goes_ahead_on_a_state_the_check_refuses(self, flow):

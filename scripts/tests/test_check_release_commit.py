@@ -207,9 +207,10 @@ def test_every_job_that_checks_out_the_caller_checks_out_the_release_commit_and_
 
 @pytest.mark.parametrize("workflow", (*DEPLOYS, "terraform-run.yml"))
 def test_every_job_after_the_deployer_check_runs_only_for_the_login_that_started_the_run(workflow):
-    # a rerun of failed jobs alone keeps the deployer check's passed result, so a rerun by another login never runs
+    # a rerun of failed jobs alone keeps the deployer check's passed result, so a rerun by another login never runs.
+    # terraform-run.yml's switches job, which only reads its switches, runs before that check as the check does
     for name, job in _jobs(workflow).items():
-        if name == "authorize":
+        if name in ("switches", "authorize"):
             continue
         assert "github.actor == github.triggering_actor" in str(job.get("if", "")), f"{workflow} job {name}"
 

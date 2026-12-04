@@ -25,6 +25,10 @@
 #               the apply of the copy and the claim marked, refused in this workflow unless the plan is a plan of no
 #               changes. What one job cannot show, the gate checker's lookup of a named run and the plan's binding to
 #               that run's latest attempt, first runs on PROD, each failing closed before an apply. Switch unheld.
+#   rotate      Either environment, a step of the rotation cicd's terraform-rotate.yml drives, rotate_kind naming the
+#               run it serves. Switch on and the rotation switch naming a slice, or the switch alone on the owner's
+#               dispatch of the recovery, a named rotation or the anchor of named inputs. The one mode a schedule
+#               runs, and never on a rerun.
 #
 # A plan of no changes holds no resource change and no output change but the release marker's move to the run's own
 # release. A newer release always moves the marker, so a rule reading any change as a failure would fail every run.
@@ -37,9 +41,14 @@
 # Secrets, in the environment: TF_STATE_PG_CONN_STR (the writer, mapped to PG_CONN_STR, the backend's own channel),
 #   TF_STATE_RECOVERY_CONN_STR (the scratch schema, recovery and repair alone), TF_MANIFEST_KEY (the versions' and
 #   the manifest's key), the Vercel token and every secret the caller's manifest names.
-# Variables: TF_ACTIONS_ON_DEV, TF_ACTIONS_ON_PROD (the switches, the owner's), and in the environment
-#   TF_STATE_SCHEMA (the backend block's schema) and TF_STATE_IDENTITY (the live backend's identity,
-#   host:port/database?schema=name, public, never read from the release being applied).
+# Variables: TF_ACTIONS_ON_DEV, TF_ACTIONS_ON_PROD (the switches, the owner's), ROTATION_ON_DEV, ROTATION_ON_PROD
+#   (the slices the rotation arms, comma separated, off while naming none, a word such as false or off naming none,
+#   the owner's dispatches never held by it) and ROTATION_ENROLLED_DEV, ROTATION_ENROLLED_PROD (the
+#   enrollment switches, each environment's live backend binding), each read once by the switches job, which names no
+#   environment, since an environment's variable of the same name takes precedence in a job naming it, and each job
+#   that decides refusing when its own read differs. In the environment TF_STATE_SCHEMA (the backend block's schema)
+#   and TF_STATE_IDENTITY (the live backend's identity, host:port/database?schema=name, public, never read from the
+#   release being applied).
 #
 # The caller's repo holds, at the commit applied, by these names (environment agnostic here, AGENTS.md rule 12):
 #   manifest/run_contract.json the run contract the release declares, {"contract": 1}, read before any of its scripts
@@ -78,7 +87,7 @@ on:
   workflow_call:
     inputs:
       mode:
-        description: 'apply, gate-plan, deploy, validate, recovery, repair or acceptance, see the header'
+        description: 'apply, gate-plan, deploy, validate, recovery, repair, acceptance or rotate, see the header'
         required: true
         type: string
       environment:
@@ -176,6 +185,11 @@ on:
         required: false
         type: string
         default: ''
+      rotate_kind:
+        description: 'rotate, the run it serves, scheduled, named, recovery or named-inputs'
+        required: false
+        type: string
+        default: ''
     outputs:
       plan_sha256:
         description: 'The sha256 of the plan this run made or applied'
@@ -184,9 +198,28 @@ on:
 permissions: {}
 
 jobs:
+  # ── The switches, read where no environment can shadow them ──────────────────────────────────────────────────────
+  # an environment's variable takes precedence over the repository's of the same name in a job naming it, so every
+  # switch is read once here, naming none, and passed on to each job that decides (design 5.3)
+  switches:
+    name: Read the switches
+    runs-on: ubuntu-slim
+    permissions: {}
+    outputs:
+      actions_dev: ${{ vars.TF_ACTIONS_ON_DEV }}
+      actions_prod: ${{ vars.TF_ACTIONS_ON_PROD }}
+      rotation_dev: ${{ vars.ROTATION_ON_DEV }}
+      rotation_prod: ${{ vars.ROTATION_ON_PROD }}
+      enrolled_dev: ${{ vars.ROTATION_ENROLLED_DEV }}
+      enrolled_prod: ${{ vars.ROTATION_ENROLLED_PROD }}
+    steps:
+      - name: Read where no environment is named
+        run: echo "the switches are passed on as this job read them"
+
   # ── The deployer and the switch, holding nothing ──────────────────────────────────────────────────────────────────
   authorize:
     name: Authorize the run
+    needs: switches
     runs-on: ubuntu-slim
     permissions:
       contents: read
@@ -211,34 +244,65 @@ jobs:
           DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
           DEPLOY_MODE: ${{ inputs.mode }}
 
-      # Held here as well as in the caller (Round Table 78, L2). apply, gate-plan and deploy need the switch on,
-      # validate and repair need it off, recovery and acceptance are not held by it. apply and acceptance are DEV's,
-      # gate-plan and deploy PROD's
+      # Held here as well as in the caller (Round Table 78, L2). apply, gate-plan, deploy and rotate need the switch
+      # on, validate and repair need it off, recovery and acceptance are not held by it. apply and acceptance are
+      # DEV's, gate-plan and deploy PROD's. Each switch decides as the switches job read it, and this job's own read
+      # must equal it (design 5.3). A schedule runs the rotate mode alone, whose scheduled run also needs the rotation
+      # switch naming a slice, the owner's other dispatches the switch alone, the mode holding a named rotation to its
+      # pending intent and named inputs to their output only change, and the mode is never rerun (5.5, 5.8, 5.9)
       - name: Hold the mode to its environment and switch
         env:
           MODE: ${{ inputs.mode }}
           TARGET: ${{ inputs.environment }}
-          SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
-          SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          KIND: ${{ inputs.rotate_kind }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+          SWITCH_DEV: ${{ needs.switches.outputs.actions_dev }}
+          SWITCH_PROD: ${{ needs.switches.outputs.actions_prod }}
+          ROTATION_DEV: ${{ needs.switches.outputs.rotation_dev }}
+          ROTATION_PROD: ${{ needs.switches.outputs.rotation_prod }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          OWN_SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
+          OWN_SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          OWN_ROTATION_DEV: ${{ vars.ROTATION_ON_DEV }}
+          OWN_ROTATION_PROD: ${{ vars.ROTATION_ON_PROD }}
+          OWN_ENROLLED_DEV: ${{ vars.ROTATION_ENROLLED_DEV }}
+          OWN_ENROLLED_PROD: ${{ vars.ROTATION_ENROLLED_PROD }}
         run: |
           set -euo pipefail
+          for name in SWITCH_DEV SWITCH_PROD ROTATION_DEV ROTATION_PROD ENROLLED_DEV ENROLLED_PROD; do
+            own="OWN_$name"
+            if [ "${!name}" != "${!own}" ]; then
+              echo "::error::$name as this job reads it differs from its read where no environment is named"
+              exit 1
+            fi
+          done
           case "$TARGET" in
-            dev) switch="$SWITCH_DEV" ;;
-            prod) switch="$SWITCH_PROD" ;;
+            dev) switch="$SWITCH_DEV"; rotation="$ROTATION_DEV" ;;
+            prod) switch="$SWITCH_PROD"; rotation="$ROTATION_PROD" ;;
             *) echo "::error::the environment must be dev or prod"; exit 1 ;;
           esac
           case "$MODE" in
             apply|acceptance) home=dev ;;
             gate-plan|deploy) home=prod ;;
-            validate|recovery|repair) home=any ;;
+            validate|recovery|repair|rotate) home=any ;;
             *) echo "::error::unknown mode, see the workflow header"; exit 1 ;;
           esac
           if [ "$home" != any ] && [ "$home" != "$TARGET" ]; then
             echo "::error::the $MODE mode runs on $home alone"
             exit 1
           fi
+          if [ "$EVENT" = schedule ] && [ "$MODE" != rotate ]; then
+            echo "::error::a scheduled run is refused in the $MODE mode, a schedule runs the rotate mode alone"
+            exit 1
+          fi
+          if [ "$MODE" != rotate ] && [ -n "$KIND" ]; then
+            echo "::error::rotate_kind is the rotate mode's alone"
+            exit 1
+          fi
           case "$MODE" in
-            apply|gate-plan|deploy) want=true ;;
+            apply|gate-plan|deploy|rotate) want=true ;;
             validate|repair) want=false ;;
             *) want=any ;;
           esac
@@ -250,12 +314,30 @@ jobs:
             echo "::error::the $TARGET switch is on, the $MODE mode needs it off"
             exit 1
           fi
+          if [ "$MODE" = rotate ]; then
+            if [ "$ATTEMPT" != 1 ]; then
+              echo "::error::a rerun of the rotate mode is refused, a new run reads every switch afresh"
+              exit 1
+            fi
+            case "$EVENT:$KIND" in
+              schedule:scheduled|workflow_dispatch:named|workflow_dispatch:recovery|workflow_dispatch:named-inputs) ;;
+              *) echo "::error::no rotate run is $KIND on $EVENT, see the workflow header"; exit 1 ;;
+            esac
+            # the rotation switch names the slices armed, comma separated, so its scheduled run needs a slice named,
+            # and a word such as false or off, set to stop it, names none
+            slices='^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$'
+            words=',(true|false|on|off|yes|no|none),'
+            if [ "$KIND" = scheduled ] && { [[ ! $rotation =~ $slices ]] || [[ ,$rotation, =~ $words ]]; }; then
+              echo "::error::the $TARGET rotation switch names no slice, the scheduled rotation needs one armed"
+              exit 1
+            fi
+          fi
           echo "the $MODE mode may run on $TARGET, its switch ${switch:-unset}"
 
   # ── The one job in the environment ────────────────────────────────────────────────────────────────────────────────
   run:
     name: Terraform ${{ inputs.mode }} (${{ inputs.environment }})
-    needs: authorize
+    needs: [switches, authorize]
     # a rerun of failed jobs alone keeps the deployer check's pass, so only the login that started the run reruns it
     if: github.actor == github.triggering_actor
     runs-on: ubuntu-slim
@@ -285,33 +367,62 @@ jobs:
         ${{ inputs.mode == 'recovery' && secrets.TF_STATE_RECOVERY_CONN_STR
         || inputs.mode != 'recovery' && secrets.TF_STATE_PG_CONN_STR || '' }}
     steps:
-      # held again on every execution of this job, the authorize job's script word for word, since a rerun of failed
-      # jobs alone keeps that job's pass and a switch turned off since would not stop the rerun
+      # held again on every execution of this job, the authorize job's step word for word, since a rerun of failed
+      # jobs alone keeps that job's pass and a switch turned off since would not stop the rerun. Its own read here is
+      # where this environment's variable of a switch's name would take precedence, so one that differs refuses
       - name: Hold the mode to its environment and switch, on every execution
         env:
           MODE: ${{ inputs.mode }}
           TARGET: ${{ inputs.environment }}
-          SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
-          SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          KIND: ${{ inputs.rotate_kind }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+          SWITCH_DEV: ${{ needs.switches.outputs.actions_dev }}
+          SWITCH_PROD: ${{ needs.switches.outputs.actions_prod }}
+          ROTATION_DEV: ${{ needs.switches.outputs.rotation_dev }}
+          ROTATION_PROD: ${{ needs.switches.outputs.rotation_prod }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          OWN_SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
+          OWN_SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          OWN_ROTATION_DEV: ${{ vars.ROTATION_ON_DEV }}
+          OWN_ROTATION_PROD: ${{ vars.ROTATION_ON_PROD }}
+          OWN_ENROLLED_DEV: ${{ vars.ROTATION_ENROLLED_DEV }}
+          OWN_ENROLLED_PROD: ${{ vars.ROTATION_ENROLLED_PROD }}
         run: |
           set -euo pipefail
+          for name in SWITCH_DEV SWITCH_PROD ROTATION_DEV ROTATION_PROD ENROLLED_DEV ENROLLED_PROD; do
+            own="OWN_$name"
+            if [ "${!name}" != "${!own}" ]; then
+              echo "::error::$name as this job reads it differs from its read where no environment is named"
+              exit 1
+            fi
+          done
           case "$TARGET" in
-            dev) switch="$SWITCH_DEV" ;;
-            prod) switch="$SWITCH_PROD" ;;
+            dev) switch="$SWITCH_DEV"; rotation="$ROTATION_DEV" ;;
+            prod) switch="$SWITCH_PROD"; rotation="$ROTATION_PROD" ;;
             *) echo "::error::the environment must be dev or prod"; exit 1 ;;
           esac
           case "$MODE" in
             apply|acceptance) home=dev ;;
             gate-plan|deploy) home=prod ;;
-            validate|recovery|repair) home=any ;;
+            validate|recovery|repair|rotate) home=any ;;
             *) echo "::error::unknown mode, see the workflow header"; exit 1 ;;
           esac
           if [ "$home" != any ] && [ "$home" != "$TARGET" ]; then
             echo "::error::the $MODE mode runs on $home alone"
             exit 1
           fi
+          if [ "$EVENT" = schedule ] && [ "$MODE" != rotate ]; then
+            echo "::error::a scheduled run is refused in the $MODE mode, a schedule runs the rotate mode alone"
+            exit 1
+          fi
+          if [ "$MODE" != rotate ] && [ -n "$KIND" ]; then
+            echo "::error::rotate_kind is the rotate mode's alone"
+            exit 1
+          fi
           case "$MODE" in
-            apply|gate-plan|deploy) want=true ;;
+            apply|gate-plan|deploy|rotate) want=true ;;
             validate|repair) want=false ;;
             *) want=any ;;
           esac
@@ -322,6 +433,24 @@ jobs:
           if [ "$want" = false ] && [ "$switch" = true ]; then
             echo "::error::the $TARGET switch is on, the $MODE mode needs it off"
             exit 1
+          fi
+          if [ "$MODE" = rotate ]; then
+            if [ "$ATTEMPT" != 1 ]; then
+              echo "::error::a rerun of the rotate mode is refused, a new run reads every switch afresh"
+              exit 1
+            fi
+            case "$EVENT:$KIND" in
+              schedule:scheduled|workflow_dispatch:named|workflow_dispatch:recovery|workflow_dispatch:named-inputs) ;;
+              *) echo "::error::no rotate run is $KIND on $EVENT, see the workflow header"; exit 1 ;;
+            esac
+            # the rotation switch names the slices armed, comma separated, so its scheduled run needs a slice named,
+            # and a word such as false or off, set to stop it, names none
+            slices='^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$'
+            words=',(true|false|on|off|yes|no|none),'
+            if [ "$KIND" = scheduled ] && { [[ ! $rotation =~ $slices ]] || [[ ,$rotation, =~ $words ]]; }; then
+              echo "::error::the $TARGET rotation switch names no slice, the scheduled rotation needs one armed"
+              exit 1
+            fi
           fi
           echo "the $MODE mode may run on $TARGET, its switch ${switch:-unset}"
 
