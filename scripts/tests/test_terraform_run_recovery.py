@@ -44,7 +44,14 @@ def _public(enrolled: bool, state: dict, entries: list[dict], contract: int = 2)
 
 
 def _head(**changed: str) -> dict[str, str]:
-    head = {"attempt": "1", "contract": "2", "enrolled": "true", "commitments": BOOT_HELD, "envelope": "{}"}
+    head = {
+        "attempt": "1",
+        "contract": "2",
+        "enrolled": "true",
+        "commitments": BOOT_HELD,
+        "envelope": "{}",
+        "live_head": "none",
+    }
     head.update(changed)
     return head
 
@@ -164,6 +171,7 @@ class TestTheScratchJobsHold:
         ({"commitments": ""}, "no commitments"),
         ({"commitments": "[]"}, "no JSON object"),
         ({"envelope": ""}, "no envelope"),
+        ({"live_head": ""}, "no digest of itself"),
     ])
     def test_each_value_out_of_place_is_refused(self, changed, word):
         found = _hold(_head(**changed))

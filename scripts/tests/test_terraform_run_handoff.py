@@ -136,12 +136,15 @@ def flag(args, name):
     return args[args.index(name) + 1] if name in args else None
 
 args = sys.argv[1:]
+# isolated mode passed on to the real interpreter, the call read as the one it wraps
+iso  = ["-I"] if args[:1] == ["-I"] else []
+args = args[len(iso):]
 if not args or args[0] in ("-", "-c"):
-    sys.exit(subprocess.run([REAL, *args]).returncode)
+    sys.exit(subprocess.run([REAL, *iso, *args]).returncode)
 if args[0] == os.environ.get("HELPER"):
-    log({"kind": "helper", "command": args[1]})
+    log({"kind": "helper", "command": args[1], "isolated": bool(iso)})
     if args[1] in HANDOFF:
-        sys.exit(subprocess.run([REAL, *args]).returncode)
+        sys.exit(subprocess.run([REAL, *iso, *args]).returncode)
     if args[1] == "record-seal":
         Path(flag(args, "--out")).write_text("{}", encoding = "utf-8")
     sys.exit(0)

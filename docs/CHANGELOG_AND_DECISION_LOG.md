@@ -6264,7 +6264,8 @@ runs two contracts.
    fields would open a gap between them (Round Table 124, L1 and L15).
 6. **The scratch recovery under contract 2.** A release declaring contract 2 refuses a missing envelope, and an
    enrolled environment refuses contract 1, so the recovery gains a job before it, `recovery_head`, in the
-   environment, mapping the live string alone and running no script of the release. It holds the live credential to
+   environment, mapping the live string alone and running no script of the release, every `python3` there isolated so
+   nothing in the release's checkout is imported (Codex's read of 0279bed, finding 1). It holds the live credential to
    the switch, reads the live state's head and hands on public values alone, the enrolled flag, the commitments the
    scratch connection and the seal key are held to, the envelope, the live head's digest, its contract and its
    attempt, each entry it hands on one the anchor publishes with no attestation. The scratch job holds its own

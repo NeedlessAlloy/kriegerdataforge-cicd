@@ -115,8 +115,12 @@ SEAL_LINES = [
 GATE_FOLDER  = re.compile(r"(\$RUNNER_TEMP|\$\{RUNNER_TEMP\}|\$\{\{\s*runner\.temp\s*\}\})/gate\b|(?<![\w/$.{}-])gate/")
 GUARDED_KEYS = {"name", "id", "if", "env", "run"}
 SEAL_ENV     = {"TF_MANIFEST_KEY": "${{ secrets.TF_MANIFEST_KEY }}", "TF_FLOOR": "${{ inputs.terraform_floor }}"}
-TEMP_PLAN    = r"\"?(\$RUNNER_TEMP|\$\{RUNNER_TEMP\}|\$\{\{\s*runner\.temp\s*\}\})/tfplan\"?(?=\s|$|\))"
+TEMP_PLAN    = r"\"?((\$RUNNER_TEMP|\$\{RUNNER_TEMP\}|\$\{\{\s*runner\.temp\s*\}\})/|\./)?tfplan\"?(?=\s|$|\))"
 PLAN_WRITE   = re.compile(rf"(>|-out=)\s*{TEMP_PLAN}|\b(cp|mv|ln|install|tee)\b.*\s{TEMP_PLAN}\s*$")
+
+# the one action a deploy runs between its verify and the apply, contract 1's Terraform installed after its verify, so
+# no other action can write the verified copy unseen (Codex's read of 0279bed, finding 5)
+WINDOW_ACTIONS = ("Set up Terraform for the deploy",)
 
 # the three verifies by name, the deploy's under each contract and acceptance's
 VERIFY_NAMES = (
@@ -1500,6 +1504,8 @@ def _contract_handoff_faults(steps: list[dict], contract: int) -> list[str]:
             continue
         if any(PLAN_WRITE.search(line) for line in _shell_lines(steps[i].get("run", ""))):
             faults.append(f"{steps[i]['name']} writes the apply's path after the deploy's verify")
+        if "uses" in steps[i] and steps[i]["name"] not in WINDOW_ACTIONS:
+            faults.append(f"{steps[i]['name']} runs an action between the deploy's verify and the apply")
     # the verified copy is the plan applied, so between acceptance's verify and the apply stands the claim alone, and
     # nothing there touches the plan (Codex's second read of 3b, of e5cdd09, finding 1)
     window = range(back + 1, apply)
@@ -1640,6 +1646,8 @@ class TestTheAcceptanceHandoff:
         "a step reaches the folder from the runner's own",
         "a deploy step copies over the apply's path after the verify",
         "a deploy step redirects into the apply's path after the verify",
+        "a deploy step copies over the apply's path from the runner's own folder",
+        "a deploy runs another action between its verify and the apply",
     ])
     def test_each_way_past_a_guarded_step_held_whole_is_a_fault(self, flow, change):
         # the guarded steps held whole and the folder however spelled, and the deploy's verified copy never written
@@ -1667,6 +1675,13 @@ class TestTheAcceptanceHandoff:
             record["run"] = 'cd "$RUNNER_TEMP" && cat gate/manifest.json\n' + record["run"]
         elif change == "a deploy step copies over the apply's path after the verify":
             record["run"] += 'cp "$RUNNER_TEMP/local-plan" "$RUNNER_TEMP/tfplan"\n'
+        elif change == "a deploy step copies over the apply's path from the runner's own folder":
+            record["run"] += 'cd "$RUNNER_TEMP" && cp local-plan tfplan\n'
+        elif change == "a deploy runs another action between its verify and the apply":
+            steps.insert(_index(steps, "Record the plan's digest") + 1, {
+                "name": "Note the plan",
+                "uses": "example/action@0123456789abcdef0123456789abcdef01234567",
+            })
         else:
             record["run"] += 'echo planned > "$RUNNER_TEMP/tfplan"\n'
         assert handoff_faults(changed)
@@ -1815,7 +1830,16 @@ class TestTheRecoveryHead:
         assert tuple(outputs) == HEAD_OUTPUTS
         assert outputs["attempt"] == "${{ github.run_attempt }}"
         assert all("secrets." not in value for value in outputs.values())
-        assert tr.RECOVERY_OUTPUTS == HEAD_OUTPUTS[:-1]
+        assert tr.RECOVERY_OUTPUTS == HEAD_OUTPUTS
+
+
+    def test_every_python_it_runs_is_isolated_so_nothing_of_the_release_is_imported(self, flow):
+        # python3 -c puts the folder it runs in, the release's checkout, first on its path, so a module there would
+        # run beside the live string. Isolated, neither that folder nor a PYTHON variable reaches it (Codex's read of
+        # 0279bed, finding 1)
+        lines = [line for step in flow["jobs"]["recovery_head"]["steps"] for line in _shell_lines(step.get("run", ""))]
+        calls = re.findall(r"(?<![\w/.$-])python3\b(?:\s+-\S+)?", "\n".join(lines))
+        assert calls and all(call == "python3 -I" for call in calls)
 
 
     @pytest.mark.parametrize("mode", ["recovery", "apply", "deploy"])

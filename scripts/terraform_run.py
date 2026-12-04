@@ -145,7 +145,7 @@ HELD_NAMES:        tuple[str, ...] = ("scratch", "seal_key")
 
 # what a scratch recovery's preliminary job hands the scratch job, each a job output read as HEAD_<NAME>, every one
 # public (the design's 5.7, Round Table 124)
-RECOVERY_OUTPUTS: tuple[str, ...] = ("attempt", "contract", "enrolled", "commitments", "envelope")
+RECOVERY_OUTPUTS: tuple[str, ...] = ("attempt", "contract", "enrolled", "commitments", "envelope", "live_head")
 
 # an input's or a secret's name in an entry, and base64url as a signed token writes it, without padding
 ENTRY_NAME: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
@@ -1946,6 +1946,8 @@ def recovery_findings(
             found.extend(held_findings(committed, held))
     if contract == 2 and not head.get("envelope"):
         found.append("the live head handed contract 2 no envelope, an empty or withheld output")
+    if not head.get("live_head"):
+        found.append("the live head handed no digest of itself, an empty or withheld output")
     if contract == 1 and head.get("envelope"):
         found.append("the live head handed contract 1 an envelope, which it never reads")
     return found
