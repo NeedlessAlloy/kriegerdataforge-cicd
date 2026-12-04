@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import terraform_run as tr
@@ -37,6 +38,7 @@ BOOT_HELD   = tr.canonical({name: BOOT[name] for name in tr.HELD_NAMES}).decode(
 SWITCH      = ENROLL["switch"]
 FIRST_USE   = VECTORS["envelopes"]["first_use"]
 OTHER_BYTES = b"postgres://synthetic:another-password@db.example.invalid:5432/state"
+NOW         = datetime(2026, 12, 4, 12, 0, tzinfo = timezone.utc)
 
 
 def _public(enrolled: bool, state: dict, entries: list[dict], contract: int = 2) -> dict[str, str]:
@@ -293,3 +295,96 @@ class TestTheWritersDeferralAndHead:
         state.write_text(json.dumps(_state(INTENT, applied = BOOT)), encoding = "utf-8")
         assert tr.main(["head-digest", "--state", str(state), "--expect", "none", "--for", "write"]) == 1
         assert "moved" in capsys.readouterr().out
+
+# ======================================================================================================================
+# The reservation, live by what GitHub keeps alone (Round Table 125, the owner's choice of 2026-12-04)
+# ======================================================================================================================
+
+def _held(of: str, run: str = "555", attempt: str = "1", hours: float = 1.0, **payload: object) -> dict:
+    created = (NOW - timedelta(hours = hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body    = {"v": 1, "kind": of, "environment": "prod", "run_id": run, "run_attempt": attempt, "follows": "none"}
+    body.update(payload)
+    return {"id": 9, "created_at": created, "payload": {tr.RESERVATION_KEY: body}}
+
+
+def _run_of(status: str, conclusion: str | None = None, attempt: int = 1) -> dict:
+    return {"555": {"id": 555, "status": status, "conclusion": conclusion, "run_attempt": attempt}}
+
+
+def _live(records: list[dict], runs: dict, own: str = "100") -> list[dict]:
+    return tr.live_reservations(records, runs, now = NOW, own_run = own)
+
+
+class TestTheReservation:
+    """
+    A record is live only by its run's status and attempt, a gate's claim and its age, and a writer defers to a live
+    rotation's.
+    """
+    @pytest.mark.parametrize("kind, status, conclusion, live", [
+        ("gate", "in_progress", None, True),
+        ("gate", "completed", "success", True),
+        ("gate", "completed", "failure", False),
+        ("gate", "completed", "cancelled", False),
+        ("rotation", "in_progress", None, True),
+        ("rotation", "queued", None, True),
+        ("rotation", "completed", "success", False),
+    ])
+    def test_a_record_lives_by_its_runs_status(self, kind, status, conclusion, live):
+        assert bool(_live([_held(kind)], _run_of(status, conclusion))) is live
+
+
+    def test_a_gate_is_ended_by_the_claim_naming_its_run(self):
+        claim = {"id": 10, "created_at": "2026-11-11T11:00:00Z", "payload": {tr.CLAIM_KEY: "555"}}
+        assert _live([_held("gate"), claim], _run_of("completed", "success")) == []
+
+
+    def test_a_gates_own_record_is_never_read_as_its_claim(self):
+        # the claim's key is never the reservation's, so a gate's record leaves its deploy unconsumed (L8)
+        assert tr.CLAIM_KEY not in _held("gate")["payload"]
+        assert len(_live([_held("gate")], _run_of("completed", "success"))) == 1
+
+
+    @pytest.mark.parametrize("runs", [{}, {"555": {"id": "555", "missing": True}}, _run_of("in_progress", attempt = 2)])
+    def test_a_run_github_does_not_return_or_another_attempt_ends_it(self, runs):
+        assert _live([_held("rotation")], runs) == []
+
+
+    def test_a_record_past_its_bound_or_from_the_future_ends_whatever_its_payload_says(self):
+        old    = _held("rotation", hours = tr.RESERVATION_HOURS + 1, expires = "2099-01-01T00:00:00Z")
+        future = _held("rotation", hours = -1)
+        assert _live([old, future], _run_of("in_progress")) == []
+
+
+    def test_the_readers_own_run_is_never_its_own_deferral(self):
+        assert _live([_held("rotation")], _run_of("in_progress"), own = "555") == []
+
+
+    @pytest.mark.parametrize("payload", [
+        {"run_id": "55a"},
+        {"run_id": 555},
+        {"kind": "writer"},
+        {"v": 2},
+        {"run_attempt": None},
+    ])
+    def test_a_malformed_record_is_skipped(self, payload):
+        record = _held("rotation", **payload)
+        assert tr.reservation_runs([record], NOW) == [] and _live([record], _run_of("in_progress")) == []
+
+
+    def test_a_writer_defers_to_a_live_rotation_and_never_to_a_gate(self):
+        rotation = tr.reservation_findings([{"id": 9, "kind": "rotation", "run": "555", "attempt": "1"}], ("rotation",))
+        gate     = tr.reservation_findings([{"id": 9, "kind": "gate", "run": "555", "attempt": "1"}], ("rotation",))
+        assert len(rotation) == 1 and "deployment 9" in rotation[0] and "run 555" in rotation[0]
+        assert gate == []
+
+
+    def test_the_command_lists_runs_then_defers(self, tmp_path, capsys):
+        deployments = tmp_path / "reserved.jsonl"
+        deployments.write_text(json.dumps(_held("rotation", hours = 0.1)) + "\n", encoding = "utf-8")
+        assert tr.main(["reservations", "--deployments", str(deployments), "--list-runs"]) == 0
+        assert capsys.readouterr().out.split() == ["555"]
+        runs = tmp_path / "runs.jsonl"
+        runs.write_text(json.dumps(_run_of("in_progress")["555"]) + "\n", encoding = "utf-8")
+        args = ["reservations", "--deployments", str(deployments), "--runs", str(runs), "--own-run", "100"]
+        assert tr.main([*args, "--defer-to", "rotation"]) == 1
+        assert tr.main([*args, "--defer-to", "gate"]) == 0

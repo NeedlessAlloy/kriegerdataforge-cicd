@@ -1936,6 +1936,43 @@ class TestTheWritersHead:
             assert '"anchor_head": head,' in steps[_index(steps, name)]["run"]
 
 
+    def test_every_writer_reads_the_live_reservations_before_any_plan(self, flow):
+        steps = _steps(flow, "run")
+        hold  = steps[_index(steps, "Hold the run to the live reservations, before any plan")]
+        modes = {"apply", "gate-plan", "deploy", "acceptance", "repair"}
+        for mode in [*modes, "validate", "recovery", "rotate"]:
+            context = {"inputs.mode": mode, "inputs.certify_digest": ""}
+            assert truthy(evaluate(hold["if"], context)) is (mode in modes)
+        assert truthy(evaluate(hold["if"], {"inputs.mode": "validate", "inputs.certify_digest": "a" * 64}))
+        anchor = _index(steps, "Read the anchor from the state's head")
+        assert anchor < _index(
+            steps,
+            "Hold the run to the live reservations",
+        ) < _index(steps, "Reserve the environment")
+        assert _index(
+            steps,
+            "Reserve the environment",
+        ) < _index(steps, "Drop the connection strings from the secrets the caller's preflight reads, contract 2")
+        assert _index(steps, "Reserve the environment") < _index(steps, "Terraform plan")
+        assert '--defer-to rotation --own-run "$GITHUB_RUN_ID"' in " ".join(_shell_lines(hold["run"]))
+
+
+    def test_each_listing_selects_its_own_payload_key_and_the_gates_record_never_the_claims(self, flow):
+        # a reservation read as a claim would consume every gate, and a claim missed would keep a gate held (L8, L9)
+        steps   = _steps(flow, "run")
+        hold    = steps[_index(steps, "Hold the run to the live reservations")]
+        reserve = steps[_index(steps, "Reserve the environment")]
+        claim   = steps[_index(steps, "Claim the gate run")]
+        assert " ".join(hold["env"]["RESERVED_JQ"].split()) == (
+            ".[] | select(.payload.terraform_reservation != null or .payload.terraform_gate_run != null)"
+            " | {id: .id, created_at: .created_at, payload: .payload}"
+        )
+        assert "select(.payload.terraform_gate_run == env.GATE_RUN_ID)" in claim["run"]
+        assert reserve["if"] == "inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'"
+        assert '"payload": {"terraform_reservation": held}' in reserve["run"]
+        assert tr.CLAIM_KEY not in reserve["run"]
+
+
     def test_a_repair_push_holds_its_candidate_to_the_live_head_before_the_push(self, flow):
         lines = _shell_lines(_steps(flow, "run")[_index(_steps(flow, "run"), "Repair, push the candidate")]["run"])
         bind  = next(i for i, line in enumerate(lines) if "bind-push" in line)

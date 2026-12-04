@@ -1091,6 +1091,79 @@ jobs:
             --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --enrolled "$ENROLLED" --contract "$CONTRACT" \
             --out "$RUNNER_TEMP/tf-snapshot.json" --writes "$writes"
 
+      # the live reservations, read from the run's own environment beside the claims, each live only by what GitHub
+      # keeps, the run it names in progress, or a gate's run that ended well and is unclaimed, within 72 hours of its
+      # creation, nothing in a record trusted for it. Every writer defers to a live rotation's, before any plan, the
+      # safety resting on the head check all the same (the design's 5.9, Round Table 125, the owner's choice of
+      # 2026-12-04)
+      - name: Hold the run to the live reservations, before any plan
+        if: >-
+          inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'deploy'
+          || inputs.mode == 'acceptance' || inputs.mode == 'repair'
+          || (inputs.mode == 'validate' && inputs.certify_digest != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVED_JQ: >-
+            .[] | select(.payload.terraform_reservation != null or .payload.terraform_gate_run != null)
+            | {id: .id, created_at: .created_at, payload: .payload}
+          RUN_JQ: '{id: .id, status: .status, conclusion: .conclusion, run_attempt: .run_attempt}'
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$TARGET&per_page=100" --paginate \
+            --jq "$RESERVED_JQ" > "$RUNNER_TEMP/reserved.jsonl"
+          : > "$RUNNER_TEMP/runs.jsonl"
+          # a run GitHub does not return ends its record, and any other error stops the writer
+          for id in $(python3 "$HELPER" reservations --deployments "$RUNNER_TEMP/reserved.jsonl" --list-runs); do
+            if run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq "$RUN_JQ" 2> "$RUNNER_TEMP/run-error")"
+            then
+              printf '%s\n' "$run" >> "$RUNNER_TEMP/runs.jsonl"
+            elif grep -q 'HTTP 404' "$RUNNER_TEMP/run-error"; then
+              printf '{"id": "%s", "missing": true}\n' "$id" >> "$RUNNER_TEMP/runs.jsonl"
+            else
+              cat "$RUNNER_TEMP/run-error" >&2
+              exit 1
+            fi
+          done
+          python3 "$HELPER" reservations --deployments "$RUNNER_TEMP/reserved.jsonl" --runs "$RUNNER_TEMP/runs.jsonl" \
+            --defer-to rotation --own-run "$GITHUB_RUN_ID"
+
+      # a gate's plan holds the environment until its deploy's claim, or its run's failure, or 72 hours, so a rotation
+      # defers to it, written under a key of its own and never the claim's, and acceptance writes one too so DEV runs
+      # the record and its end by the claim first (Round Table 125, L8)
+      - name: Reserve the environment for this gate's plan
+        if: inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          FOLLOWS: ${{ steps.anchor.outputs.head }}
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/reservation.json" <<'PY'
+          import json, os, sys
+          held = {
+              "v": 1,
+              "kind": "gate",
+              "environment": os.environ["TARGET"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "follows": os.environ["FOLLOWS"] or "none",
+          }
+          body = {
+              "ref": os.environ["EXPECTED_COMMIT"],
+              "environment": os.environ["TARGET"],
+              "auto_merge": False,
+              "required_contexts": [],
+              "production_environment": os.environ["TARGET"] == "prod",
+              "description": "terraform gate plan reservation of run " + os.environ["GITHUB_RUN_ID"],
+              "payload": {"terraform_reservation": held},
+          }
+          with open(sys.argv[1], "w", encoding = "utf-8") as fh:
+              json.dump(body, fh)
+          PY
+          id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/deployments" --input "$RUNNER_TEMP/reservation.json" \
+            --jq '.id')"
+          echo "the $TARGET environment reserved for this gate's plan by deployment $id"
+
       # contract 2's own copy of cicd's filter, word for word, written just before its preflight, so the file lives
       # for the preflight alone and never beside init, the providers or the release's state checks (the owner's choice
       # of 2026-12-03)

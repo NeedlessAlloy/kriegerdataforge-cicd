@@ -148,6 +148,16 @@ HELD_NAMES:        tuple[str, ...] = ("scratch", "seal_key")
 # public (the design's 5.7, Round Table 124)
 RECOVERY_OUTPUTS: tuple[str, ...] = ("attempt", "contract", "enrolled", "commitments", "envelope", "live_head")
 
+# a reservation, a deployment in the run's own environment beside the claims under a key of its own, never the claim's,
+# written by a gate and by a rotation, live only by what GitHub keeps, the run it names and its attempt, a gate's
+# claim and its age, nothing in it trusted for that (the design's 5.9, Round Table 125, the owner's choice of
+# 2026-12-04)
+RESERVATION_KEY:   str             = "terraform_reservation"
+CLAIM_KEY:         str             = "terraform_gate_run"
+RESERVATION_KINDS: tuple[str, ...] = ("gate", "rotation")
+RESERVATION_HOURS: int             = DEFAULT_MAX_AGE_HOURS
+RUN_ID:            re.Pattern[str] = re.compile(r"[0-9]{1,20}")
+
 # an input's or a secret's name in an entry, and base64url as a signed token writes it, without padding
 ENTRY_NAME: re.Pattern[str] = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 B64URL:     re.Pattern[str] = re.compile(r"[A-Za-z0-9_-]*")
@@ -1981,6 +1991,107 @@ def recovery_findings(
     return found
 
 
+def _reservation(record: object, now: datetime) -> dict | None:
+    """
+    A reservation record read as the reader takes it, its run named by digits alone and younger than its bound by
+    GitHub's own creation time, any other record skipped as proving nothing.
+
+    Args:
+        record: One listed deployment, its id, creation time and payload
+        now: The reader's time
+
+    Returns:
+        The reservation's id, kind, run and attempt, or None
+    """
+    payload = record.get("payload") if isinstance(record, dict) else None
+    held    = payload.get(RESERVATION_KEY) if isinstance(payload, dict) else None
+    if not isinstance(held, dict) or held.get("v") != 1 or held.get("kind") not in RESERVATION_KINDS:
+        return None
+    run, attempt = held.get("run_id"), held.get("run_attempt")
+    if not isinstance(run, str) or not RUN_ID.fullmatch(run) or not isinstance(attempt, str):
+        return None
+    if not RUN_ID.fullmatch(attempt):
+        return None
+    created = _parse_time(record.get("created_at"))
+    if created is None or created > now or (now - created).total_seconds() > RESERVATION_HOURS * 3600:
+        return None
+    return {"id": record.get("id"), "kind": held["kind"], "run": run, "attempt": attempt}
+
+
+def reservation_runs(records: list[dict], now: datetime) -> list[str]:
+    """
+    The runs a reader must look up, each one a reservation within its bound names.
+
+    Args:
+        records: The environment's listed reservations and claims
+        now: The reader's time
+
+    Returns:
+        Each run's id, once, in order
+    """
+    runs = [held["run"] for record in records if (held := _reservation(record, now)) is not None]
+    return sorted(set(runs), key = int)
+
+
+def live_reservations(records: list[dict], runs: dict[str, dict], *, now: datetime, own_run: str) -> list[dict]:
+    """
+    The reservations live now, each by what GitHub keeps alone. A run GitHub does not return, or whose latest attempt
+    is not the one recorded, ends it, and so does a record past its bound. A rotation's lives while its run is not
+    complete. A gate's lives while its run is not complete, and after while it ended well and no claim names its run.
+    The reader's own run's records are never its own deferral.
+
+    Args:
+        records: The environment's listed reservations and claims
+        runs: Each looked up run by its id, its status, conclusion and latest attempt, or missing
+        now: The reader's time
+        own_run: The reader's own run's id
+
+    Returns:
+        Each live reservation, its id, kind and run
+    """
+    claimed = {
+        str(record["payload"][CLAIM_KEY]) for record in records
+        if isinstance(record, dict) and isinstance(record.get("payload"), dict) and CLAIM_KEY in record["payload"]
+    }
+    live: list[dict] = []
+    for record in records:
+        held = _reservation(record, now)
+        if held is None or held["run"] == own_run:
+            continue
+        run = runs.get(held["run"])
+        if not isinstance(run, dict) or run.get("missing") or str(run.get("run_attempt")) != held["attempt"]:
+            continue
+        going = run.get("status") != "completed"
+        if going or (held["kind"] == "gate" and run.get("conclusion") == "success" and held["run"] not in claimed):
+            live.append(held)
+    return live
+
+
+def reservation_findings(live: list[dict], defer_to: tuple[str, ...]) -> list[str]:
+    """
+    A writer's deferral to each live reservation of a kind it defers to, naming its deployment, its run and what ends
+    it.
+
+    Args:
+        live: The live reservations
+        defer_to: The kinds the writer defers to
+
+    Returns:
+        Each finding
+    """
+    ends = {
+        "rotation": "its run completing",
+        "gate": "its deploy's claim, its run failing, or its age",
+    }
+    return [
+        " ".join((
+            f"deployment {held['id']} reserves the environment for the {held['kind']} of run {held['run']},",
+            f"so this run defers until {ends[held['kind']]}",
+        ))
+        for held in live if held["kind"] in defer_to
+    ]
+
+
 def _unrecorded(
     environment: str,
     enrolled: bool,
@@ -2209,6 +2320,13 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     head_cmd.add_argument("--state", required = True)
     head_cmd.add_argument("--expect", default = None)
     head_cmd.add_argument("--for", dest = "purpose", choices = ("candidate", "write"), default = "candidate")
+
+    reserve_cmd = sub.add_parser("reservations", help = "list the runs to look up, or defer to a live reservation")
+    reserve_cmd.add_argument("--deployments", required = True)
+    reserve_cmd.add_argument("--list-runs", action = "store_true")
+    reserve_cmd.add_argument("--runs", default = None)
+    reserve_cmd.add_argument("--defer-to", action = "append", choices = RESERVATION_KINDS, default = [])
+    reserve_cmd.add_argument("--own-run", default = "")
     return parser.parse_args(argv)
 
 
@@ -2243,6 +2361,35 @@ def _anchor_public_command(args: argparse.Namespace) -> int:
         _write_output(name, value)
     print(f"==> the live head {outputs['live_head']}, enrolled {outputs['enrolled']}, handed on as public values")
     return 0
+
+
+def _reservations_command(args: argparse.Namespace) -> int:
+    """
+    The reservations command, the runs a reader looks up printed one a line, or the writer held to every live
+    reservation of a kind it defers to.
+
+    Args:
+        args: The parsed arguments
+
+    Returns:
+        0 when listed or nothing live is deferred to, 1 on a deferral, 2 on a refusal
+
+    Raises:
+        Refused: When the looked up runs are not given, or a file cannot be read
+    """
+    now     = datetime.now(timezone.utc)
+    records = anchor_records(args.deployments)
+    if args.list_runs:
+        for run in reservation_runs(records, now):
+            print(run)
+        return 0
+    if args.runs is None:
+        raise Refused("the looked up runs are not given")
+    runs = {str(run.get("id")): run for run in anchor_records(args.runs) if isinstance(run, dict)}
+    live = live_reservations(records, runs, now = now, own_run = args.own_run)
+    for held in live:
+        print(f"==> deployment {held['id']} reserves the environment for the {held['kind']} of run {held['run']}")
+    return _report(reservation_findings(live, tuple(args.defer_to)), "Deferral to a live reservation")
 
 
 def _recovery_hold_command(args: argparse.Namespace) -> int:
@@ -2473,6 +2620,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "anchor-public":
             return _anchor_public_command(args)
+        if args.command == "reservations":
+            return _reservations_command(args)
         if args.command == "recovery-hold":
             return _recovery_hold_command(args)
         if args.command == "head-digest":

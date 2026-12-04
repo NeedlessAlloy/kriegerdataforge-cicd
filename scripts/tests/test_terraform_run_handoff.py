@@ -47,6 +47,9 @@ BOOT       = VECTORS["anchor"]["bootstrap"]["entry"]
 ENROLLED_SWITCH = VECTORS["enrollment"]["switch"]
 INTENT_ENTRY    = {**BOOT, "kind": "intent", "predecessor": tr.entry_digest(BOOT)}
 
+# a run in progress, the one a live reservation names in the job runner's cases
+RUNNING = {"555": {"id": 555, "status": "in_progress", "conclusion": None, "run_attempt": 1}}
+
 # the search file contract 2's preflight and plan proof read, and the snapshot's file
 SEARCH = ' --search "$RUNNER_TEMP/tf-search.json"'
 
@@ -122,7 +125,7 @@ REAL    = os.environ["REAL_PYTHON"]
 TEMP    = os.environ.get("RUNNER_TEMP", "")
 HANDOFF = {
     "run-contract", "at-least", "identity", "secrets-file", "enrollment", "anchor", "state-digest", "seal",
-    "seal-version", "verify", "anchor-public", "recovery-hold", "head-digest",
+    "seal-version", "verify", "anchor-public", "recovery-hold", "head-digest", "reservations",
 }
 WATCHED = ("TF_ROTATION_SNAPSHOT", "TF_ROTATION_HELD_VERSIONS", "TF_ROTATION_HOLD_KIND", "MANIFEST_PATH")
 WRITES  = {"tf_inputs.py": ("--var-file", "--hashes", "--search"), "tf_state_rules.py": ("--existing-out",
@@ -212,13 +215,44 @@ elif args[:2] == ["output", "-raw"]:
 # a stand in for gh, the anchor's records listed from the test's file and every write answered with an id
 GH_STUB = r'''
 import json, os, sys
+from datetime import datetime, timezone
 from pathlib import Path
 
-args = sys.argv[1:]
+args  = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a", encoding = "utf-8") as handle:
     handle.write(json.dumps({"kind": "gh", "args": args[:3]}) + "\n")
+held  = Path(os.environ["FAKE_DEPLOYMENTS"])
+rows  = [json.loads(line) for line in held.read_text(encoding = "utf-8").splitlines() if line.strip()]
+query = args[args.index("--jq") + 1] if "--jq" in args else ""
 if any("environment=rotation-anchor-" in arg for arg in args):
     print(Path(os.environ["FAKE_ANCHOR"]).read_text(encoding = "utf-8"), end = "")
+elif any("/actions/runs/" in arg for arg in args):
+    run  = next(arg for arg in args if "/actions/runs/" in arg).rsplit("/", 1)[1]
+    runs = json.loads(Path(os.environ["FAKE_RUNS"]).read_text(encoding = "utf-8"))
+    if run not in runs:
+        print("gh: Not Found (HTTP 404)", file = sys.stderr)
+        sys.exit(1)
+    print(json.dumps(runs[run]))
+elif any("deployments?environment=" in arg for arg in args):
+    # each listing's own filter, as the workflow writes it, over every deployment written so far
+    if "terraform_reservation" in query:
+        for row in rows:
+            if "terraform_reservation" in row["payload"] or "terraform_gate_run" in row["payload"]:
+                print(json.dumps(row))
+    elif "terraform_gate_run == env.GATE_RUN_ID" in query:
+        for row in rows:
+            if str(row["payload"].get("terraform_gate_run")) == os.environ.get("GATE_RUN_ID"):
+                print(row["id"])
+elif "POST" in args and any(arg.endswith("/deployments") for arg in args):
+    body = json.loads(Path(args[args.index("--input") + 1]).read_text(encoding = "utf-8"))
+    row  = {
+        "id": 42 + len(rows),
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "payload": body.get("payload", {}),
+    }
+    with held.open("a", encoding = "utf-8") as handle:
+        handle.write(json.dumps(row) + "\n")
+    print(row["id"])
 elif "POST" in args and "--jq" in args:
     print("42")
 '''
@@ -402,6 +436,8 @@ def _run(
     withhold: tuple[str, ...] = (),
     attempt: str = "1",
     moved: dict | None = None,
+    deployments: list[dict] | None = None,
+    runs: dict | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """
     The run job run once, the workflow's own unless a changed one is given, answering each step's outcome and every
@@ -431,6 +467,9 @@ def _run(
     (tmp_path / "backup.json").write_text(json.dumps(backup if backup is not None else stored), encoding = "utf-8")
     if moved is not None:
         (tmp_path / "moved.json").write_text(json.dumps(moved), encoding = "utf-8")
+    listed = "".join(json.dumps(row) + "\n" for row in deployments or [])
+    (tmp_path / "deployments.jsonl").write_text(listed, encoding = "utf-8")
+    (tmp_path / "runs.json").write_text(json.dumps(runs or {}), encoding = "utf-8")
     lines = "".join(json.dumps({"id": i, "entry": entry}) + "\n" for i, entry in enumerate(anchor or []))
     (tmp_path / "anchor.jsonl").write_text(lines, encoding = "utf-8")
     (tmp_path / "jwks.json").write_text(json.dumps({"keys": []}), encoding = "utf-8")
@@ -447,6 +486,8 @@ def _run(
         "FAKE_STATE": (tmp_path / "state.json").as_posix(),
         "FAKE_BACKUP": (tmp_path / "backup.json").as_posix(),
         "FAKE_PULLS": (tmp_path / "pulls.txt").as_posix(),
+        "FAKE_DEPLOYMENTS": (tmp_path / "deployments.jsonl").as_posix(),
+        "FAKE_RUNS": (tmp_path / "runs.json").as_posix(),
         "FAKE_STATE_MOVED": (tmp_path / "moved.json").as_posix() if moved is not None else "",
         "FAKE_ANCHOR": (tmp_path / "anchor.jsonl").as_posix(),
         "FAKE_JWKS": (tmp_path / "jwks.json").as_posix(),
@@ -970,3 +1011,59 @@ def test_a_deploy_is_refused_at_its_verify_once_the_head_its_gate_planned_from_m
     else:
         assert _failed(steps) == []
         assert _terraform(calls, "apply")
+
+# ======================================================================================================================
+# The reservation, live by what GitHub keeps (Round Table 125, the owner's choice of 2026-12-04)
+# ======================================================================================================================
+
+def _reserved(environment: str, of: str, run: str = "555") -> dict:
+    held = {"v": 1, "kind": of, "environment": environment, "run_id": run, "run_attempt": "1", "follows": "none"}
+    now  = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"id": 7, "created_at": now, "payload": {tr.RESERVATION_KEY: held}}
+
+
+def _deployments_written(tmp_path: Path) -> list[dict]:
+    return [json.loads(line) for line in (tmp_path / "deployments.jsonl").read_text(encoding = "utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("mode", ["apply", "gate-plan", "deploy", "acceptance"])
+def test_a_live_rotation_holds_every_writer_back_before_any_plan_or_deployment(tmp_path, mode):
+    environment = MODES[mode][0]
+    steps, calls = _run(
+        tmp_path,
+        mode,
+        2,
+        deployments = [_reserved(environment, "rotation")],
+        runs = RUNNING,
+    )
+    assert _stopped(steps) == ["Hold the run to the live reservations, before any plan"]
+    assert "run 555" in next(step for step in steps if step["outcome"] == "failure")["stdout"]
+    assert not _terraform(calls, "plan") and not _terraform(calls, "apply")
+    assert [row["id"] for row in _deployments_written(tmp_path)] == [7]
+
+
+@pytest.mark.parametrize("runs", [
+    {"555": {"id": 555, "status": "completed", "conclusion": "success", "run_attempt": 1}},
+    {"555": {"id": 555, "status": "in_progress", "conclusion": None, "run_attempt": 2}},
+    {},
+])
+def test_a_rotation_ended_by_its_run_another_attempt_or_its_run_gone_holds_nothing(tmp_path, runs):
+    steps, _calls_made = _run(tmp_path, "apply", 2, deployments = [_reserved("dev", "rotation")], runs = runs)
+    assert _failed(steps) == []
+
+
+def test_a_writer_never_defers_to_a_live_gate(tmp_path):
+    steps, calls = _run(tmp_path, "deploy", 2, deployments = [_reserved("prod", "gate")], runs = RUNNING)
+    assert _failed(steps) == [] and _terraform(calls, "apply")
+
+
+def test_acceptance_reserves_before_its_claim_and_its_claim_never_reads_the_reservation(tmp_path):
+    # the gate's own record under a key of its own, so its claim finds the run unconsumed (L8)
+    steps, _calls_made = _run(tmp_path, "acceptance", 2)
+    assert _failed(steps) == []
+    # the proof records, sealed by a stub here, carry no payload and are left out
+    written = [row for row in _deployments_written(tmp_path) if row["payload"]]
+    kinds   = [next(iter(row["payload"])) for row in written]
+    assert kinds == [tr.RESERVATION_KEY, tr.CLAIM_KEY]
+    held = written[0]["payload"][tr.RESERVATION_KEY]
+    assert held["kind"] == "gate" and held["run_id"] == "100" and held["environment"] == "dev"

@@ -6292,6 +6292,16 @@ runs two contracts.
    refused the same way. A gate in flight at the merge needs a fresh one. Only the head is sealed, an intent appended
    and not checkpointed holding nothing back once its reservation lapses (the design's 5.6), the owner's choice of
    2026-12-04 after Round Table 125, against sealing the newest trusted entry after the head.
+9. **The reservation.** A deployment in the run's own `dev` or `prod`, beside the claims, under the key
+   `terraform_reservation`, never the claim's, written by the gate's plan and by acceptance, and by a rotation in its
+   own step. It is live only by what GitHub keeps, the run it names while that run is not complete, and a gate's after
+   its run ended well while no claim names the run, within 72 hours of the record's creation, a run GitHub does not
+   return or whose latest attempt is another ending it, nothing in the record trusted for that. Every writer reads the
+   live reservations before any plan and defers to a rotation's, the head check holding all the same. The writers
+   whose whole hold is one job under the group write none, an amendment of the design's one rule, and the reservation
+   lives in the run's own environment rather than an environment named `terraform-<env>`, both the owner's choice of
+   2026-12-04 after Round Table 125, against every writer acquiring under a namespace of its own with leases and an
+   explicit release.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
