@@ -538,6 +538,14 @@ the row and stores it. Its jobs hold their secrets apart, since any step can cha
   receipt, or no receipt for a scope that holds rows, skips the prune and raises an issue, the backup standing. The
   last receipt is the newest by its upload time of the caller's dispatched or scheduled runs on `main`, never the
   first in the order GitHub lists artifacts, which is by id and does not follow time.
+- **The HMAC keys** (D-117). `BACKUP_HMAC_KEY` holds one key of 64 hexadecimal digits, read as it always was, or a
+  list of one to three, one a line, LF or CRLF, the first signing and each verifying at the store's insert, readback
+  and prune and at the restore's `plan` and `check`, so a rotation keeps every row signed before it countable and
+  restorable. Each run prints which key of how many checked a row and the signing key's fingerprint, the first 16
+  hexadecimal digits of the SHA256 of its 32 bytes, never a key. A rotation lists the new key first and the old after
+  it, and the old leaves once the prune has deleted every row it signed. A rerun of the store job finds the row its
+  earlier attempt inserted before any capacity is charged, and takes it when it holds the run's archive under a
+  listed key's signature.
 - **The freshness.** The weekly ecosystem watch reports each backup `scripts/backup_registry.json` lists, by its
   store job, `Store the backup (<environment>)`, and that job's step `Store, read back and prune`.
 
