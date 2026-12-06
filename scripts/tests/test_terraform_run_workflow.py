@@ -900,16 +900,20 @@ class TestThePlanProofAndTheRecord:
 
 
     def test_the_prod_gate_and_deploy_require_the_last_sealed_record_before_anything_rests_on_the_state(self, flow):
-        # acceptance runs the same check on DEV (Round Table 92, the owner's answers of 2026-11-12), and the rotate mode
-        # in either environment (step 3d-3)
+        # acceptance runs the same check on DEV (Round Table 92, the owner's answers of 2026-11-12), the rotate mode in
+        # either environment (step 3d-3), and the owner's certification, held to a state no record names while an
+        # intent is pending (Round Table 131)
         steps   = _steps(flow, "run")
         require = _index(steps, "Require the last proof record")
         assert " ".join(_if(steps, "Require the last proof record").split()) == (
             "inputs.mode == 'gate-plan' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'"
-            " || inputs.mode == 'rotate'"
+            " || inputs.mode == 'rotate' || (inputs.mode == 'validate' && inputs.certify_digest != '')"
         )
         script = steps[require]["run"]
         assert "--paginate" in script and 'python3 "$HELPER" record-check' in script
+        lines = _shell_lines(script)
+        assert "how=(--certify)" in lines and "how=(--explain)" in lines
+        assert 'elif [ "$MODE" = rotate ] && [ "$STEP" != record ]; then' in lines
         assert steps[require]["env"]["TF_MANIFEST_KEY"] == "${{ secrets.TF_MANIFEST_KEY }}"
         assert _index(steps, "state before the plan") < require < _index(steps, "Terraform plan")
         assert require < _index(steps, "Keep the plan and its manifest")

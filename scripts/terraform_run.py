@@ -20,9 +20,12 @@ its floor held by `at-least` here.
   identity    A backend's identity from its connection string, host, port, database and schema, never the role or
               its password, read from a named environment variable so the string never reaches a process's argv.
   differences Each change and each address a refresh found drifted, what validate lists for the owner (D-103).
-  record-seal The deployment body that records a proven state, its fields sealed under TF_MANIFEST_KEY (D-103).
+  record-seal The deployment body that records a proven state, its fields sealed under TF_MANIFEST_KEY (D-103), and
+              while an intent is pending the state's frame, what a refresh cannot verify of it (Round Table 131).
   record-check The PROD gate's and deploy's check that the stored state is the newest sealed record's, the newest
-              judged alone and never an older one in its place (D-103).
+              judged alone and never an older one in its place (D-103). With --explain, a rotate apply's state no
+              record names admitted by the newest record's frame, and with --certify, the owner's certification let
+              through while an intent is pending only where no record names the state (Round Table 131).
   state-digest A pulled state's digest, lineage and serial, the digest the sha256 of the state's canonical JSON, one
               for every pull of one stored state, held by --expect to a digest the owner names (D-107).
   contract    The run contract the release declares in manifest/run_contract.json, read from its checkout before any
@@ -42,6 +45,10 @@ its floor held by `at-least` here.
   rotate-check The rotation's checker, a rotate step's plan held to its step, every drift refused but a phase's own
               transition landed, a phase's apply making exactly the pending intent's transitions not yet applied and
               nothing else (Round Tables 129 and 131).
+  rotate-marker The marker a rotate apply posts before it writes, its run and the state it starts from, sealed, so a
+              later run stopped on a state no record names shows the owner the run that wrote it (Round Table 131).
+  rotate-runs The rotate applies that may have written a state no record names, the runs to look up first, then each
+              with its link and how GitHub says its apply and its record ended, for the owner's sign off.
   rotate-proved The rotate step's postcondition, the state after its apply holding exactly the output its snapshot
               named, before the step returns what it proved (Round Table 131, L5).
   rotate-summary What a rotate step's failed apply leaves to do, each create the state lacks named with the public
@@ -116,6 +123,12 @@ RELEASE_OUTPUT: str = "release"
 RECORD_SCHEMA: int             = 2
 RECORD_TYPE:   str             = "terraform_proof_record"
 RECORD_KINDS:  tuple[str, ...] = ("complete", "partial", "certified")
+
+# the marker a rotate apply posts before it writes, naming its run, so a later run stopped on a state no record names
+# shows the owner which run wrote it and how its steps ended (Round Table 131, the owner's "Start, with the marker
+# (Recommended)" of 2026-12-06)
+MARKER_TYPE:   str = "terraform_rotate_apply"
+MARKER_SCHEMA: int = 1
 
 # the run contract, where a release declares it, the contracts this workflow runs, and the most a declaration holds,
 # contract 1 being the interface as merged, each release script's call in every mode, the files read by fixed names
@@ -748,8 +761,9 @@ def record_fields(
     """
     if kind not in RECORD_KINDS:
         raise Refused(f"{kind!r} is no record kind, {', '.join(RECORD_KINDS)}")
-    state = _state_of(state_data, "state")
-    return {
+    state  = _state_of(state_data, "state")
+    frame  = frame_digest(state)
+    fields = {
         "schema": RECORD_SCHEMA,
         "type": RECORD_TYPE,
         "repository": repository,
@@ -765,6 +779,333 @@ def record_fields(
         "run_attempt": run_attempt,
         "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    # while an intent is pending the record also seals the state's frame, so a later state no record names is
+    # explained by it or sent to the owner, and once the state records a head, the state outside its serial and the
+    # anchor's output, so a checkpoint's or a confirmation's lost record is explained too (Round Table 131, L2 and L16,
+    # the owner's "Add a second digest (Recommended)" of 2026-12-06)
+    if frame is not None:
+        fields["frame_sha256"] = frame
+    rest = rest_digest(state)
+    if rest is not None:
+        fields["rest_sha256"] = rest
+    return fields
+
+
+def rest_digest(state: dict) -> str | None:
+    """
+    The digest of a state outside what a checkpoint or a confirmation moves, the sha256 of its canonical JSON with the
+    serial, the anchor's root output and the check results left out, so a state whose lost record follows one of
+    those two applies is told from the record before it (the owner's "Add a second digest (Recommended)" of
+    2026-12-06, the blind read of Round Table 131).
+
+    Args:
+        state: A pulled state
+
+    Returns:
+        The digest in hex, None where the state records no head
+    """
+    if anchor_output(state) is None:
+        return None
+    outputs = state.get("outputs") if isinstance(state.get("outputs"), dict) else {}
+    rest    = {name: value for name, value in state.items() if name not in ("serial", "outputs", "check_results")}
+    rest["outputs"] = {name: value for name, value in outputs.items() if name != ANCHOR_OUTPUT}
+    return hashlib.sha256(_state_json(rest).encode("ascii")).hexdigest()
+
+
+def _secret_fact(pair: dict) -> bool:
+    """
+    Whether an address's fact names a write only attribute's version on either side, a secret whose bytes no refresh
+    reads, by Terraform's own naming of that version and no name of a tenant's.
+
+    Args:
+        pair: The intent's fact before and after at the address
+
+    Returns:
+        True for a secret's address
+    """
+    return any(
+        isinstance(name, str) and name.endswith(WO_VERSION_SUFFIX)
+        for side in ("before", "after")
+        if pair[side]["present"]
+        for name in pair[side]["attributes"]
+    )
+
+
+def frame_digest(state: dict) -> str | None:
+    """
+    The digest of a state outside what a refresh can verify of its pending intent's phase, the sha256 of its canonical
+    JSON with the serial and the check results left out, since an apply may write those anew, and, at each address the
+    phase changes, a plain object's instance left out where the phase creates or deletes it and its fact's named
+    attributes left out where it updates it, every write only secret's instance kept whole. A state matching a
+    record's frame moved since only where the next plan's refresh reads, and a secret claimed written, created or
+    deleted moves the frame and goes to the owner (Round Table 131, L2 and L16, the owner's "Frame, secrets to you
+    (Recommended)" of 2026-12-06). A managed resource left with no instance is left out, so a create and its absence
+    read alike.
+
+    Args:
+        state: A pulled state
+
+    Returns:
+        The digest in hex, None where the state's head is no pending intent
+
+    Raises:
+        Refused: When the anchor's output or the intent is not as frozen, or an instance's index is no index
+    """
+    stored = anchor_output(state)
+    if stored is None or not stored["pending"]:
+        return None
+    facts     = intent_fields(stored["head"])["facts"]
+    resources = []
+    for resource in state.get("resources") or []:
+        if not isinstance(resource, dict) or resource.get("mode") != "managed":
+            resources.append(resource)
+            continue
+        module = resource.get("module") or ""
+        head   = (f"{module}." if module else "") + f"{resource.get('type')}.{resource.get('name')}"
+        kept   = []
+        for instance in resource.get("instances") or []:
+            current = isinstance(instance, dict) and not instance.get("deposed")
+            pair    = facts.get(head + _index_text(instance.get("index_key"))) if current else None
+            if pair is None or _secret_fact(pair):
+                kept.append(instance)
+            elif pair["before"]["present"] == pair["after"]["present"]:
+                named    = set(pair["before"]["attributes"]) | set(pair["after"]["attributes"])
+                held     = instance.get("attributes") if isinstance(instance.get("attributes"), dict) else {}
+                verified = {name: value for name, value in held.items() if name not in named}
+                kept.append({**instance, "attributes": verified})
+        if kept:
+            resources.append({**resource, "instances": kept})
+    frame = {name: value for name, value in state.items() if name not in ("serial", "resources", "check_results")}
+    frame["resources"] = resources
+    return hashlib.sha256(_state_json(frame).encode("ascii")).hexdigest()
+
+
+def marker_fields(
+    state_data: bytes,
+    *,
+    repository: str,
+    environment: str,
+    step: str,
+    entry: str,
+    run_id: str,
+    run_attempt: str,
+    now: datetime,
+) -> dict:
+    """
+    The fields of the marker a rotate apply posts before it writes, its run and the state it starts from, names and
+    digests alone, sealed like a record so a marker no run of this environment wrote is set aside.
+
+    Args:
+        state_data: The bytes `terraform state pull` wrote of the state before the apply
+        repository: The caller's repository, owner/name
+        environment: dev or prod
+        step: The rotate step
+        entry: The digest of the entry the step acts on
+        run_id: The run about to write
+        run_attempt: Its attempt
+        now: The marker's time
+
+    Returns:
+        The fields to seal
+
+    Raises:
+        Refused: When the step is none of the rotate mode's, the entry no digest, or the bytes no state
+    """
+    if step not in ROTATE_STEPS:
+        raise Refused(f"the rotate step {step!r} is none of {', '.join(ROTATE_STEPS)}")
+    _hex64(entry, "named entry")
+    return {
+        "schema": MARKER_SCHEMA,
+        "type": MARKER_TYPE,
+        "repository": repository,
+        "environment": environment,
+        "step": step,
+        "entry": entry,
+        "state_sha256": state_digest(state_data),
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def marker_runs(markers: list, records: list, key: str, *, repository: str, environment: str, own_run: str) -> list:
+    """
+    The rotate applies that may have written a state no record names, each marker newer than the newest record whose
+    seal holds and whose repository and environment are this run's, this run's own left out, oldest first.
+
+    Args:
+        markers: Each ``{"id": deployment id, "marker": sealed marker}`` the environment's deployments hold
+        records: Each ``{"id": deployment id, "record": sealed record}`` the environment's deployments hold
+        key: TF_MANIFEST_KEY
+        repository: The caller's repository
+        environment: dev or prod
+        own_run: This run's id
+
+    Returns:
+        Each marker's fields, a run's and the state it started from
+    """
+    ids    = [item["id"] for item in records if isinstance(item, dict) and type(item.get("id")) is int]
+    newest = max(ids, default = -1)
+    found  = []
+    for item in sorted(
+        (item for item in markers if isinstance(item, dict) and type(item.get("id")) is int),
+        key = lambda item: item["id"],
+    ):
+        sealed = item.get("marker")
+        fields = sealed.get("fields") if isinstance(sealed, dict) else None
+        given  = sealed.get("seal") if isinstance(sealed, dict) else None
+        if item["id"] <= newest or not isinstance(fields, dict) or not isinstance(given, str) or not given:
+            continue
+        if not hmac.compare_digest(_mac(fields, key), given) or fields.get("type") != MARKER_TYPE:
+            continue
+        if fields.get("repository") != repository or fields.get("environment") != environment:
+            continue
+        if not isinstance(fields.get("run_id"), str) or not fields["run_id"].isdigit() or fields["run_id"] == own_run:
+            continue
+        found.append(fields)
+    return found
+
+
+def marker_run_lines(runs: list[dict], jobs: list, repository: str) -> list[str]:
+    """
+    Each rotate apply that may have written the stored state, for the owner's sign off, its run's link and how its
+    apply and its record ended as GitHub keeps them, evidence a holder of the backend's credential alone cannot write
+    (Round Table 131, the owner's sign off on a claimed secret).
+
+    Args:
+        runs: Each marker's fields, as marker_runs gives them
+        jobs: Each ``{"run_id": id, "steps": [{"name", "conclusion"}]}`` read of a run's jobs, or ``{"run_id": id,
+            "missing": true}`` for a run GitHub no longer returns
+        repository: The caller's repository
+
+    Returns:
+        The lines, names, digests and conclusions alone
+    """
+    if not runs:
+        return ["no rotate apply's marker is newer than the newest record, so the run that wrote this state is unknown"]
+    lines = []
+    for fields in runs:
+        run   = fields["run_id"]
+        steps = {
+            step.get("name"): step.get("conclusion")
+            for job in jobs
+            if isinstance(job, dict) and str(job.get("run_id")) == run
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+        }
+        gone  = any(isinstance(job, dict) and str(job.get("run_id")) == run and job.get("missing") for job in jobs)
+        ended = (
+            "GitHub returns it no more"
+            if gone
+            else f"its Terraform apply {steps.get('Terraform apply') or 'not ended'}, its record "
+            f"{steps.get('Record the proven state') or 'not ended'}"
+        )
+        said  = (
+            f"run {run}, attempt {fields.get('run_attempt')}, the rotate step {fields.get('step')} on "
+            f"{fields.get('entry')} from the state {fields.get('state_sha256')}, {ended}, "
+            f"https://github.com/{repository}/actions/runs/{run}"
+        )
+        lines.append(said)
+    return lines
+
+
+def explained_findings(
+    records: list,
+    key: str,
+    *,
+    state_data: bytes,
+    repository: str,
+    environment: str,
+    backend_identity: str,
+) -> list[str]:
+    """
+    A rotate apply's or confirmation's check of a stored state the newest record does not name, admitted while the
+    state's head is a pending intent when the newest record, its seal holding, is of this repository, environment and
+    backend, the stored state's lineage at a lower serial, and carries the frame the stored state has, so nothing
+    moved since but what the next plan's refresh verifies at the phase's own addresses (Round Table 131, L2, L8 and
+    L16). Anything else goes to the owner's named certification.
+
+    Args:
+        records: Each ``{"id": deployment id, "record": sealed record}`` the environment's deployments hold
+        key: TF_MANIFEST_KEY
+        state_data: The bytes `terraform state pull` wrote of the stored state
+        repository: The caller's repository
+        environment: dev or prod
+        backend_identity: The backend's identity the run held
+
+    Returns:
+        Each finding, none when the newest record's frame explains the stored state
+    """
+    held = [item for item in records if isinstance(item, dict) and type(item.get("id")) is int]
+    if not held:
+        return ["no proof record is held, so no frame explains the stored state"]
+    newest = max(held, key = lambda item: item["id"])
+    label  = f"the newest proof record, deployment {newest['id']},"
+    sealed = newest.get("record")
+    fields = sealed.get("fields") if isinstance(sealed, dict) else None
+    given  = sealed.get("seal") if isinstance(sealed, dict) else None
+    if not isinstance(fields, dict) or not isinstance(given, str) or not given:
+        return [f"{label} holds no fields or no seal"]
+    if not hmac.compare_digest(_mac(fields, key), given):
+        return [f"{label} has a seal that does not hold"]
+    if fields.get("schema") != RECORD_SCHEMA or fields.get("type") != RECORD_TYPE:
+        return [f"{label} is of another schema or type than {RECORD_TYPE} schema {RECORD_SCHEMA}"]
+    state = _state_of(state_data, "stored state")
+    found = [] if fields.get("kind") in RECORD_KINDS else [f"{label} names no known kind"]
+    for name, value in (
+        ("repository", repository),
+        ("environment", environment),
+        ("backend_identity", backend_identity),
+        ("lineage", state["lineage"]),
+    ):
+        if fields.get(name) != value:
+            found.append(f"{label} {name} is not this run's")
+    serial = fields.get("serial")
+    if type(serial) is not int or type(state["serial"]) is not int or state["serial"] <= serial:
+        found.append(f"{label} serial is not below the stored state's")
+    stored = anchor_output(state)
+    if stored is None:
+        return [*found, "the stored state records no head, so no record explains it"]
+    if not _explained_by(fields, state, stored):
+        said = (
+            f"{label} frame is not the stored state's, so what moved is no refresh's to verify"
+            if stored["pending"]
+            else "the stored state's head is no pending intent and no confirmation the newest record awaited"
+        )
+        found.append(said)
+    return found
+
+
+def _explained_by(fields: dict, state: dict, stored: dict) -> bool:
+    """
+    Whether the newest record's digests explain a state it does not name, its frame where only the pending phase's
+    own verifiable addresses moved, or its rest where only a checkpoint of the pending intent moved the output, the
+    intent's starting proof the record's state, or only the confirmation of the intent the record's pending state
+    awaited (Round Table 131, the owner's "Add a second digest (Recommended)" of 2026-12-06).
+
+    Args:
+        fields: The newest record's fields, its seal held already
+        state: The stored state
+        stored: The stored state's anchor output
+
+    Returns:
+        True when one of the three explains it
+    """
+    frame = frame_digest(state)
+    if frame is not None and fields.get("frame_sha256") == frame:
+        return True
+    rest = rest_digest(state)
+    if rest is None or fields.get("rest_sha256") != rest:
+        return False
+    if stored["pending"]:
+        # a checkpoint whose record was lost, the intent starting from the very state the record names
+        return intent_fields(stored["head"])["proof"] == fields.get("state_sha256")
+    # a confirmation whose record was lost, the record's state pending and the head now the applied intent
+    try:
+        confirmed = entry_digest(stored["head"]) == entry_digest(stored["applied"])
+    except TypeError:
+        return False
+    return confirmed and isinstance(fields.get("frame_sha256"), str)
 
 
 def record_findings(
@@ -2181,21 +2522,25 @@ def _published(entry: dict, unsigned: dict[str, dict], what: str) -> None:
         raise Refused(f"the {what} is no entry the anchor publishes, so it is not handed on")
 
 
-def pending_findings(state: dict, writes: bool) -> list[str]:
+def pending_findings(state: dict, writes: bool, certify: bool = False) -> list[str]:
     """
     A writer defers while the state's head is a pending intent, the one case a provider change may rest on, and only a
-    fresh rotate invocation or the recovery finishes it (the design's 5.6, step 3d-2).
+    fresh rotate invocation or the recovery finishes it (the design's 5.6, step 3d-2). The owner's named certification
+    is let through, its record check holding it to a stored state no record names, the case a rotate run sends to the
+    owner (Round Table 131, the owner's "Frame, secrets to you (Recommended)" and "Your certification too
+    (Recommended)" of 2026-12-06).
 
     Args:
         state: The pulled state
         writes: Whether the run writes the state or plans for a write, the apply, the gate, the deploy, acceptance,
             repair and the named certification
+        certify: Whether the run is the owner's named certification
 
     Returns:
         The finding naming the intent and the runs that end it, or none
     """
     stored = anchor_output(state)
-    if not writes or stored is None or not stored["pending"]:
+    if not writes or certify or stored is None or not stored["pending"]:
         return []
     return [" ".join((
         f"the state's head is the pending intent {entry_digest(stored['head'])}, so this run defers,",
@@ -3493,6 +3838,27 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     check_cmd.add_argument("--environment", required = True)
     check_cmd.add_argument("--identity", required = True)
     check_cmd.add_argument("--key-env", default = "TF_MANIFEST_KEY")
+    check_how = check_cmd.add_mutually_exclusive_group()
+    check_how.add_argument("--explain", action = "store_true")
+    check_how.add_argument("--certify", action = "store_true")
+
+    rotate_marker_cmd = sub.add_parser("rotate-marker", help = "write the marker a rotate apply posts before it writes")
+    rotate_marker_cmd.add_argument("--state", required = True)
+    rotate_marker_cmd.add_argument("--environment", required = True)
+    rotate_marker_cmd.add_argument("--step", required = True)
+    rotate_marker_cmd.add_argument("--entry", required = True)
+    rotate_marker_cmd.add_argument("--commit", required = True)
+    rotate_marker_cmd.add_argument("--out", required = True)
+    rotate_marker_cmd.add_argument("--key-env", default = "TF_MANIFEST_KEY")
+
+    rotate_runs_cmd = sub.add_parser("rotate-runs", help = "name the rotate applies that may have written the state")
+    rotate_runs_cmd.add_argument("--markers", required = True)
+    rotate_runs_cmd.add_argument("--records", required = True)
+    rotate_runs_cmd.add_argument("--environment", required = True)
+    rotate_runs_cmd.add_argument("--key-env", default = "TF_MANIFEST_KEY")
+    runs_how = rotate_runs_cmd.add_mutually_exclusive_group(required = True)
+    runs_how.add_argument("--list-runs", default = None)
+    runs_how.add_argument("--jobs", default = None)
 
     contract_cmd = sub.add_parser("contract", help = "hold the release to a run contract this workflow supports")
     contract_cmd.add_argument("--root", default = ".")
@@ -3517,7 +3883,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     anchor_cmd.add_argument("--out", required = True)
     anchor_cmd.add_argument("--scratch-env", default = "TF_STATE_RECOVERY_CONN_STR")
     anchor_cmd.add_argument("--seal-key-env", default = "TF_MANIFEST_KEY")
-    anchor_cmd.add_argument("--writes", choices = ("true", "false"), default = "false")
+    anchor_cmd.add_argument("--writes", choices = ("true", "false", "certify"), default = "false")
     anchor_cmd.add_argument("--rotate-step", choices = ROTATE_STEPS, default = None)
     anchor_cmd.add_argument("--rotate-entry", default = "")
     anchor_cmd.add_argument("--release", default = "")
@@ -3576,6 +3942,82 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     held_cmd.add_argument("--state", required = True)
     held_cmd.add_argument("--out", required = True)
     return parser.parse_args(argv)
+
+
+def _record_check_command(args: argparse.Namespace) -> int:
+    """
+    The record-check command. The stored state held to the newest sealed record, and with --explain, a rotate apply's
+    or confirmation's, a state no record names admitted by the newest record's frame or sent to the owner's named
+    certification, and with --certify, the owner's certification, let through while an intent is pending only where
+    no record names the stored state (Round Table 131).
+
+    Args:
+        args: The parsed arguments
+
+    Returns:
+        0 when the run goes on, 1 when it stops
+    """
+    data    = Path(args.state).read_bytes()
+    common  = {
+        "state_data": data,
+        "repository": os.environ.get("GITHUB_REPOSITORY", ""),
+        "environment": args.environment,
+        "backend_identity": args.identity,
+    }
+    records = _read_records(args.records)
+    key     = os.environ.get(args.key_env, "")
+    found   = record_findings(records, key, **common)
+    if args.certify:
+        stored = anchor_output(_state_of(data, "stored state"))
+        if stored is None or not stored["pending"]:
+            print("==> no intent is pending, so the named certification runs as before")
+            return 0
+        if not found:
+            print("ERROR: a record names the stored state, so nothing is certified while the intent is pending")
+            return 1
+        print("==> the stored state is no record's while the intent is pending, so the owner's certification runs")
+        _write_output("pending", "true")
+        return 0
+    if found and args.explain:
+        unexplained = explained_findings(records, key, **common)
+        if not unexplained:
+            print("==> the newest record does not name the stored state, and its frame or rest explains it")
+            return 0
+        for line in found + unexplained:
+            print(f"ERROR: {line}")
+        digest = state_digest(data)
+        print(f"==> the owner's named certification of {digest} records it, once the run below that wrote it is read")
+        return 1
+    return _report(found, "Proof record check")
+
+
+def _rotate_runs_command(args: argparse.Namespace) -> int:
+    """
+    The rotate-runs command, the runs to look up written first, so a failed listing names none, and then each rotate
+    apply that may have written the stored state with how GitHub says its steps ended.
+
+    Args:
+        args: The parsed arguments
+
+    Returns:
+        0, the lines being the owner's to read
+    """
+    runs = marker_runs(
+        [{"id": item.get("id"), "marker": item.get("marker")} for item in _read_records(args.markers)],
+        _read_records(args.records),
+        os.environ.get(args.key_env, ""),
+        repository = os.environ.get("GITHUB_REPOSITORY", ""),
+        environment = args.environment,
+        own_run = os.environ.get("GITHUB_RUN_ID", ""),
+    )
+    if args.list_runs is not None:
+        # one id a line ending in a newline alone on every platform, so the shell's read takes digits and nothing else
+        lines = "".join(f"{fields['run_id']}\n" for fields in runs)
+        Path(args.list_runs).write_text(lines, encoding = "ascii", newline = "\n")
+        return 0
+    for line in marker_run_lines(runs, _read_records(args.jobs), os.environ.get("GITHUB_REPOSITORY", "")):
+        print(f"==> {line}")
+    return 0
 
 
 def _anchor_public_command(args: argparse.Namespace) -> int:
@@ -3810,15 +4252,32 @@ def main(argv: list[str] | None = None) -> int:
             print(f"==> Proof record sealed, {args.kind}, sha256 {fields['state_sha256']} serial {fields['serial']}")
             return 0
         if args.command == "record-check":
-            found = record_findings(
-                _read_records(args.records),
-                os.environ.get(args.key_env, ""),
-                state_data = Path(args.state).read_bytes(),
+            return _record_check_command(args)
+        if args.command == "rotate-marker":
+            fields = marker_fields(
+                Path(args.state).read_bytes(),
                 repository = os.environ.get("GITHUB_REPOSITORY", ""),
                 environment = args.environment,
-                backend_identity = args.identity,
+                step = args.step,
+                entry = args.entry,
+                run_id = os.environ.get("GITHUB_RUN_ID", ""),
+                run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+                now = datetime.now(timezone.utc),
             )
-            return _report(found, "Proof record check")
+            body   = {
+                "ref": args.commit,
+                "environment": args.environment,
+                "auto_merge": False,
+                "required_contexts": [],
+                "production_environment": args.environment == "prod",
+                "description": f"terraform rotate apply, {args.step}, run {fields['run_id']}",
+                "payload": {MARKER_TYPE: seal(fields, os.environ.get(args.key_env, ""))},
+            }
+            Path(args.out).write_text(json.dumps(body, sort_keys = True) + "\n", encoding = "utf-8")
+            print(f"==> The rotate apply's marker sealed, run {fields['run_id']}, from {fields['state_sha256']}")
+            return 0
+        if args.command == "rotate-runs":
+            return _rotate_runs_command(args)
         if args.command == "contract":
             number = read_contract(Path(args.root), args.release)
             print(f"==> the release {args.release} declares run contract {number}, which this workflow supports")
@@ -3858,7 +4317,7 @@ def main(argv: list[str] | None = None) -> int:
             state = _state_of(data, "state") if data.strip() else {}
             # the head this run read, which every write holds the state to again just before it writes (step 3d-2)
             _write_output("head", stored_head_digest(state))
-            deferred = pending_findings(state, args.writes == "true")
+            deferred = pending_findings(state, args.writes != "false", certify = args.writes == "certify")
             if deferred:
                 return _report(deferred, "Deferral to a pending intent")
             envelope, account, found = anchor_snapshot(

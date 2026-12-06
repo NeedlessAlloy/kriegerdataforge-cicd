@@ -207,9 +207,11 @@ if not args or args[0] in ("-", "-c"):
     sys.exit(subprocess.run([REAL, *iso, *args]).returncode)
 if args[0] == os.environ.get("HELPER"):
     log({"kind": "helper", "command": args[1], "isolated": bool(iso)})
-    if args[1] in HANDOFF:
+    # the records, the marker and their checks run for real where a test asks it (Round Table 131)
+    recorded = {"record-seal", "record-check", "rotate-marker", "rotate-runs"}
+    if args[1] in HANDOFF or (os.environ.get("FAKE_REAL_RECORDS") and args[1] in recorded):
         sys.exit(subprocess.run([REAL, *iso, *args]).returncode)
-    if args[1] == "record-seal":
+    if args[1] in ("record-seal", "rotate-marker"):
         Path(flag(args, "--out")).write_text("{}", encoding = "utf-8")
     sys.exit(0)
 if args[0].endswith("check_prod_gate.py"):
@@ -299,15 +301,27 @@ query = args[args.index("--jq") + 1] if "--jq" in args else ""
 if any("environment=rotation-anchor-" in arg for arg in args):
     print(Path(os.environ["FAKE_ANCHOR"]).read_text(encoding = "utf-8"), end = "")
 elif any("/actions/runs/" in arg for arg in args):
-    run  = next(arg for arg in args if "/actions/runs/" in arg).rsplit("/", 1)[1]
+    path = next(arg for arg in args if "/actions/runs/" in arg).split("/actions/runs/", 1)[1].split("/")
+    run  = path[0]
     runs = json.loads(Path(os.environ["FAKE_RUNS"]).read_text(encoding = "utf-8"))
     if run not in runs:
         print("gh: Not Found (HTTP 404)", file = sys.stderr)
         sys.exit(1)
-    print(json.dumps(runs[run]))
+    if path[1:] == ["jobs"]:
+        # a run's jobs as the listing's filter writes them, one a line
+        for job in runs[run].get("jobs", []):
+            print(json.dumps({"run_id": int(run), "steps": job["steps"]}))
+    else:
+        print(json.dumps(runs[run]))
 elif any("deployments?environment=" in arg for arg in args):
     # each listing's own filter, as the workflow writes it, over every deployment written so far
-    if "terraform_reservation" in query:
+    if "terraform_proof_record" in query or "terraform_rotate_apply" in query:
+        kind = "terraform_proof_record" if "terraform_proof_record" in query else "terraform_rotate_apply"
+        name = "record" if kind == "terraform_proof_record" else "marker"
+        for row in rows:
+            if kind in row["payload"]:
+                print(json.dumps({"id": row["id"], name: row["payload"][kind]}))
+    elif "terraform_reservation" in query:
         for row in rows:
             if "terraform_reservation" in row["payload"] or "terraform_gate_run" in row["payload"]:
                 print(json.dumps(row))
@@ -516,6 +530,8 @@ def _run(
     plan: dict | None = None,
     applied: dict | None = None,
     apply_fails: bool = False,
+    real_records: bool = False,
+    certify: str = "",
 ) -> tuple[list[dict], list[dict]]:
     """
     The run job run once, the workflow's own unless a changed one is given, answering each step's outcome and every
@@ -575,6 +591,7 @@ def _run(
         "FAKE_PLAN": (tmp_path / "plan.json").as_posix() if plan is not None else "",
         "FAKE_APPLIED": (tmp_path / "applied.json").as_posix() if applied is not None else "",
         "FAKE_APPLY_FAILS": "1" if apply_fails else "",
+        "FAKE_REAL_RECORDS": "1" if real_records else "",
         "FAKE_ANCHOR": (tmp_path / "anchor.jsonl").as_posix(),
         "FAKE_JWKS": (tmp_path / "jwks.json").as_posix(),
         "FAKE_INSTALLED": (tmp_path / "installed.txt").as_posix(),
@@ -593,6 +610,8 @@ def _run(
     context["secrets"] = {**context["secrets"], "TF_MANIFEST_KEY": key, "TF_STATE_RECOVERY_CONN_STR": scratch}
     context["github.run_attempt"] = attempt
     context.update({"inputs.rotate_step": rotate_step, "inputs.rotate_entry": rotate_entry})
+    if certify:
+        context["inputs.certify_digest"] = certify
     log  = tmp_path / "calls.jsonl"
     head = []
     if mode == "recovery":
@@ -1326,6 +1345,152 @@ def test_a_failed_phase_apply_says_the_next_rotate_run_finishes_it_and_names_the
     assert "The rotate step apply failed" in summary and "never an older release" in summary
     assert f"`{ACCEPTED}` is created by this phase" in summary and f"`{SECRET}`" not in summary
     assert "dispatch an older release" not in summary
+
+
+def _sealed_record(state: dict, row: int) -> dict:
+    # a proof record of the state as the run's own record step seals it, the backend the run holds
+    fields = tr.record_fields(
+        json.dumps(state).encode("utf-8"),
+        repository = REPOSITORY,
+        environment = "dev",
+        backend_identity = tr.identity(LIVE, SCHEMA),
+        release = "v1.2.0",
+        commit = COMMIT,
+        kind = "partial",
+        run_id = "300",
+        run_attempt = "1",
+        now = datetime.now(timezone.utc),
+    )
+    return {"id": row, "created_at": "2026-12-06T12:00:00Z", "payload": {tr.RECORD_TYPE: tr.seal(fields, SEAL_KEY)}}
+
+
+def _sealed_marker(state: dict, row: int, run: str) -> dict:
+    # the marker a rotate apply of another run posted before it wrote
+    fields = tr.marker_fields(
+        json.dumps(state).encode("utf-8"),
+        repository = REPOSITORY,
+        environment = "dev",
+        step = "apply",
+        entry = ROTATE_DIGEST,
+        run_id = run,
+        run_attempt = "1",
+        now = datetime.now(timezone.utc),
+    )
+    return {"id": row, "created_at": "2026-12-06T12:01:00Z", "payload": {tr.MARKER_TYPE: tr.seal(fields, SEAL_KEY)}}
+
+
+def _later(state: dict, **changed) -> dict:
+    # the state a later write saved, its serial one on
+    moved = copy.deepcopy(state)
+    moved["serial"] += 1
+    moved.update(changed)
+    return moved
+
+
+def test_a_rotate_apply_marks_its_run_before_it_writes_and_records_what_it_proved(tmp_path):
+    steps, _calls_made = _rotate(
+        tmp_path,
+        "apply",
+        CHECKPOINTED,
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = PHASE_PLAN,
+        deployments = [_sealed_record(CHECKPOINTED, 1)],
+        real_records = True,
+    )
+    assert _failed(steps) == []
+    names = [step["name"] for step in steps]
+    assert names.index("Mark the rotate apply's run, before it writes") < names.index("Terraform apply")
+    written = [row for row in _deployments_written(tmp_path) if row["id"] >= 42]
+    assert [next(iter(row["payload"])) for row in written] == [tr.MARKER_TYPE, tr.RECORD_TYPE]
+    marker = written[0]["payload"][tr.MARKER_TYPE]["fields"]
+    assert marker["run_id"] == "100" and marker["step"] == "apply" and marker["entry"] == ROTATE_DIGEST
+    assert marker["state_sha256"] == tr.state_digest(json.dumps(CHECKPOINTED).encode("utf-8"))
+
+
+def test_a_state_the_newest_records_frame_explains_goes_on(tmp_path):
+    # the state saved again with nothing a refresh cannot verify moved, its record lost (Round Table 131, L2)
+    steps, _calls_made = _rotate(
+        tmp_path,
+        "apply",
+        _later(CHECKPOINTED),
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = PHASE_PLAN,
+        deployments = [_sealed_record(CHECKPOINTED, 1)],
+        real_records = True,
+    )
+    assert _failed(steps) == []
+    checked = next(step for step in steps if step["name"] == "Require the last proof record")
+    assert "its frame or rest explains it" in checked["stdout"]
+
+
+def test_a_checkpoints_lost_record_is_explained_and_the_apply_goes_on(tmp_path):
+    # the checkpoint saved its state and lost its record, so the newest record is the state the intent started from
+    # (the owner's "Add a second digest (Recommended)" of 2026-12-06)
+    steps, _calls_made = _rotate(
+        tmp_path,
+        "apply",
+        _later(CHECKPOINTED),
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = PHASE_PLAN,
+        deployments = [_sealed_record(_rotate_state(), 1)],
+        real_records = True,
+    )
+    assert _failed(steps) == []
+    checked = next(step for step in steps if step["name"] == "Require the last proof record")
+    assert "its frame or rest explains it" in checked["stdout"]
+
+
+def test_a_secret_a_state_no_record_names_claims_stops_and_names_the_run_that_wrote_it(tmp_path):
+    # the secret's version moved after the newest record and no record followed, so the owner signs off, reading the
+    # run that wrote it (Round Table 131, the owner's "Frame, secrets to you (Recommended)" of 2026-12-06)
+    claimed = _later(_rotate_state(head = ROTATE_INTENT, applied = BOOT, pending = True, secret_side = "after"))
+    steps, calls = _rotate(
+        tmp_path,
+        "apply",
+        claimed,
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = PHASE_PLAN,
+        deployments = [_sealed_record(CHECKPOINTED, 1), _sealed_marker(CHECKPOINTED, 2, "555")],
+        runs = {"555": {"id": 555, "jobs": [{"steps": [
+            {"name": "Terraform apply", "conclusion": "success"},
+            {"name": "Record the proven state", "conclusion": "failure"},
+        ]}]}},
+        real_records = True,
+    )
+    assert _stopped(steps) == ["Require the last proof record"]
+    said = next(step for step in steps if step["name"] == "Require the last proof record")["stdout"]
+    assert f"the owner's named certification of {tr.state_digest(json.dumps(claimed).encode('utf-8'))}" in said
+    assert "run 555, attempt 1, the rotate step apply" in said
+    assert "its Terraform apply success, its record failure" in said
+    assert f"https://github.com/{REPOSITORY}/actions/runs/555" in said
+    assert not _terraform(calls, "plan") and not _terraform(calls, "apply")
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids = ["no-record-names-it", "a-record-names-it"])
+def test_the_owners_certification_runs_through_a_pending_intent_on_a_state_no_record_names_alone(tmp_path, recorded):
+    claimed = _later(_rotate_state(head = ROTATE_INTENT, applied = BOOT, pending = True, secret_side = "after"))
+    rows    = [_sealed_record(CHECKPOINTED, 1)] + ([_sealed_record(claimed, 2)] if recorded else [])
+    steps, _calls_made = _run(
+        tmp_path,
+        "validate",
+        2,
+        enrolled = ENROLLED_SWITCH,
+        state = claimed,
+        anchor = [_attested(BOOT), _attested(ROTATE_INTENT)],
+        jwks = published_keys((KID, KEY)),
+        deployments = rows,
+        real_records = True,
+        certify = tr.state_digest(json.dumps(claimed).encode("utf-8")),
+    )
+    if recorded:
+        assert _stopped(steps) == ["Require the last proof record"]
+        return
+    assert _failed(steps) == []
+    assert _ran(steps, "Certify the named state") == "success"
+    summary = (tmp_path / "summary.md").read_text(encoding = "utf-8")
+    assert "The state's head is a pending intent" in summary
+    written = [row for row in _deployments_written(tmp_path) if row["id"] >= 42]
+    assert [row["payload"][tr.RECORD_TYPE]["fields"]["kind"] for row in written] == ["certified"]
 
 
 def test_a_step_not_due_stops_at_the_anchor_before_any_preflight(tmp_path):

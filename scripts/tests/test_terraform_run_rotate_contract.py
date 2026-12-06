@@ -1,6 +1,6 @@
 """
 The rotate mode's contract with its caller, terraform-run.yml held to scripts/tests/fixtures/terraform_run/
-rotate_contract.json (the terraform rotation's design 5.3, D-117 decisions 10 to 17, step 3d-3).
+rotate_contract.json (the terraform rotation's design 5.3, D-117 decisions 10 to 18, step 3d-3).
 
 The fixture freezes what the caller, cicd's terraform-rotate.yml, passes and reads back, the grants it gives, the
 attempt that may run, the group and the one deployment the mode writes, before the caller builds. A change here moves
@@ -118,19 +118,25 @@ class TestTheGrants:
         assert all("id-token" not in (job.get("permissions") or {}) for job in flow["jobs"].values())
 
 
-    def test_the_one_deployment_a_rotate_run_writes_is_its_proof_record(self, flow):
-        # each step posting a deployment, those a rotate run cannot reach ruled out by its own condition
+    def test_the_deployments_a_rotate_run_writes_are_its_marker_and_its_proof_record(self, flow):
+        # each step posting a deployment, those a rotate run cannot reach ruled out by its own condition, the marker
+        # naming its run before its apply writes (Round Table 131)
         steps   = _steps(flow, "run")
         writers = [step for step in steps if CREATES.search(" ".join(_shell_lines(str(step.get("run", "")))))]
-        # the gate's reservation, the claim and the proof record, so the rule below rules some out
+        # the gate's reservation, the marker, the claim and the proof record, so the rule below rules some out
         assert [step["name"] for step in writers] == [
             "Reserve the environment for this gate's plan",
+            "Mark the rotate apply's run, before it writes",
             "Claim the gate run",
             "Record the proven state",
         ]
+        # the helper writes the marker's and the record's bodies, so their keys are the helper's commands'
+        written = {"rotate-marker": tr.MARKER_TYPE, "record-seal": tr.RECORD_TYPE}
         reached = []
         for step in writers:
-            keys      = PAYLOAD_KEY.findall(step["run"]) or ["terraform_proof_record"]
+            keys      = PAYLOAD_KEY.findall(step["run"]) or [
+                key for command, key in written.items() if command in step["run"]
+            ]
             condition = str(step.get("if", ""))
             context   = {"inputs.mode": "rotate", "inputs.certify_digest": "", "inputs.rotate_step": "checkpoint"}
             if "inputs.mode" not in condition or truthy(evaluate(condition, context)):

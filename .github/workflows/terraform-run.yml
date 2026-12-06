@@ -13,8 +13,10 @@
 #               runs once the preflight has made its hashes (D-117).
 #   validate    Plan with refresh, never apply, fails unless a plan of no changes. Switch off. With certify_digest,
 #               the owner's named way back after a repair or an outside change, the pulled state whose digest it names
-#               recorded after its structural proof, no plan of no changes asked, each differing address listed. Every
-#               digest of a state here is the helper's state-digest, the sha256 of its canonical JSON (D-107).
+#               recorded after its structural proof, no plan of no changes asked, each differing address listed, and
+#               while an intent is pending only a state no record names, the case a rotate run sends to the owner
+#               (Round Table 131). Every digest of a state here is the helper's state-digest, the sha256 of its
+#               canonical JSON (D-107).
 #   recovery    Plan against a scratch schema through TF_STATE_RECOVERY_CONN_STR alone, never apply, the live string
 #               mapped nowhere in that job and dropped from the secrets the caller's code reads, and a backend
 #               identity equal to the live one refused before init. A job before it, recovery_head, reads the live
@@ -1130,8 +1132,9 @@ jobs:
       # for a release declaring contract 2. A release declaring contract 1 is refused once anything shows a generation
       # (the terraform rotation's design, 5.7 and 5.15, D-117). The head read here is the step's output, the one each
       # write holds the state to again just before it writes, and every run that writes or plans for a write, the
-      # apply, the gate, the deploy, acceptance, repair and the named certification, defers while the head is a
-      # pending intent (the design's 5.6, step 3d-2)
+      # apply, the gate, the deploy, acceptance and repair, defers while the head is a pending intent (the design's
+      # 5.6, step 3d-2), the named certification alone let through, its record check holding it to a state no record
+      # names (Round Table 131)
       - name: Read the anchor from the state's head
         id: anchor
         if: inputs.mode != 'recovery'
@@ -1152,7 +1155,9 @@ jobs:
           rotate=()
           case "$MODE" in
             apply|gate-plan|deploy|acceptance|repair) writes=true ;;
-            validate) if [ -n "$CERTIFY" ]; then writes=true; else writes=false; fi ;;
+            # the owner's named certification is let through a pending intent, its record check holding it to a
+            # stored state no record names (Round Table 131)
+            validate) if [ -n "$CERTIFY" ]; then writes=certify; else writes=false; fi ;;
             rotate)
               writes=false
               rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT"
@@ -1347,24 +1352,65 @@ jobs:
 
       # the PROD gate and deploy rest on the stored state only when the newest sealed record names it, the newest
       # judged alone, so a forged or broken newer one stops the run and never lets an older one stand in. Acceptance
-      # runs the same check on DEV (D-106), and so does the rotate mode in either environment (step 3d-3)
+      # runs the same check on DEV (D-106), and so does the rotate mode in either environment (step 3d-3). A rotate
+      # checkpoint, apply or confirmation admits a state no record names where the newest record's frame or rest
+      # explains it, and
+      # stopping, names each rotate apply's run that may have written it and how GitHub says its steps ended, for the
+      # owner's named certification, which runs while an intent is pending only on such a state (Round Table 131)
       - name: Require the last proof record
+        id: records
         if: >-
           inputs.mode == 'gate-plan' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
-          || inputs.mode == 'rotate'
+          || inputs.mode == 'rotate' || (inputs.mode == 'validate' && inputs.certify_digest != '')
         env:
           GH_TOKEN: ${{ github.token }}
           TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
           IDENTITY: ${{ steps.identity.outputs.identity }}
+          STEP: ${{ inputs.rotate_step }}
           RECORDS_JQ: >-
             .[] | select(.payload.terraform_proof_record != null)
             | {id: .id, record: .payload.terraform_proof_record}
+          MARKERS_JQ: >-
+            .[] | select(.payload.terraform_rotate_apply != null)
+            | {id: .id, marker: .payload.terraform_rotate_apply}
+          JOBS_JQ: >-
+            .jobs[] | {run_id: .run_id, steps: [(.steps // [])[] | {name: .name, conclusion: .conclusion}]}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$TARGET&per_page=100" --paginate \
             --jq "$RECORDS_JQ" > "$RUNNER_TEMP/records.jsonl"
-          python3 "$HELPER" record-check --records "$RUNNER_TEMP/records.jsonl" --state "$RUNNER_TEMP/before.json" \
-            --environment "$TARGET" --identity "$IDENTITY"
+          how=()
+          if [ "$MODE" = validate ]; then
+            how=(--certify)
+          elif [ "$MODE" = rotate ] && [ "$STEP" != record ]; then
+            # a checkpoint, an apply or a confirmation, each a step the driver may run again after a lost record
+            how=(--explain)
+          fi
+          if python3 "$HELPER" record-check --records "$RUNNER_TEMP/records.jsonl" \
+            --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --identity "$IDENTITY" "${how[@]}"; then
+            exit 0
+          fi
+          if [ "$MODE" = rotate ]; then
+            gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$TARGET&per_page=100" --paginate \
+              --jq "$MARKERS_JQ" > "$RUNNER_TEMP/markers.jsonl"
+            python3 "$HELPER" rotate-runs --markers "$RUNNER_TEMP/markers.jsonl" --records "$RUNNER_TEMP/records.jsonl" \
+              --environment "$TARGET" --list-runs "$RUNNER_TEMP/marked-runs"
+            : > "$RUNNER_TEMP/marked-jobs.jsonl"
+            # a run GitHub does not return is named so, and any other error stops the listing
+            while read -r id; do
+              case "$id" in
+                ''|*[!0-9]*) echo "::error::a run to look up is no run id"; exit 1 ;;
+              esac
+              if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq "$JOBS_JQ" \
+                  >> "$RUNNER_TEMP/marked-jobs.jsonl" 2> "$RUNNER_TEMP/run-error" < /dev/null; then
+                grep -q 'HTTP 404' "$RUNNER_TEMP/run-error" || { cat "$RUNNER_TEMP/run-error" >&2; exit 1; }
+                printf '{"run_id": "%s", "missing": true}\n' "$id" >> "$RUNNER_TEMP/marked-jobs.jsonl"
+              fi
+            done < "$RUNNER_TEMP/marked-runs"
+            python3 "$HELPER" rotate-runs --markers "$RUNNER_TEMP/markers.jsonl" --records "$RUNNER_TEMP/records.jsonl" \
+              --environment "$TARGET" --jobs "$RUNNER_TEMP/marked-jobs.jsonl"
+          fi
+          exit 1
 
       # an automatic run older than the release the state last applied stops, GitHub keeping one pending run per
       # group and promising no order
@@ -1489,6 +1535,7 @@ jobs:
         if: inputs.mode == 'validate' && inputs.certify_digest != ''
         env:
           CERTIFY_DIGEST: ${{ inputs.certify_digest }}
+          PENDING: ${{ steps.records.outputs.pending }}
         run: |
           set -euo pipefail
           # the state's canonical digest, one for every pull of it, since a pull writes its check results in Go's map
@@ -1503,6 +1550,13 @@ jobs:
             echo "Each address below holds a value other than the configured one, which this record trusts and which"
             echo "rides as a before value in the next gate's artifact. Each should have been looked up in Vercel or"
             echo "set back before this digest was named."
+            if [ "${PENDING:-}" = true ]; then
+              echo
+              echo "The state's head is a pending intent, so the addresses its phase changes show here against the"
+              echo "applied pointer, and the rotation finishes them. A secret this state claims written is trusted from"
+              echo "here on, so the run that wrote it, named by the rotate run that stopped, should show its apply"
+              echo "succeeded before this digest was named."
+            fi
             echo
             echo '```'
             python3 "$HELPER" differences --plan "$RUNNER_TEMP/tfplan.proof.json" --release "v$RELEASE"
@@ -1628,6 +1682,25 @@ jobs:
             ${{ runner.temp }}/sealed/manifest.json
           retention-days: 3
           if-no-files-found: error
+
+      # a rotate apply marks its run before it writes, sealed under the environment's key, so a later run stopped on a
+      # state no record names shows the owner the run that wrote it and how its steps ended, and no rotate write runs
+      # unmarked. It stands before the holds, a marker of a run that then stops reading as an apply that never ran
+      # (Round Table 131, the owner's "Start, with the marker (Recommended)" of 2026-12-06)
+      - name: Mark the rotate apply's run, before it writes
+        if: inputs.mode == 'rotate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          STEP: ${{ inputs.rotate_step }}
+          ENTRY: ${{ inputs.rotate_entry }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" rotate-marker --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --step "$STEP" \
+            --entry "$ENTRY" --commit "$EXPECTED_COMMIT" --out "$RUNNER_TEMP/marker.json"
+          id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/deployments" --input "$RUNNER_TEMP/marker.json" --jq '.id')"
+          echo "the rotate apply's marker is deployment $id"
 
       # ── rotate, the binary applied held to the one the rotation's checker read, in place of a seal, since the plan
       #    and its apply share this job and no rerun is admitted, only the head's hold, which runs no release script,
@@ -1896,7 +1969,14 @@ jobs:
             --release "v$RELEASE" --commit "$EXPECTED_COMMIT" --kind "$KIND" --out "$RUNNER_TEMP/record.json"
           if ! id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/deployments" \
             --input "$RUNNER_TEMP/record.json" --jq '.id')"; then
-            echo "::error::the proof passed but its record was not written, the next PROD run waits on a named validate"
+            if [ "$MODE" = rotate ]; then
+              # the next rotate run admits the state by the newest record's frame or rest, or names this run for the
+              # owner's certification (Round Table 131, L8)
+              echo "::error::the proof passed but its record was not written, the next rotate run reads it against the"
+              echo "::error::newest record or names this run for the owner's named certification"
+            else
+              echo "::error::the proof passed but its record was not written, the next PROD run waits on a named validate"
+            fi
             exit 1
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success >/dev/null

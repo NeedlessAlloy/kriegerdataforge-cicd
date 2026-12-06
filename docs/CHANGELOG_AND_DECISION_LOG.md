@@ -6380,6 +6380,24 @@ runs two contracts.
    confirmation whose time or anchor entry was lost is proved again by a later and so safe bound, and it defers to a
    live gate's reservation as a recorded decision does, by Round Table 131, L5 and L10. A failed rotate step's
    summary says the next run of the same step finishes it, never an older release, which the rotate mode refuses.
+18. **A state no record names.** While an intent is pending each proof record also seals the state's frame, the
+   sha256 of its canonical JSON with the serial and the check results left out and, at each address the phase
+   changes, a plain object's instance left out where the phase creates or deletes it and its fact's named attributes
+   left out where it updates it, every instance whose fact names a write only attribute's version kept whole. Once
+   the state records a head each record also seals its rest, the state outside its serial, the anchor's output and
+   the check results. A rotate checkpoint, apply or confirmation finding a state the newest record does not name goes
+   on where that record, its seal holding, is of this repository, environment and backend, the stored state's
+   lineage at a lower serial, and either carries the stored state's frame, so nothing moved but what the next plan's
+   refresh verifies, by Round Table 131, L2, L8 and L16, or carries its rest where only a checkpoint of the pending
+   intent, its starting proof the record's state, or only the confirmation of the intent the record's pending state
+   awaited moved the output, by the owner's "Add a second digest (Recommended)" of 2026-12-06. Anything
+   else, a secret claimed written, created or deleted among it, stops for the owner's named certification, which is
+   let through a pending intent only on a state no record names, by the owner's "Frame, secrets to you
+   (Recommended)" and "Your certification too (Recommended)" of 2026-12-06. A rotate apply posts a sealed marker
+   naming its run and the state it starts from before its holds and its write, and a stopped run names each marked
+   run newer than the newest record with its link and how GitHub says its apply and its record ended, evidence a
+   holder of the backend's credential alone cannot write, by the owner's "Start, with the marker (Recommended)" of
+   2026-12-06. The marker is the rotate mode's second deployment write.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
@@ -6416,15 +6434,23 @@ finishes a partial result, so a step of its own would admit nothing narrower whi
 release script, or set by the repair import.* Not taken, by the owner's choice of 2026-12-06, since each adds a
 credential or a coupling for two objects of one phase, the repair import's set version claims bytes no one wrote,
 and nothing signs with the new secret before the phase after, so the owner's deletion is safe. A release script
-finding one exact candidate, the plan writing the verified bytes over it, is kept for the day the case is seen.
+finding one exact candidate, the plan writing the verified bytes over it, is kept for the day the case is seen. *A
+state no record names explained by the checker alone, every address outside the facts taken as the hold carries
+it.* Not taken, by Round Table 131, since the hold would carry a change planted outside the phase, where the frame
+refuses it. *Every state no record names left to the recovery.* Not taken, since the recovery's intent runs through
+the same rotate mode and checker, so it had no way out as built. *The named certification let through a pending
+intent always.* Not taken, so it certifies only the case a rotate run sends to the owner.
 
 **Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
 an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
 releases move to contract 2 first. A scratch recovery now needs the live backend reachable and its head readable,
 the case of a live state lost going to a restore by hand first. The rotation's checker holds every rotate step, and
-the reconciliation of an interrupted apply is decisions 16 and 17. Drift landing between a checkpoint and its apply,
+the reconciliation of an interrupted apply is decisions 16 to 18. Drift landing between a checkpoint and its apply,
 but the phase's own transition, holds pending until the owner sets the outside change back, the incident recovery's
-way to end such a case designed with the driver. The driver opens a
+way to end such a case designed with the driver. A release's own plan proof also runs on every rotate plan, so a
+landed delete passes only once terraform's proof admits a gone object at an address the pending intent deletes,
+before live rotation is armed, a landed update passing its rule already. The owner's named certification needs the
+environment's switch off, so a sign off on a pending intent turns it off and on again. The driver opens a
 generation before its mint and derives a phase's facts with the release's resolver once its slot is checked (Round
 Table 129, L10). A rotation stops whenever a release lands between its verify and its call, and the next run
 resolves afresh.
