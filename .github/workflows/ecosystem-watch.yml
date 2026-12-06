@@ -1,6 +1,6 @@
 name: Ecosystem watch (reusable)
 
-# The weekly ecosystem watch (ADR D-049). Called by a PRIVATE repo's scheduled workflow, kriegerdataforge-context
+# The weekly ecosystem watch (ADR D-049). Called by a PRIVATE repo's scheduled workflow, kriegerdataforge-context-old
 # today, and never run in cicd, since cicd is public, so its runs, logs and issues are public too, while the watch
 # reads the open Dependabot alerts of private repos. Everything below runs in the caller, its log, its secrets and
 # its issue.

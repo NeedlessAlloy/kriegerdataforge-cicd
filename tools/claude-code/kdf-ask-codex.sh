@@ -65,7 +65,7 @@ workspace=""
 [ -n "$common" ] && workspace="$(cd "$common/../.." 2>/dev/null && pwd)"
 [ -n "$workspace" ] || workspace="$(cd "$here/../../.." && pwd)"
 codex_bin="${KDF_CODEX_BIN:-codex}"
-settled_file="${KDF_SETTLED-$workspace/kriegerdataforge-context/context/SETTLED.md}"
+settled_file="${KDF_SETTLED-$workspace/kriegerdataforge-context-old/context/SETTLED.md}"
 archive="${KDF_CODEX_ARCHIVE:-$workspace/codex-archive}"
 # a token's shape, GitHub's, a private key's, AWS's and OpenAI's, so nothing sent holds one
 token_shapes='gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|-----BEGIN [A-Z ]*PRIVATE KEY'

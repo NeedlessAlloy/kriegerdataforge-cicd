@@ -5146,7 +5146,7 @@ def test_the_compaction_hook_points_at_the_status_page_when_there_is_no_record(t
     With no record of its own, the session is pointed at the status page that names each open record, found from its
     folder upward, or named by KDF_STATUS_FILE.
     """
-    status = tmp_path / "kriegerdataforge-context" / "STATUS.md"
+    status = tmp_path / "kriegerdataforge-context-old" / "STATUS.md"
     status.parent.mkdir()
     status.write_text("# Status\n", encoding = "utf-8")
     inside = tmp_path / "some-repo" / "src"

@@ -8,7 +8,7 @@ exit 2, when any line holds a credential's shape.
 
 Usage:
     python tools/measure/kdf_measure.py > measure.txt
-    python tools/measure/kdf_measure.py --repo kriegerdataforge-cicd --repo kriegerdataforge-context
+    python tools/measure/kdf_measure.py --repo kriegerdataforge-cicd --repo kriegerdataforge-context-old
     python tools/measure/kdf_measure.py --login-only
 
 Requirements: standard library only, and the GitHub CLI signed in.

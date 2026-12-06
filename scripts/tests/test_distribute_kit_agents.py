@@ -86,7 +86,7 @@ def test_a_page_with_no_heading_gets_the_line_at_the_top():
 
 
 def test_a_page_that_has_the_line_comes_back_unchanged():
-    page = POINTER_PAGE.replace("## Vision", "See `../kriegerdataforge-context/AGENTS.md` too.\n\n## Vision")
+    page = POINTER_PAGE.replace("## Vision", "See `../kriegerdataforge-context-old/AGENTS.md` too.\n\n## Vision")
     assert dk.insert_ecosystem_line(page) is page
 
 
