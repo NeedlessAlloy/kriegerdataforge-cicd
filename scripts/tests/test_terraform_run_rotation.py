@@ -2,7 +2,7 @@
 Unit tests for the terraform rotation's literal forms in scripts/terraform_run.py (the rotation's design, 5.15).
 
 Every vector is synthetic and read from scripts/tests/fixtures/terraform_run/rotation_vectors.json, the same bytes the
-terraform repo's tests hold, so the two sides of run contract 2 agree without reading each other's code (D-117).
+terraform repo's tests hold, so the two sides of run contract 2 agree without reading each other's code (D-118).
 """
 
 from __future__ import annotations

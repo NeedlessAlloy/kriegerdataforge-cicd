@@ -524,7 +524,7 @@ def test_the_mint_is_scoped_to_the_selected_repos(sample_registry, capsys):
     assert cmd_targets(sample_registry, "r2") == 0
     assert capsys.readouterr().out.strip() == "r2"
     with pytest.raises(SystemExit, match = "not a distribution target"):
-        cmd_targets(sample_registry, "kriegerdataforge-context")
+        cmd_targets(sample_registry, "kriegerdataforge-context-old")
 
 
 def test_check_audits_the_selected_repo_alone(fleet, capsys, monkeypatch):

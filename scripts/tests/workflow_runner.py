@@ -1,5 +1,5 @@
 """
-A runner of one job's steps as GitHub Actions runs them, for the handoff tests of terraform-run.yml (D-117).
+A runner of one job's steps as GitHub Actions runs them, for the handoff tests of terraform-run.yml (D-118).
 
 Each step's condition is evaluated as GitHub evaluates one, a condition naming no status function holding only while
 no step has failed, its `${{ }}` expressions expanded from a context of the test's own, its shell run in bash in the

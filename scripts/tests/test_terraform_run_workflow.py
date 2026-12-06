@@ -49,7 +49,7 @@ ARMED_DEV = {
 }
 
 # contract 1, the interface as merged, frozen (design 5.6, Round Table 92, L12), contract 2 frozen beside it, and the
-# clause a step one contract alone runs names it by (D-117)
+# clause a step one contract alone runs names it by (D-118)
 CONTRACT_1      = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_1.json"
 CONTRACT_2      = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_2.json"
 CONTRACT_CLAUSE = re.compile(r"steps\.contract\.outputs\.number == '([0-9]+)'")
@@ -112,7 +112,7 @@ GATE_LINES  = [
 
 # the one step besides the verifies that reads the folder a download fills, contract 2's deploy reading the manifest's
 # seal, schema and floor and its Terraform before that Terraform is installed, its lines these and the plan never named
-# (the deploy mode's order, D-117)
+# (the deploy mode's order, D-118)
 SEAL_READ  = "Check the gate's seal and read its Terraform"
 SEAL_LINES = [
     "set -euo pipefail",
@@ -1156,7 +1156,7 @@ def _for_contract(step: dict, contract: int) -> dict | None:
     """
     A step as one contract's run sees it, None when another contract alone runs it. A step one contract alone runs
     names it by the clause alone, or by the clause last after its own condition in parentheses, so the clause's && can
-    bind no other way, and the clause is left out here, so contract 1's view is the interface as merged (D-117).
+    bind no other way, and the clause is left out here, so contract 1's view is the interface as merged (D-118).
     """
     condition = " ".join(str(step.get("if", "")).split())
     found     = CONTRACT_CLAUSE.findall(condition)
@@ -1263,7 +1263,7 @@ class TestTheRunContract:
     two contracts (D-106, the owner's answer of 2026-11-12).
     """
     def test_the_declaration_is_read_after_the_checkouts_hold_and_before_any_release_script(self, flow):
-        # the new command the steps are chosen by, the older contract command left to contract 1 alone (D-117)
+        # the new command the steps are chosen by, the older contract command left to contract 1 alone (D-118)
         steps    = _steps(flow, "run")
         contract = _index(steps, "run contract")
         step     = steps[contract]
@@ -1374,7 +1374,7 @@ class TestTheRunContract:
 
     def test_the_older_command_stays_contract_1_and_the_new_one_reads_both(self):
         # a workflow from before contract 2 fetches the helper from main and calls the older command, which must never
-        # take a 2 (Codex's read of the contracts, its first condition, D-117)
+        # take a 2 (Codex's read of the contracts, its first condition, D-118)
         assert tr.SUPPORTED_CONTRACTS == (1,)
         assert tr.RUN_CONTRACTS == (1, 2)
 
@@ -1384,7 +1384,7 @@ class TestTheRunContract:
         assert release_interface(flow, 2) == frozen, (
             "the frozen copy of contract 2 changed, the interface terraform's releases declaring 2 are built against. "
             "Update scripts/tests/fixtures/terraform_run/contract_2.json only with terraform's side in step, its "
-            "decision log line naming the change (D-117)"
+            "decision log line naming the change (D-118)"
         )
 
 
@@ -1470,7 +1470,7 @@ def _contract_handoff_faults(steps: list[dict], contract: int) -> list[str]:
     """
     The handoff's faults in one contract's run. The deploy verifies before its Terraform is installed under contract
     1, and under contract 2 reads the manifest's seal and Terraform alone then and verifies at once after its preflight
-    has made the hashes the verify compares, word for word acceptance's either way (the deploy mode's order, D-117).
+    has made the hashes the verify compares, word for word acceptance's either way (the deploy mode's order, D-118).
     """
     faults: list[str] = []
     seal   = _index(steps, "Seal the gate's manifest")
@@ -1634,7 +1634,7 @@ class TestTheAcceptanceHandoff:
     ])
     def test_each_way_around_the_deploy_modes_order_is_a_fault(self, flow, change):
         # contract 2's deploy reads the seal and its Terraform alone before installing it and verifies at once after
-        # its preflight, word for word (the deploy mode's order, D-117)
+        # its preflight, word for word (the deploy mode's order, D-118)
         changed = copy.deepcopy(flow)
         steps   = _steps(changed, "run")
         read    = steps[_index(steps, SEAL_READ)]

@@ -1,5 +1,5 @@
 """
-The run job of terraform-run.yml run step by step, per contract and mode, against stub release scripts (D-117).
+The run job of terraform-run.yml run step by step, per contract and mode, against stub release scripts (D-118).
 
 The freeze of each contract reads the workflow's text, which would miss a value one step hands a later one through
 GITHUB_ENV or a file (Codex's read of the contracts, its second condition). So here the run job's own shell runs in
@@ -724,7 +724,7 @@ def test_each_contract_and_mode_hands_the_release_what_its_contract_names(tmp_pa
 def test_a_deploy_installs_the_sealed_terraform_and_verifies_once_its_hashes_exist(tmp_path, contract):
     # contract 1's deploy verifies before its Terraform is installed, contract 2's reads the seal and its Terraform
     # alone then and verifies once its preflight has made the hashes, after the state is read (the deploy mode's order,
-    # D-117)
+    # D-118)
     steps, calls = _run(tmp_path, "deploy", contract)
     assert _failed(steps) == []
     helper    = [call["command"] for call in calls if call["kind"] == "helper"]

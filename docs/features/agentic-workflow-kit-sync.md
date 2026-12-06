@@ -138,7 +138,7 @@ drifted, or its own files lack part of the ecosystem standard, the `AGENTS.md` r
 `.env.kdf.example` or a `.gitignore` that keeps `.env.kdf` out (ADR D-030). `check` lists those under
 `GAPS`, and each repo fixes its own in its own pull request, `distribute` opens none for them. One part of a
 repo's own `AGENTS.md` is the sync's since D-046, the ecosystem context line naming
-`../kriegerdataforge-context/AGENTS.md`. `check` lists a page without it under `DRIFT` as
+`../kriegerdataforge-context-old/AGENTS.md`. `check` lists a page without it under `DRIFT` as
 `AGENTS.md (the ecosystem context line)`, and `distribute` inserts it in the same sync pull request, after the role
 pointer blockquote or else after the first heading, keeping the page's line ends and changing nothing else. A page
 that has the line is left alone, so a second run writes nothing. The version check lets `AGENTS.md` through on a
@@ -348,7 +348,7 @@ hard coding repo names in the script.
 - Epic tracker. `kriegerdataforge/docs/epics/agent-kit-distribution.md` (in the hub repo).
 - [`../reference/WORKFLOWS.md`](../reference/WORKFLOWS.md). The full workflow catalog (the PAT used by
   the kit engine and repo provisioning is described in its secrets section).
-- The owner's `SECRET_ROTATION.md` (private, `kriegerdataforge-context/ops/`). The sibling Ops Console flow
+- The owner's `SECRET_ROTATION.md` (private, `kriegerdataforge-context-old/ops/`). The sibling Ops Console flow
   (`rotate_secret.py`) that shares the same `_authorize-owner.yml` gate pattern.
 - `scripts/common/check_version.py`. The consumer side kit only PR version-check exemption
   (ADR D-001 option B).

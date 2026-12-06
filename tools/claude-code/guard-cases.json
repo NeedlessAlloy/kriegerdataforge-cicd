@@ -440,13 +440,13 @@
  {
   "role": "owner",
   "tool": "Bash",
-  "command": "git -C ../kriegerdataforge-context push origin main",
+  "command": "git -C ../kriegerdataforge-context-old push origin main",
   "expect": "block"
  },
  {
   "role": "owner",
   "tool": "Bash",
-  "command": "cd ../kriegerdataforge-context && git push origin main",
+  "command": "cd ../kriegerdataforge-context-old && git push origin main",
   "expect": "block"
  },
  {
@@ -458,7 +458,7 @@
  {
   "role": "owner",
   "tool": "Bash",
-  "command": "GIT_DIR=../kriegerdataforge-context/.git git push origin main",
+  "command": "GIT_DIR=../kriegerdataforge-context-old/.git git push origin main",
   "expect": "block"
  },
  {

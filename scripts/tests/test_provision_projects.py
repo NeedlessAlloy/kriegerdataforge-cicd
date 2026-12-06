@@ -112,7 +112,7 @@ def test_real_registry_places_each_repo_on_its_board():
     assert board["business"]["existing_node_id"] == "PVT_kwHOBVLJ2c4BdN5P"
     assert owner + "kriegerdataforge-portfolio" in board["business"]["repos"]
     assert owner + "arthurs-portfolio" not in board["business"]["repos"]
-    for repo in ("kriegerdataforge-context", "kriegerdataforge-review-bench"):
+    for repo in ("kriegerdataforge-context-old", "kriegerdataforge-review-bench"):
         assert owner + repo in board["platform"]["repos"], repo
 
 

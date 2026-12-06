@@ -6,7 +6,7 @@ its RS256 signature and its claims, the chain read forward from the state's head
 connection and the seal key held to the newest trusted entry, and the snapshot a contract 2 preflight is handed.
 
 The tokens are signed here with an RSA key the tests make from the standard library, so no key is ever committed.
-Every value is synthetic, the vectors read from scripts/tests/fixtures/terraform_run/rotation_vectors.json (D-117).
+Every value is synthetic, the vectors read from scripts/tests/fixtures/terraform_run/rotation_vectors.json (D-118).
 """
 
 from __future__ import annotations

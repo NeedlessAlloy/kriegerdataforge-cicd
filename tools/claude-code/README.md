@@ -121,10 +121,10 @@ only `-u` or `--set-upstream`, `-q` or `--quiet`, `-v` or `--verbose`, `-n` or `
 and leave a URL where the remote should be, and git reads an abbreviation as the option it shortens. Force, delete,
 tag, mirror and `--no-verify` pushes are refused, as are `git send-pack` and `git http-push` (D-062). The one push to
 `main` it lets through
-is a plain `git push origin main`, the whole call, in `kriegerdataforge-context`, judged by its fetch and push URLs,
-with `main` checked out and every commit since `origin/main` changing `STATUS.md` alone, read after a fetch (D-046).
-Any doubt, a GIT_ variable that moves git, a merge, an empty commit or a git error, refuses it. Git settings that run
-commands or change
+is a plain `git push origin main`, the whole call, in `kriegerdataforge-context-old`, judged by its fetch and push
+URLs, with `main` checked out and every commit since `origin/main` changing `STATUS.md` alone, read after a fetch
+(D-046). Any doubt, a GIT_ variable that moves git, a merge, an empty commit or a git error, refuses it.
+Git settings that run commands or change
 where code goes, aliases, hooks paths, credential helpers, protocols and remote URLs, are refused whether they are
 written with `git config`, in its older options or its subcommands, or passed with `git -c`, every word of a `git
 config` judged as a key, and a read of a protected config file through `git config --get` or `get` stays open. So
@@ -394,7 +394,7 @@ bash kdf-ask-codex.sh --repo <repo> --brief <rules.md> --kind rules            #
 
 The brief holds the session's question alone, what to check and why. The tool sets it in the standard frame, read
 only, files in the folder alone, PowerShell for Codex's commands since Git Bash cannot start in its sandbox, the
-ecosystem's writing conventions, the owner's settled decisions from `kriegerdataforge-context/context/SETTLED.md`
+ecosystem's writing conventions, the owner's settled decisions from `kriegerdataforge-context-old/context/SETTLED.md`
 when that clone sits in the workspace, and a closing instruction. So no session writes those words again, or forgets
 one. `--no-settled` leaves the settled decisions out, and `--dry-run` prints the frame and starts nothing. `--effort`
 is `high` by default, or `xhigh` or `max`, the efforts a read is worth among those OpenAI's API takes for its GPT-6
@@ -884,7 +884,7 @@ a design, feature or bug `LOG.md`, a review's `README.md` and a brainstorm's `NO
 `FEATURE.md`, and prints each open one's path and status word, the newest first, so the session reads its record
 before any task work. It prints paths, never a record's words, since a hook's output reaches the context as Claude
 Code's own. With no record it points at the status page, `KDF_STATUS_FILE` or the first
-`kriegerdataforge-context/STATUS.md` above the session's folder. It says nothing to a reviewer the launcher started
+`kriegerdataforge-context-old/STATUS.md` above the session's folder. It says nothing to a reviewer the launcher started
 (`KDF_ROLE=reviewer`) or inside a subagent, and it never blocks or fails a session.
 
 To wire it, once per machine, after any review campaign running there has closed, copy it beside the guard and add a

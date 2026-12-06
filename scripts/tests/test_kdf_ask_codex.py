@@ -874,7 +874,7 @@ def _checkouts(tmp_path: Path) -> tuple[Path, dict[str, Path]]:
 
 
 def _settled_in(workspace: Path) -> None:
-    settled = workspace / "kriegerdataforge-context" / "context" / "SETTLED.md"
+    settled = workspace / "kriegerdataforge-context-old" / "context" / "SETTLED.md"
     settled.parent.mkdir(parents = True)
     settled.write_text("Settled in the workspace.\n", encoding = "utf-8")
 

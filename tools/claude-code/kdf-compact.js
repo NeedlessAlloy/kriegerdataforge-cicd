@@ -17,7 +17,7 @@
  * too long to read gives what was found by then, marked as possibly short.
  *
  * Environment. KDF_ROLE=reviewer silences it. KDF_STATUS_FILE names the status page, otherwise the first
- * kriegerdataforge-context/STATUS.md found from the session's folder upward.
+ * kriegerdataforge-context-old/STATUS.md found from the session's folder upward.
  */
 const fs = require('fs');
 const path = require('path');
@@ -73,10 +73,10 @@ function statusPage(cwd) {
   if (process.env.KDF_STATUS_FILE) return normal(process.env.KDF_STATUS_FILE);
   let dir = path.resolve(cwd || process.cwd());
   for (let i = 0; i < 6; i++) {
-    const candidate = path.join(dir, 'kriegerdataforge-context', 'STATUS.md');
+    const candidate = path.join(dir, 'kriegerdataforge-context-old', 'STATUS.md');
     if (fs.existsSync(candidate)) return normal(candidate);
     const base = path.basename(dir);
-    if (base === 'kriegerdataforge-context' && fs.existsSync(path.join(dir, 'STATUS.md'))) {
+    if (base === 'kriegerdataforge-context-old' && fs.existsSync(path.join(dir, 'STATUS.md'))) {
       return normal(path.join(dir, 'STATUS.md'));
     }
     const up = path.dirname(dir);

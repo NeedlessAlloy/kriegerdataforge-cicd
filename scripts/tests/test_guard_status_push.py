@@ -1,13 +1,14 @@
 """
 Tests for D-046, the one push to main a session makes.
 
-The owner keeps the live status of the work in STATUS.md of kriegerdataforge-context and has sessions commit it
+The owner keeps the live status of the work in STATUS.md of kriegerdataforge-context-old and has sessions commit it
 straight to main. The guard allows a plain `git push origin main` there when every commit the push carries changes
 STATUS.md alone, and refuses everything else as before. Each case builds a real clone of a bare repo whose path ends in
-`NeedlessAlloy/kriegerdataforge-context.git`, commits, and feeds the guard the push the way Claude Code does. A control
-runs every refusal against a copy of the guard whose exception lets every push through, so each refusal is shown to
-fail on purpose when the guard allows it. The owner's name before the account's rename of 2026-11-26, Needless2Say, is
-an organization the owner holds empty, never a destination, so a remote naming it is refused like any other owner.
+`NeedlessAlloy/kriegerdataforge-context-old.git`, commits, and feeds the guard the push the way Claude Code does.
+A control runs every refusal against a copy of the guard whose exception lets every push through, so each refusal is
+shown to fail on purpose when the guard allows it. The owner's name before the account's rename of 2026-11-26,
+Needless2Say, is an organization the owner holds empty, never a destination, so a remote naming it is refused like
+any other owner.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ GUARD = TOOLS / "kdf-guard.js"
 NODE  = shutil.which("node")
 GIT   = shutil.which("git")
 
-CONTEXT = "NeedlessAlloy/kriegerdataforge-context.git"
+CONTEXT = "NeedlessAlloy/kriegerdataforge-context-old.git"
 PUSH    = "git push origin main"
 
 # The two lines the control copy of the guard rewrites, so its exception lets every push through.
@@ -65,36 +66,38 @@ REFUSALS = (
     "a GIT_DIR in the environment",
 )
 
-# Remote URLs, and whether each names kriegerdataforge-context in a form a push to main may use.
+# Remote URLs, and whether each names kriegerdataforge-context-old in a form a push to main may use.
 CONTEXT_URLS = {
-    "https://github.com/NeedlessAlloy/kriegerdataforge-context.git": True,
-    "https://github.com/needlessalloy/kriegerdataforge-context": True,
-    "https://github.com/NeedlessAlloy/kriegerdataforge-context/": True,
-    "https://x-access-token:secret@github.com/NeedlessAlloy/kriegerdataforge-context.git": True,
-    "git@github.com:NeedlessAlloy/kriegerdataforge-context.git": True,
-    "ssh://git@github.com/NeedlessAlloy/kriegerdataforge-context.git": True,
-    "C:\\remotes\\NeedlessAlloy\\kriegerdataforge-context.git": True,
-    "/srv/git/NeedlessAlloy/kriegerdataforge-context.git": True,
-    "file:///srv/git/NeedlessAlloy/kriegerdataforge-context.git": True,
+    "https://github.com/NeedlessAlloy/kriegerdataforge-context-old.git": True,
+    "https://github.com/needlessalloy/kriegerdataforge-context-old": True,
+    "https://github.com/NeedlessAlloy/kriegerdataforge-context-old/": True,
+    "https://x-access-token:secret@github.com/NeedlessAlloy/kriegerdataforge-context-old.git": True,
+    "git@github.com:NeedlessAlloy/kriegerdataforge-context-old.git": True,
+    "ssh://git@github.com/NeedlessAlloy/kriegerdataforge-context-old.git": True,
+    "C:\\remotes\\NeedlessAlloy\\kriegerdataforge-context-old.git": True,
+    "/srv/git/NeedlessAlloy/kriegerdataforge-context-old.git": True,
+    "file:///srv/git/NeedlessAlloy/kriegerdataforge-context-old.git": True,
     "https://github.com/NeedlessAlloy/kriegerdataforge-cicd.git": False,
-    "https://github.com/NeedlessAlloy/kriegerdataforge-context-copy.git": False,
-    "https://github.com/evil/NeedlessAlloy/kriegerdataforge-context.git": False,
-    "https://evil.example.com/NeedlessAlloy/kriegerdataforge-context.git": False,
-    "http://github.com/NeedlessAlloy/kriegerdataforge-context.git": False,
-    "git@evil.example.com:NeedlessAlloy/kriegerdataforge-context.git": False,
-    "file://host/NeedlessAlloy/kriegerdataforge-context.git": False,
-    "/srv/git/Someone/kriegerdataforge-context.git": False,
+    "https://github.com/NeedlessAlloy/kriegerdataforge-context-old-copy.git": False,
+    # the fresh context repo that took the old name on 2026-12-06, never a destination for this push
+    "https://github.com/NeedlessAlloy/kriegerdataforge-context.git": False,
+    "https://github.com/evil/NeedlessAlloy/kriegerdataforge-context-old.git": False,
+    "https://evil.example.com/NeedlessAlloy/kriegerdataforge-context-old.git": False,
+    "http://github.com/NeedlessAlloy/kriegerdataforge-context-old.git": False,
+    "git@evil.example.com:NeedlessAlloy/kriegerdataforge-context-old.git": False,
+    "file://host/NeedlessAlloy/kriegerdataforge-context-old.git": False,
+    "/srv/git/Someone/kriegerdataforge-context-old.git": False,
     "": False,
     # the owner's old name, an organization held empty, in every form the new name passes in
-    "https://github.com/Needless2Say/kriegerdataforge-context.git": False,
-    "https://github.com/needless2say/kriegerdataforge-context": False,
-    "https://github.com/Needless2Say/kriegerdataforge-context/": False,
-    "https://x-access-token:secret@github.com/Needless2Say/kriegerdataforge-context.git": False,
-    "git@github.com:Needless2Say/kriegerdataforge-context.git": False,
-    "ssh://git@github.com/Needless2Say/kriegerdataforge-context.git": False,
-    "C:\\remotes\\Needless2Say\\kriegerdataforge-context.git": False,
-    "/srv/git/Needless2Say/kriegerdataforge-context.git": False,
-    "file:///srv/git/Needless2Say/kriegerdataforge-context.git": False,
+    "https://github.com/Needless2Say/kriegerdataforge-context-old.git": False,
+    "https://github.com/needless2say/kriegerdataforge-context-old": False,
+    "https://github.com/Needless2Say/kriegerdataforge-context-old/": False,
+    "https://x-access-token:secret@github.com/Needless2Say/kriegerdataforge-context-old.git": False,
+    "git@github.com:Needless2Say/kriegerdataforge-context-old.git": False,
+    "ssh://git@github.com/Needless2Say/kriegerdataforge-context-old.git": False,
+    "C:\\remotes\\Needless2Say\\kriegerdataforge-context-old.git": False,
+    "/srv/git/Needless2Say/kriegerdataforge-context-old.git": False,
+    "file:///srv/git/Needless2Say/kriegerdataforge-context-old.git": False,
 }
 
 pytestmark = pytest.mark.skipif(
@@ -257,13 +260,13 @@ def _another_repo(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
 
 
 def _a_lookalike_repo(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
-    work = _clone(tmp_path, "Someone/kriegerdataforge-context.git")
+    work = _clone(tmp_path, "Someone/kriegerdataforge-context-old.git")
     _commit(work, {"STATUS.md": "# Status\n\nx\n"})
     return work, PUSH, {}
 
 
 def _the_owners_old_name(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
-    work = _clone(tmp_path, "Needless2Say/kriegerdataforge-context.git")
+    work = _clone(tmp_path, "Needless2Say/kriegerdataforge-context-old.git")
     _commit(work, {"STATUS.md": "# Status\n\nx\n"})
     return work, PUSH, {}
 
@@ -363,7 +366,7 @@ def test_a_refusal_in_the_context_repo_says_why(tmp_path: Path) -> None:
     work, command, env = _another_file(tmp_path)
     code, message = _guard(work, command, env = env)
     assert code == 2
-    assert "Only commits that change STATUS.md alone go straight to main of kriegerdataforge-context." in message
+    assert "Only commits that change STATUS.md alone go straight to main of kriegerdataforge-context-old." in message
     assert "changes more than STATUS.md" in message
 
 

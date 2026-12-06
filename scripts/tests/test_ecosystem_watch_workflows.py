@@ -335,7 +335,7 @@ def watch(tmp_path: Path) -> Callable[..., subprocess.CompletedProcess[str]]:
             "FAKE_GH_STATE": state.as_posix(),
             "FAKE_GH_FAIL": fail,
             "LABEL": "ops:ecosystem-watch",
-            "REPO": "NeedlessAlloy/kriegerdataforge-context",
+            "REPO": "NeedlessAlloy/kriegerdataforge-context-old",
             "RUN_URL": "https://github.com/run/1",
             "RUNNER_TEMP": runner.as_posix(),
         }

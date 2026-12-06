@@ -16,7 +16,7 @@
  *
  * Owner rules, every session and every repo. Only the owner merges, approves, tags, releases, deploys or pushes
  * to main. A push names its branch and goes to origin, and force, delete, tag and mirror pushes are refused. The one
- * push to main a session makes is a plain git push origin main in kriegerdataforge-context whose every commit
+ * push to main a session makes is a plain git push origin main in kriegerdataforge-context-old whose every commit
  * changes STATUS.md alone, the owner's live status (D-046).
  * Guardrails are the owner's to change, so a session cannot edit its own settings, hooks, MCP list or git hooks.
  * Git settings that run commands or change where code goes are refused. So is a make target that reaches DEV or
@@ -2694,14 +2694,14 @@ function plainGitDir(args) {
 }
 
 // The one push to main a session makes, cicd D-046. The owner keeps the live status of the work in STATUS.md of
-// kriegerdataforge-context and has sessions commit it straight to main, so it is current wherever the owner reads
+// kriegerdataforge-context-old and has sessions commit it straight to main, so it is current wherever the owner reads
 // it. The repo is judged by its remote, the push URL included, and every commit the push carries must change
 // STATUS.md alone. Anything git cannot answer refuses the push.
-const CONTEXT_ON_GITHUB = /^\/?needlessalloy\/kriegerdataforge-context(\.git)?\/?$/i;
-const CONTEXT_ON_DISK = /(^|[\\/])needlessalloy[\\/]kriegerdataforge-context(\.git)?[\\/]?$/i;
+const CONTEXT_ON_GITHUB = /^\/?needlessalloy\/kriegerdataforge-context-old(\.git)?\/?$/i;
+const CONTEXT_ON_DISK = /(^|[\\/])needlessalloy[\\/]kriegerdataforge-context-old(\.git)?[\\/]?$/i;
 const STATUS_FILE = 'STATUS.md';
 const STATUS_MAX_COMMITS = 50;
-const STATUS_PUSH_WHY = 'Only commits that change STATUS.md alone go straight to main of kriegerdataforge-context.';
+const STATUS_PUSH_WHY = 'Only commits that change STATUS.md alone go straight to main of kriegerdataforge-context-old.';
 // Variables that point git at another repo, object store or configuration than the one the push is judged by.
 const GIT_REDIRECT_VAR = new RegExp(
   '^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|COMMON_DIR|CONFIG|'
@@ -2709,7 +2709,7 @@ const GIT_REDIRECT_VAR = new RegExp(
   'i'
 );
 
-// A remote URL that names kriegerdataforge-context, on github.com by https or ssh, or a path on this machine, which
+// A remote URL that names kriegerdataforge-context-old, on github.com by https or ssh, or a path on this machine, which
 // a push never leaves. The URL may hold a credential, so it is read here and never printed.
 function contextRemote(url) {
   const u = String(url || '').trim();

@@ -10,7 +10,7 @@ its floor held by `at-least` here.
 
   no-changes  A plan of no changes, no resource change and no output change, the release marker's move to the run's
               own release the one change expected and checked to be the marker alone (Round Table 80, L4), and with
-              --snapshot the anchor's root output moving to exactly the output the run's snapshot names (D-117).
+              --snapshot the anchor's root output moving to exactly the output the run's snapshot names (D-118).
   seal        The gate's plan manifest sealed by an HMAC-SHA256 under TF_MANIFEST_KEY over its canonical JSON.
   verify      A deploy's check of that manifest, the seal first, then each field equal to the deploy's own, the plan's
               age within its limit, the Terraform version's syntax and floor, in that order, since every field is
@@ -32,14 +32,14 @@ its floor held by `at-least` here.
               of its scripts runs, refused by name when missing, malformed or not one this workflow supports, nothing
               taken from it but its number (design 5.6, Round Table 92, L12, D-106).
   run-contract The run contract the release declares, 1 or 2, written as the step's output number, the contract 1
-              steps or contract 2's run by it, contract 2 additive beside 1 during the bridge (D-117).
+              steps or contract 2's run by it, contract 2 additive beside 1 during the bridge (D-118).
   enrollment  The live backend credential held to a set enrollment switch's binding before any connection, and an
-              enrolled environment's anchor held to some entry (the terraform rotation's design, 5.7, D-117).
+              enrolled environment's anchor held to some entry (the terraform rotation's design, 5.7, D-118).
   anchor      The anchor's check once the state is read, each entry's attestation, GitHub's token, checked by its
               signature and claims, the chain taken forward from the state's head, the scratch connection and the
-              seal key held to the newest trusted entry, and the snapshot a contract 2 preflight is handed (D-117).
+              seal key held to the newest trusted entry, and the snapshot a contract 2 preflight is handed (D-118).
   held-versions The version the state holds at every instance with a write only attribute's version, by address, the
-              rotate mode's hold variable, the caller's resolver choosing which it holds (D-117).
+              rotate mode's hold variable, the caller's resolver choosing which it holds (D-118).
   marker      The rotate mode's hold of the state's release marker, exactly vX.Y.Z, to the release its caller
               resolved, a moved release deferring the run to the next (Round Table 126).
   rotate-check The rotation's checker, a rotate step's plan held to its step, every drift refused but a phase's own
@@ -139,13 +139,13 @@ CONTRACT_MAX_BYTES:  int             = 4096
 CONTRACT_SHAPE:      str             = "one JSON object holding one key, contract, a whole number"
 
 # the contracts run-contract reads, contract 2 additive beside 1 during the bridge, the contract command kept to
-# contract 1 alone so a workflow from before contract 2, which fetches this helper from main, never takes a 2 (D-117)
+# contract 1 alone so a workflow from before contract 2, which fetches this helper from main, never takes a 2 (D-118)
 RUN_CONTRACTS: tuple[int, ...] = (1, 2)
 
 # the names contract 2 adds to contract 1 (the terraform rotation's design, 5.3 and 5.9), the snapshot envelope every
 # contract 2 preflight is handed, the hold's two variables in the rotate mode alone, and the file the preflight writes
 # and the plan proof reads so each member of a composite is searched for alone, under the run's temporary folder,
-# frozen with the design's 5.15 vectors by scripts/tests/fixtures/terraform_run/rotation_vectors.json (D-117)
+# frozen with the design's 5.15 vectors by scripts/tests/fixtures/terraform_run/rotation_vectors.json (D-118)
 SNAPSHOT_ENV:      str             = "TF_ROTATION_SNAPSHOT"
 HELD_VERSIONS_ENV: str             = "TF_ROTATION_HELD_VERSIONS"
 HOLD_KIND_ENV:     str             = "TF_ROTATION_HOLD_KIND"
@@ -170,7 +170,7 @@ ENTRY_UNSIGNED_SKIP: str             = "attestation"
 
 # the anchor (the design's 5.7 and 6), deployment records in the caller's repository under an environment of this
 # prefix, each entry in its payload under one key, the kinds an entry is, the two slots, and the root output in which
-# every apply records the head, each entry's fields the reader takes frozen in rotation_vectors.json (D-117)
+# every apply records the head, each entry's fields the reader takes frozen in rotation_vectors.json (D-118)
 ANCHOR_ENV_PREFIX: str             = "rotation-anchor-"
 ANCHOR_PAYLOAD:    str             = "rotation_anchor_entry"
 ANCHOR_OUTPUT:     str             = "rotation_anchor_head"
@@ -565,7 +565,7 @@ def seal_findings(manifest: dict, key: str, *, floor: str) -> list[str]:
     What a deploy under run contract 2 reads of the gate's manifest before its Terraform is installed, since its full
     check waits for the secret hashes the preflight makes once the state is read. The seal first and nothing else
     judged when it fails, then the schema and the floor, so the Terraform installed is the version the gate sealed.
-    The full check, ``verify``, runs after the preflight all the same (the deploy mode's order, D-117).
+    The full check, ``verify``, runs after the preflight all the same (the deploy mode's order, D-118).
 
     Args:
         manifest: The manifest the gate uploaded

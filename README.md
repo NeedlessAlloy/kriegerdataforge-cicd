@@ -167,7 +167,7 @@ The rotation + kit workflows are migrating off the long lived `CICD_PAT` to a **
 short lived, scoped installation tokens per run (auto revoked at job end). Phase 1 is wired behind the
 `USE_GITHUB_APP` flag with a `CICD_PAT` fallback, see
 [docs/design/github-app-migration.md](docs/design/github-app-migration.md) and the owner's runbook
-`kriegerdataforge-context/ops/MANUAL_SETUP.md` Phase 6.7 to switch it on.
+`kriegerdataforge-context-old/ops/MANUAL_SETUP.md` Phase 6.7 to switch it on.
 
 > **Scope.** This engine is **CI plane only**. App plane secrets owned by Terraform (DB URLs, the RS256
 > keypair, `KDF_SERVICE_KEY`, `STRIPE_*`, OIDC client secrets, `CRON_SECRET`) are rotated via the
@@ -175,11 +175,11 @@ short lived, scoped installation tokens per run (auto revoked at job end). Phase
 
 **Full step by step instructions** (repo secrets, environment secrets, the issue form, the `gh` CLI,
 adding a secret to the registry, verification & troubleshooting) are the owner's runbook,
-`kriegerdataforge-context/ops/SECRET_ROTATION.md`.
+`kriegerdataforge-context-old/ops/SECRET_ROTATION.md`.
 
 > **The owner's runbooks live in the private context repo.** `MANUAL_SETUP.md`, `SECRET_ROTATION.md`,
-> `PROJECTS_BOARDS.md` and `REPORTS_TRIAGE_OPS.md` moved from `docs/guides/` to `kriegerdataforge-context/ops/` on
-> 2026-10-05 (D-050), with the rest of the ecosystem's context. A name such as `SECRET_ROTATION.md §8.3a` in this
+> `PROJECTS_BOARDS.md` and `REPORTS_TRIAGE_OPS.md` moved from `docs/guides/` to `kriegerdataforge-context-old/ops/`
+> on 2026-10-05 (D-050), with the rest of the ecosystem's context. A name such as `SECRET_ROTATION.md §8.3a` in this
 > repo's scripts, registries and workflows means that page.
 
 ---
@@ -217,5 +217,5 @@ This runs actionlint against all workflow files in `.github/workflows/`. Fix any
 ## Further Reading
 
 - [docs/reference/WORKFLOWS.md](docs/reference/WORKFLOWS.md). Complete workflow reference, inputs, outputs, and secrets for each reusable workflow
-- The owner's runbooks for first time setup and secret rotation, `kriegerdataforge-context/ops/MANUAL_SETUP.md` and `SECRET_ROTATION.md` (private)
+- The owner's runbooks for first time setup and secret rotation, `kriegerdataforge-context-old/ops/MANUAL_SETUP.md` and `SECRET_ROTATION.md` (private)
 - [docs/design/github-app-migration.md](docs/design/github-app-migration.md). Move to a GitHub App (ephemeral tokens) to retire the long lived PATs (**Phase 1 implemented**, behind the `USE_GITHUB_APP` flag)

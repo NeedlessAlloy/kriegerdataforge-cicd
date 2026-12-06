@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import tarfile
 from pathlib import Path
 
@@ -21,10 +22,14 @@ import pytest
 from kdf_backup import archive
 
 
-KEY_HEX: str = "11" * 32
-KEY:     bytes = bytes.fromhex(KEY_HEX)
-DUMP:    bytes = b"PGDMP fake custom archive bytes"
-ID:      str = "3f2b8c1e-7d4a-4b9e-9c1f-2a6d8e0b5c47"
+KEY_HEX:  str = "11" * 32
+KEY:      bytes = bytes.fromhex(KEY_HEX)
+KEY2_HEX: str = "22" * 32
+KEY2:     bytes = bytes.fromhex(KEY2_HEX)
+KEY3_HEX: str = "33" * 32
+KEY3:     bytes = bytes.fromhex(KEY3_HEX)
+DUMP:     bytes = b"PGDMP fake custom archive bytes"
+ID:       str = "3f2b8c1e-7d4a-4b9e-9c1f-2a6d8e0b5c47"
 
 
 def tool_folder(tmp_path: Path, **changes: object) -> Path:
@@ -246,12 +251,94 @@ def test_metadata_out_of_its_shape_is_neither_signed_nor_checked(changes: dict[s
     assert not archive.verify(metadata, "ab" * 32, KEY)
 
 
-def test_a_key_is_read_from_its_64_hexadecimal_digits_alone() -> None:
-    assert archive.read_key(KEY_HEX + "\n") == KEY
-    for text in ("", "11" * 31, "zz" * 32, "11" * 33):
-        with pytest.raises(archive.ArchiveError) as refused:
-            archive.read_key(text)
-        assert text not in str(refused.value) or not text
+def no_key_in(message: str) -> bool:
+    """
+    Whether a message holds no run of hexadecimal digits long enough to be a key or a part of one worth keeping.
+
+    Args:
+        message: the message
+
+    Returns:
+        bool: whether it holds none
+    """
+    return re.search(r"[0-9a-fA-F]{16,}", message) is None
+
+
+def test_a_single_key_reads_as_before_whatever_space_surrounds_it() -> None:
+    for text in (KEY_HEX, KEY_HEX + "\n", KEY_HEX + "\r\n", "\n" + KEY_HEX + "\n\n", "  " + KEY2_HEX.upper() + " "):
+        assert archive.read_keys(text) in ((KEY,), (KEY2,))
+    assert archive.read_keys(KEY_HEX + "\n") == (KEY,)
+
+
+@pytest.mark.parametrize("text", ["", "   \n", "11" * 31, "zz" * 32, "11" * 33, None, 7])
+def test_a_single_value_out_of_its_shape_is_refused_without_its_text(text: object) -> None:
+    with pytest.raises(archive.ArchiveError) as refused:
+        archive.read_keys(text)  # type: ignore[arg-type]
+    assert no_key_in(str(refused.value))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{KEY2_HEX}\n{KEY_HEX}",
+        f"{KEY2_HEX}\n{KEY_HEX}\n",
+        f"{KEY2_HEX}\r\n{KEY_HEX}\r\n",
+        f"{KEY2_HEX}\r\n{KEY_HEX}",
+    ],
+)
+def test_a_list_reads_its_keys_in_their_order(text: str) -> None:
+    assert archive.read_keys(text) == (KEY2, KEY)
+
+
+def test_a_list_holds_three_keys_at_most() -> None:
+    three = "\n".join((KEY3_HEX, KEY2_HEX, KEY_HEX))
+
+    assert archive.read_keys(three) == (KEY3, KEY2, KEY)
+    with pytest.raises(archive.ArchiveError, match = "at most 3") as refused:
+        archive.read_keys("\n".join((KEY3_HEX, KEY2_HEX, KEY_HEX, "44" * 32)))
+    assert no_key_in(str(refused.value))
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        (f"{KEY2_HEX}\n\n{KEY_HEX}", "line 2"),
+        (f"{KEY2_HEX}\n{KEY_HEX}\n\n", "line 3"),
+        (f"\n{KEY2_HEX}\n{KEY_HEX}", "line 1"),
+        (f" {KEY2_HEX}\n{KEY_HEX}", "line 1"),
+        (f"{KEY2_HEX}\n{KEY_HEX} ", "line 2"),
+        (f"{KEY2_HEX}\nzz{KEY_HEX[2:]}", "line 2"),
+        (f"{KEY2_HEX}\n{KEY_HEX[:-2]}", "line 2"),
+        (f"{KEY3_HEX}\n{KEY2_HEX}\n{KEY_HEX}\nnot a key", "line 4"),
+    ],
+)
+def test_a_list_line_out_of_its_shape_is_refused_by_its_number_alone(text: str, line: str) -> None:
+    with pytest.raises(archive.ArchiveError) as refused:
+        archive.read_keys(text)
+
+    assert line in str(refused.value)
+    assert no_key_in(str(refused.value))
+
+
+def test_a_list_naming_one_key_twice_in_another_case_is_refused() -> None:
+    with pytest.raises(archive.ArchiveError, match = "twice") as refused:
+        archive.read_keys(f"{'ab' * 32}\n{'AB' * 32}")
+    assert no_key_in(str(refused.value))
+
+
+def test_a_keys_fingerprint_is_the_sha256_of_its_32_bytes_cut_to_16_digits() -> None:
+    assert archive.fingerprint(KEY) == hashlib.sha256(KEY).hexdigest()[:16]
+    assert archive.fingerprint(KEY) != archive.fingerprint(KEY2)
+    assert archive.fingerprint(KEY) not in KEY_HEX and re.fullmatch(r"[0-9a-f]{16}", archive.fingerprint(KEY))
+
+
+def test_the_verifying_key_is_named_by_its_place_in_the_list() -> None:
+    signature = archive.sign(signed_metadata(), KEY)
+
+    assert archive.verifying_key(signed_metadata(), signature, (KEY,)) == 0
+    assert archive.verifying_key(signed_metadata(), signature, (KEY2, KEY)) == 1
+    assert archive.verifying_key(signed_metadata(), signature, (KEY2, KEY3)) is None
+    assert archive.verifying_key(signed_metadata(server_version = "17.11"), signature, (KEY2, KEY)) is None
 
 # ======================================================================================================================
 # The open, for a restore
