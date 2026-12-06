@@ -6360,6 +6360,26 @@ runs two contracts.
    checker and in the steps' state checks alike. An intent's fact that asks no change is refused. The binary applied
    is held to the digest the checker read, in place of a seal, since the plan and its apply share one job and no
    rerun is admitted, so the rotate mode keeps no plan artifact and writes no claim.
+16. **A transition landed with its answer lost.** A phase's apply alone admits a drift at an address its phase
+   changes when it is that phase's own update or delete reached the provider with its answer lost, the stored object
+   at exactly its fact before, the refreshed one at exactly its fact after or gone where the fact after is absent,
+   every attribute the facts do not name unchanged and nothing planned there, the address then judged after and the
+   apply writing the refreshed object, by Round Table 131 and the owner's "Admit in the apply (Recommended)" of
+   2026-12-06, which reopens the refusal of all drift for that case alone. Every other drift is refused, and every
+   drift in a checkpoint, a confirmation and a recorded decision. A secret's version is never refreshed, so a lost
+   secret update leaves the version before and is written again with the same bytes, as built. A create the state
+   lacks is planned again, the provider refuses the second create on its conflict, and the run's summary names the
+   address and the public attributes its fact after names, the owner deleting that one object before the next run
+   creates it, by the owner's "Refuse, you delete it (Recommended)" of 2026-12-06. A probe of Terraform 1.17.1 shows
+   the drift in the plan's JSON though its human output leaves it out, and an apply of a saved plan with drift and no
+   change writing the refreshed state.
+17. **What a step proves, and a confirmation run again.** A checkpoint, a confirmation and a recorded decision whose
+   snapshot moves the anchor's root output must plan that move, and a step returns its head and a proof time only
+   once the state after its apply holds exactly the output its snapshot named. A confirmation named on the intent
+   the state's head already applied, every address after, plans no change and returns a fresh proof time, so a
+   confirmation whose time or anchor entry was lost is proved again by a later and so safe bound, and it defers to a
+   live gate's reservation as a recorded decision does, by Round Table 131, L5 and L10. A failed rotate step's
+   summary says the next run of the same step finishes it, never an older release, which the rotate mode refuses.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
@@ -6389,14 +6409,22 @@ take its expectation from the code that makes the plan. *Acceptance's seal, arti
 Not taken, by the owner's choice of 2026-12-04, since a seal made and checked in one job binds nothing the digest
 does not, and a plan artifact kept three days widens its reach. *Drift passed after a checkpoint outside the phase's
 addresses.* Not taken, by the owner's choice of 2026-12-04, all drift refused and a check before arming that real
-phase plans and a recent DEV validate show none.
+phase plans and a recent DEV validate show none. *A fifth rotate step, `reconcile`, for an interrupted apply.* Not
+taken, by Round Table 131, since the driver cannot tell a lost apply from one never started, and the apply already
+finishes a partial result, so a step of its own would admit nothing narrower while changing the frozen step list.
+*A landed create imported, its id read by cicd from the provider, taken from the failed apply's error, found by a
+release script, or set by the repair import.* Not taken, by the owner's choice of 2026-12-06, since each adds a
+credential or a coupling for two objects of one phase, the repair import's set version claims bytes no one wrote,
+and nothing signs with the new secret before the phase after, so the owner's deletion is safe. A release script
+finding one exact candidate, the plan writing the verified bytes over it, is kept for the day the case is seen.
 
 **Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
 an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
 releases move to contract 2 first. A scratch recovery now needs the live backend reachable and its head readable,
 the case of a live state lost going to a restore by hand first. The rotation's checker holds every rotate step, and
-the reconciliation of an interrupted apply follows in this pull request. Drift landing between a checkpoint and its
-apply holds pending until the owner sets the outside change back or runs the recovery. The driver opens a
+the reconciliation of an interrupted apply is decisions 16 and 17. Drift landing between a checkpoint and its apply,
+but the phase's own transition, holds pending until the owner sets the outside change back, the incident recovery's
+way to end such a case designed with the driver. The driver opens a
 generation before its mint and derives a phase's facts with the release's resolver once its slot is checked (Round
 Table 129, L10). A rotation stops whenever a release lands between its verify and its call, and the next run
 resolves afresh.

@@ -209,6 +209,36 @@ class TestThePhase:
         assert "accepts B" not in str(caught.value)
 
 
+    def test_a_confirmation_runs_again_on_the_intent_it_applied_with_the_output_unchanged(self):
+        # its write landed and its proof time was lost, so a plan of no changes proves it again (Round Table 131, L5)
+        confirmed = _state(side = "after", head = INTENT, applied = INTENT, pending = False)
+        envelope, kind, account = _step("confirm", DIGEST, confirmed, [_attested(BOOT), _attested(INTENT)])
+        snapshot = _snapshot(envelope)
+        assert kind == "intent" and snapshot["resources"] == PHASE_ONE
+        assert snapshot["output"] == {"applied": INTENT, "head": INTENT, "pending": False}
+        assert "confirmed already" in account
+
+
+    def test_a_confirmation_run_again_with_an_address_not_after_goes_to_the_recovery(self):
+        moved = _state(side = "before", head = INTENT, applied = INTENT, pending = False)
+        with pytest.raises(Refused, match = "recovery decides") as caught:
+            _step("confirm", DIGEST, moved, [_attested(BOOT), _attested(INTENT)])
+        assert SECRET in str(caught.value)
+
+
+    def test_a_confirmation_run_again_by_another_release_acts_on_nothing(self):
+        confirmed = _state(side = "after", head = INTENT, applied = INTENT, pending = False)
+        with pytest.raises(Refused):
+            _step("confirm", DIGEST, confirmed, [_attested(BOOT), _attested(INTENT)], release = "1.1.0")
+
+
+    def test_an_intent_another_entry_followed_is_not_confirmed_again(self):
+        later = _completion(INTENT)
+        moved = _state(side = "after", head = later, applied = later, pending = False)
+        with pytest.raises(Refused, match = "its checkpoint comes first"):
+            _step("confirm", DIGEST, moved, [_attested(BOOT), _attested(INTENT), _attested(later)])
+
+
     def test_a_pending_intent_naming_another_applied_entry_goes_to_the_recovery(self):
         odd = _state(side = "after", head = INTENT, applied = _completion(BOOT), pending = True)
         with pytest.raises(Refused, match = "recovery decides"):

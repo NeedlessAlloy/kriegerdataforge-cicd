@@ -1,6 +1,6 @@
 """
 The rotate mode's contract with its caller, terraform-run.yml held to scripts/tests/fixtures/terraform_run/
-rotate_contract.json (the terraform rotation's design 5.3, D-117 decisions 10 to 15, step 3d-3).
+rotate_contract.json (the terraform rotation's design 5.3, D-117 decisions 10 to 17, step 3d-3).
 
 The fixture freezes what the caller, cicd's terraform-rotate.yml, passes and reads back, the grants it gives, the
 attempt that may run, the group and the one deployment the mode writes, before the caller builds. A change here moves
@@ -58,6 +58,22 @@ class TestTheCall:
     def test_the_step_and_its_entry_are_the_ones_frozen(self):
         assert list(tr.ROTATE_STEPS) == CONTRACT["inputs"]["rotate_step"]
         assert tr.SHA256.fullmatch("a" * 64) and not tr.SHA256.fullmatch("A" * 64)
+
+
+    def test_a_confirmation_runs_again_and_every_proof_waits_on_the_output_written(self, flow):
+        # step 4's driver may call confirm again on an intent whose proof time was lost (Round Table 131, L5 and L10)
+        assert "confirm_again" in CONTRACT and "failed_apply" in CONTRACT
+        steps   = _steps(flow, "run")
+        held    = steps[_index(steps, "Hold the run to the live reservations, before any plan")]
+        context = {"inputs.mode": "rotate", "inputs.rotate_step": "confirm", "inputs.certify_digest": ""}
+        for again, reads in (("true", True), ("false", False)):
+            asked = {**context, "steps.anchor.outputs.rotate_again": again}
+            assert truthy(evaluate(str(held["if"]), asked)) is reads
+        lines = _shell_lines(steps[_index(steps, "Return what the rotate step proved")]["run"])
+        proved, head = (
+            next(i for i, line in enumerate(lines) if word in line) for word in ("rotate-proved", "head-digest")
+        )
+        assert proved < head
 
 
     def test_the_outputs_are_the_ones_frozen_and_each_reads_the_run_jobs(self, flow):

@@ -219,6 +219,45 @@ def phase_plan(phase: int, done: tuple[str, ...] = ()) -> dict:
     return {"format_version": "1.2", "resource_changes": changes, "output_changes": {}}
 
 
+def drift(address: str, actions: list[str], before: dict | None, after: dict | None) -> dict:
+    """
+    One drift entry as `terraform show -json` writes it, its before the stored object and its after the refreshed one,
+    null where the object is gone, the shape the owner's probe of Round Table 131's L14 showed.
+    """
+    return {
+        "address": address,
+        "mode": "managed",
+        "type": KIND,
+        "name": "variable",
+        "index": INDEXES[address],
+        "provider_name": PROVIDER,
+        "change": {
+            "actions": actions,
+            "before": copy.deepcopy(before),
+            "after": copy.deepcopy(after),
+            "after_unknown": {},
+        },
+    }
+
+
+def landed_plan(phase: int, landed: tuple[str, ...], done: tuple[str, ...] = ()) -> dict:
+    """
+    The plan of a phase's apply after the transitions at the landed addresses reached the provider and lost their
+    answers, the state still before there, each a drift entry beside a no op over the refreshed object, or no change
+    at all where the object is gone, every other address as the phase's plan has it (Round Table 131, L11).
+    """
+    before, after = PHASES[phase]
+    plan    = phase_plan(phase, done)
+    changes = [item for item in plan["resource_changes"] if item["address"] not in landed]
+    drifts  = []
+    for address in sorted(landed):
+        wanted = after.get(address)
+        drifts.append(drift(address, ["delete"] if wanted is None else ["update"], before[address], wanted))
+        if wanted is not None:
+            changes.append(change(address, ["no-op"], wanted, wanted))
+    return {**plan, "resource_changes": changes, "resource_drift": drifts}
+
+
 def partly(phase: int, done: tuple[str, ...]) -> dict:
     """
     A phase's objects with the addresses done already after and the rest before.

@@ -3,10 +3,11 @@ Unit tests for the rotation's checker in scripts/terraform_run.py (the terraform
 129, step 3d-3b).
 
 A rotate step's plan held to exactly what its step makes. In every step no drift, import, moved address, deposed
-object or replace. A checkpoint, a confirmation and a recorded decision change no resource, the anchor's root output
-moving to their snapshot's alone. A phase's apply changes no output, and at each address the pending intent's phase
-changes makes exactly the transition not yet applied. Every value is synthetic, a session rotation's four phases
-from tests/rotation_phases.py.
+object or replace, but in a phase's apply its own transition landed with its answer lost (Round Table 131). A
+checkpoint, a confirmation and a recorded decision change no resource, the anchor's root output moving to their
+snapshot's alone and wherever the stored output is another. A phase's apply changes no output, and at each address
+the pending intent's phase changes makes exactly the transition not yet applied. Every value is synthetic, a session
+rotation's four phases from tests/rotation_phases.py.
 """
 
 from __future__ import annotations
@@ -23,12 +24,16 @@ from tests.rotation_phases import (
     AFTER_ONE,
     CURRENT,
     FACTS,
+    KIND,
     OUTSIDE,
     PHASES,
+    PROVIDER,
     SCHEDULE,
     SCHEMA,
     UNTIL,
     change,
+    drift,
+    landed_plan,
     partly,
     phase_intent,
     phase_plan,
@@ -42,6 +47,17 @@ DONE_CASES = [
     for phase in sorted(FACTS)
     for size in range(1, len(FACTS[phase]) + 1)
     for done in itertools.combinations(sorted(FACTS[phase]), size)
+]
+
+# each phase's update or delete landed with its answer lost, alone, together, and beside a transition already done
+LANDED_CASES = [
+    (2, (SCHEDULE,), ()),
+    (3, (SCHEDULE,), ()),
+    (3, (SCHEDULE,), (CURRENT,)),
+    (4, (ACCEPTED,), ()),
+    (4, (SCHEDULE,), ()),
+    (4, (ACCEPTED, SCHEDULE), ()),
+    (4, (SCHEDULE,), (ACCEPTED,)),
 ]
 
 
@@ -271,6 +287,95 @@ class TestTheSchema:
         assert tr.facts_findings(state, facts, "after") == [said]
 
 # ======================================================================================================================
+# A transition landed with its answer lost
+# ======================================================================================================================
+
+class TestALandedTransition:
+    """
+    A phase's apply admits a drift at an address its phase changes only as that phase's own update or delete landed
+    with its answer lost, the stored object at its fact before, the refreshed one at its fact after or gone, nothing
+    else on it changed and nothing planned there (Round Table 131, L9 and L11, the owner's "Admit in the apply
+    (Recommended)" of 2026-12-06). Every other drift is refused, and every drift in another step.
+    """
+    @staticmethod
+    def _landed(plan: dict, address: str, **changed) -> dict:
+        entry = next(item for item in plan["resource_drift"] if item["address"] == address)
+        entry["change"]["after"] = {**entry["change"]["after"], **changed}
+        return plan
+
+
+    @pytest.mark.parametrize("phase, landed, done", LANDED_CASES)
+    def test_a_landed_update_or_delete_is_admitted_beside_the_rest_of_the_phase(self, phase, landed, done):
+        assert _apply(phase, landed_plan(phase, landed, done), partly(phase, done)) == []
+
+
+    def test_a_secrets_lost_update_leaves_its_version_before_and_is_written_again(self):
+        # a write only version is never refreshed, so the plan updates it again with the verified bytes, as built
+        assert _apply(3, phase_plan(3)) == []
+
+
+    def test_a_drift_to_a_third_value_is_refused(self):
+        plan = self._landed(landed_plan(2, (SCHEDULE,)), SCHEDULE, text = UNTIL)
+        _one(_apply(2, plan), f"{SCHEDULE} holds text other than the intent's fact after")
+
+
+    def test_a_drift_moving_an_attribute_the_facts_do_not_name_is_refused(self):
+        plan = self._landed(landed_plan(2, (SCHEDULE,)), SCHEDULE, comment = "moved")
+        _one(_apply(2, plan), "drifted comment, which the intent's facts do not name")
+
+
+    def test_a_drift_from_a_stored_object_not_at_its_fact_before_is_refused(self):
+        objects = copy.deepcopy(PHASES[2][0])
+        objects[SCHEDULE]["text"] = UNTIL
+        _one(_apply(2, landed_plan(2, (SCHEDULE,)), objects), "no transition of its phase landed")
+
+
+    def test_a_delete_where_the_fact_after_holds_it_present_is_refused(self):
+        plan = landed_plan(2, (SCHEDULE,))
+        plan["resource_drift"][0]["change"].update({"actions": ["delete"], "after": None})
+        plan["resource_changes"] = [item for item in plan["resource_changes"] if item["address"] != SCHEDULE]
+        _one(_apply(2, plan), "its transition is an update")
+
+
+    def test_an_update_where_the_fact_after_holds_it_absent_is_refused(self):
+        plan = landed_plan(4, (SCHEDULE,))
+        held = PHASES[4][0][SCHEDULE]
+        plan["resource_drift"][0]["change"].update({"actions": ["update"], "after": {**held, "comment": "kept"}})
+        _one(_apply(4, plan), "its transition is a delete")
+
+
+    def test_a_landed_drift_with_its_transition_still_planned_is_refused(self):
+        plan = landed_plan(2, (SCHEDULE,))
+        plan["resource_changes"] = phase_plan(2)["resource_changes"]
+        _one(_apply(2, plan), "holds the intent's fact after already and plans")
+
+
+    def test_a_second_drift_at_one_address_is_refused(self):
+        plan = landed_plan(2, (SCHEDULE,))
+        plan["resource_drift"].append(copy.deepcopy(plan["resource_drift"][0]))
+        _one(_apply(2, plan), "which no rotate step writes")
+
+
+    def test_a_drift_at_a_create_address_is_refused(self):
+        plan = phase_plan(1)
+        plan["resource_drift"] = [drift(ACCEPTED, ["update"], None, AFTER_ONE[ACCEPTED])]
+        _one(_apply(1, plan), "no transition of its phase landed")
+
+
+    @pytest.mark.parametrize("step", ["checkpoint", "confirm", "record"])
+    def test_a_landed_transition_is_refused_in_every_other_step(self, step):
+        intent = phase_intent(2)
+        output = {"applied": BOOT, "head": intent, "pending": True}
+        plan   = {
+            "resource_changes": [change(address, ["no-op"], held, held) for address, held in PHASES[2][1].items()],
+            "resource_drift": landed_plan(2, (SCHEDULE,))["resource_drift"],
+            "output_changes": {},
+        }
+        state  = phase_state(PHASES[2][0], intent)
+        found  = tr.rotation_plan_findings(plan, step, state, output, SCHEMA)
+        _one(found, f"{SCHEDULE} drifted from the stored state")
+
+# ======================================================================================================================
 # The other steps
 # ======================================================================================================================
 
@@ -301,9 +406,23 @@ class TestTheOtherSteps:
 
 
     @pytest.mark.parametrize("step", ["checkpoint", "confirm", "record"])
-    @pytest.mark.parametrize("moved", [True, False])
-    def test_the_anchor_output_moving_to_the_snapshots_passes(self, step, moved):
-        assert self._check(step, self._quiet(moved)) == []
+    def test_the_anchor_output_moving_to_the_snapshots_passes(self, step):
+        assert self._check(step, self._quiet()) == []
+
+
+    @pytest.mark.parametrize("step", ["checkpoint", "confirm", "record"])
+    def test_an_output_the_snapshot_moves_left_unmoved_is_refused(self, step):
+        # no step is returned as done with its output unwritten (Round Table 131, L5)
+        _one(self._check(step, self._quiet(moved = False)), "plans no move")
+
+
+    @pytest.mark.parametrize("step", ["checkpoint", "confirm"])
+    def test_an_output_already_the_snapshots_needs_no_move(self, step):
+        # a resumed checkpoint, or a confirmation run again on the intent it applied
+        intent = phase_intent(1)
+        output = {"applied": BOOT, "head": intent, "pending": True}
+        state  = phase_state(PHASES[1][0], intent)
+        assert tr.rotation_plan_findings(self._quiet(moved = False), step, state, output, SCHEMA) == []
 
 
     @pytest.mark.parametrize("step", ["checkpoint", "confirm", "record"])
@@ -326,7 +445,7 @@ class TestTheOtherSteps:
         ("release", f"v{RELEASE}"),
     ], ids = ["another-head", "the-marker"])
     def test_any_other_output_change_is_refused(self, name, after):
-        plan = self._quiet(moved = False)
+        plan = self._quiet()
         plan["output_changes"][name] = {"actions": ["update"], "after": after}
         _one(self._check("checkpoint", plan), f"output {name} plans")
 
@@ -378,3 +497,102 @@ class TestTheCommand:
         (tmp_path / "plan.json").write_text('{"errored": false, "errored": true}', encoding = "utf-8")
         assert tr.main(argv) == 2
         assert "REFUSED: the plan" in capsys.readouterr().out
+
+# ======================================================================================================================
+# What the step proved, and what a failed apply leaves to do
+# ======================================================================================================================
+
+def _written(tmp_path, name: str, value: object) -> str:
+    path = tmp_path / f"{name}.json"
+    path.write_text(json.dumps(value), encoding = "utf-8")
+    return str(path)
+
+
+class TestTheProvedOutput:
+    """
+    rotate-proved holds the state after a rotate step's apply to exactly the output its snapshot named, before the
+    step returns its head or a proof time (Round Table 131, L5).
+    """
+    @staticmethod
+    def _argv(tmp_path, stored: dict, output: dict | None) -> list[str]:
+        intent = phase_intent(1)
+        state  = phase_state(PHASES[1][1], intent)
+        state["outputs"][tr.ANCHOR_OUTPUT]["value"] = stored
+        argv = ["rotate-proved", "--state", _written(tmp_path, "after", state), "--snapshot"]
+        if output is None:
+            return [*argv, str(tmp_path / "none.json")]
+        return [*argv, _written(tmp_path, "snapshot", {"output": output})]
+
+
+    def test_the_confirmed_output_passes(self, tmp_path, capsys):
+        intent = phase_intent(1)
+        output = {"applied": intent, "head": intent, "pending": False}
+        assert tr.main(self._argv(tmp_path, output, output)) == 0
+        assert "PASSED" in capsys.readouterr().out
+
+
+    def test_an_output_the_apply_did_not_write_fails(self, tmp_path, capsys):
+        intent = phase_intent(1)
+        stored = {"applied": BOOT, "head": intent, "pending": True}
+        assert tr.main(self._argv(tmp_path, stored, {**stored, "applied": intent, "pending": False})) == 1
+        assert "not the output the step's snapshot named" in capsys.readouterr().out
+
+
+    def test_no_snapshot_proves_nothing(self, tmp_path, capsys):
+        intent = phase_intent(1)
+        assert tr.main(self._argv(tmp_path, {"applied": BOOT, "head": intent, "pending": True}, None)) == 1
+        assert "proves nothing" in capsys.readouterr().out
+
+
+class TestTheRotateSummary:
+    """
+    rotate-summary says the next rotate run finishes a failed step, never an older release, and for a phase's apply
+    names each create the state lacks with the public attributes its fact after names, never a sensitive or write
+    only value (Round Table 131, L15).
+    """
+    @staticmethod
+    def _lines(tmp_path, capsys, objects: dict, step: str = "apply", schema: dict | None = SCHEMA) -> str:
+        state = phase_state(objects, phase_intent(1))
+        argv  = ["rotate-summary", "--state", _written(tmp_path, "after", state), "--step", step]
+        if schema is not None:
+            argv += ["--schema", _written(tmp_path, "schema", schema)]
+        assert tr.main(argv) == 0
+        return capsys.readouterr().out
+
+
+    def test_each_create_the_state_lacks_is_named_with_its_public_attributes(self, tmp_path, capsys):
+        out = self._lines(tmp_path, capsys, PHASES[1][0])
+        assert "never an older release" in out and f"`{ACCEPTED}` is created by this phase" in out
+        assert f"`{SCHEDULE}` is created by this phase" in out
+        assert '  - key "EXAMPLE_SESSION_SECRET_ACCEPTED"' in out and '  - target ["preview", "production"]' in out
+        assert "value_wo_version" not in out and "  - sensitive" not in out
+
+
+    def test_a_create_the_state_holds_is_not_named(self, tmp_path, capsys):
+        out = self._lines(tmp_path, capsys, partly(1, (ACCEPTED,)))
+        assert f"`{ACCEPTED}`" not in out and f"`{SCHEDULE}`" in out
+
+
+    def test_with_no_schema_the_addresses_are_named_alone(self, tmp_path, capsys):
+        out = self._lines(tmp_path, capsys, PHASES[1][0], schema = None)
+        assert f"`{ACCEPTED}`" in out and "  - " not in out
+
+
+    @pytest.mark.parametrize("address", [
+        'example_project.variable["A.B"]',
+        'module.app["hub"].example_project.variable["A"]',
+        'module.app[0].module.inner.example_project.variable[2]',
+    ])
+    def test_the_type_is_read_past_every_index_a_modules_among_them(self, address):
+        assert tr._plan_resource_specs(SCHEMA, address) == SCHEMA["provider_schemas"][PROVIDER]["resource_schemas"][
+            KIND
+        ]["block"]["attributes"]
+
+
+    def test_a_type_no_provider_holds_names_no_attribute(self):
+        assert tr._plan_resource_specs(SCHEMA, 'other_kind.variable["A"]') == {}
+
+
+    def test_another_step_names_no_address(self, tmp_path, capsys):
+        out = self._lines(tmp_path, capsys, PHASES[1][0], step = "confirm")
+        assert "The rotate step confirm failed" in out and "is created by this phase" not in out

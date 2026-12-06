@@ -1169,15 +1169,17 @@ jobs:
       # creation, nothing in a record trusted for it. Every writer defers to a live rotation's, before any plan, the
       # safety resting on the head check all the same (the design's 5.9, Round Table 125, the owner's choice of
       # 2026-12-04)
-      # A rotate step that starts a write while nothing of its own is pending, a checkpoint or a recorded decision,
-      # also defers to a live gate's, and once its intent is pending it defers to none, since every other writer then
-      # defers to that intent and waiting would hold both (step 3d-3)
+      # A rotate step that starts a write while nothing of its own is pending, a checkpoint, a recorded decision or a
+      # confirmation run again on an intent already applied (Round Table 131, L10), also defers to a live gate's, and
+      # once its intent is pending it defers to none, since every other writer then defers to that intent and waiting
+      # would hold both (step 3d-3)
       - name: Hold the run to the live reservations, before any plan
         if: >-
           inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'deploy'
           || inputs.mode == 'acceptance' || inputs.mode == 'repair'
           || (inputs.mode == 'validate' && inputs.certify_digest != '')
-          || (inputs.mode == 'rotate' && (inputs.rotate_step == 'checkpoint' || inputs.rotate_step == 'record'))
+          || (inputs.mode == 'rotate' && (inputs.rotate_step == 'checkpoint' || inputs.rotate_step == 'record'
+          || steps.anchor.outputs.rotate_again == 'true'))
         env:
           GH_TOKEN: ${{ github.token }}
           RESERVED_JQ: >-
@@ -1902,7 +1904,8 @@ jobs:
 
       # what the rotate step proved once its state passed its proof, the entry the state now records as its head, and
       # for a confirmation the time completion was proved, which terraform-rotate.yml anchors before any redeploy is
-      # dispatched, a later bound than the apply's own and so a safe one (the design's 5.6)
+      # dispatched, a later bound than the apply's own and so a safe one (the design's 5.6), returned only once the
+      # state holds exactly the output the step's snapshot named (Round Table 131, L5)
       - name: Return what the rotate step proved
         id: proved
         if: inputs.mode == 'rotate' && steps.proof.outcome == 'success' && steps.apply.outcome == 'success'
@@ -1910,6 +1913,7 @@ jobs:
           STEP: ${{ inputs.rotate_step }}
         run: |
           set -euo pipefail
+          python3 "$HELPER" rotate-proved --state "$RUNNER_TEMP/after.json" --snapshot "$RUNNER_TEMP/tf-snapshot.json"
           head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/after.json" --entry)"
           echo "head=$head" >> "$GITHUB_OUTPUT"
           if [ "$STEP" = confirm ]; then
@@ -1924,6 +1928,7 @@ jobs:
           PUSH: ${{ steps.push.outcome }}
           IMPORT: ${{ steps.import.outcome }}
           PROOF: ${{ steps.proof.outcome }}
+          STEP: ${{ inputs.rotate_step }}
         run: |
           {
             echo "### Terraform $MODE ($TARGET), release v$RELEASE"
@@ -1935,7 +1940,12 @@ jobs:
               echo "it, contain DEV's reader first, clean the state by a repair once the cause is fixed, and delete the"
               echo "history rows holding it (design 5.6 step 6). A state that cannot be read is UNCERTAIN, never clean."
             fi
-            if [ "${APPLY:-skipped}" = failure ]; then
+            if [ "${APPLY:-skipped}" = failure ] && [ "$MODE" = rotate ]; then
+              # the rotate mode refuses an older release, so its summary says the next rotate run finishes the step
+              # and names each create the state lacks (Round Table 131, L15)
+              python3 "$HELPER" rotate-summary --state "$RUNNER_TEMP/after.json" --step "$STEP" \
+                --schema "$RUNNER_TEMP/schema.json" || echo "The rotate step's summary could not be read."
+            elif [ "${APPLY:-skipped}" = failure ]; then
               echo "**The apply failed.** Nothing is rolled back. The state holds what applied, read it with a"
               echo "refreshed plan, fix forward, or dispatch an older release at or above the floor (design 5.8)."
             fi

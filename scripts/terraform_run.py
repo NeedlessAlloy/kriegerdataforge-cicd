@@ -39,8 +39,13 @@ its floor held by `at-least` here.
               rotate mode's hold variable, the caller's resolver choosing which it holds (D-117).
   marker      The rotate mode's hold of the state's release marker, exactly vX.Y.Z, to the release its caller
               resolved, a moved release deferring the run to the next (Round Table 126).
-  rotate-check The rotation's checker, a rotate step's plan held to its step, every drift refused, a phase's apply
-              making exactly the pending intent's transitions not yet applied and nothing else (Round Table 129).
+  rotate-check The rotation's checker, a rotate step's plan held to its step, every drift refused but a phase's own
+              transition landed, a phase's apply making exactly the pending intent's transitions not yet applied and
+              nothing else (Round Tables 129 and 131).
+  rotate-proved The rotate step's postcondition, the state after its apply holding exactly the output its snapshot
+              named, before the step returns what it proved (Round Table 131, L5).
+  rotate-summary What a rotate step's failed apply leaves to do, each create the state lacks named with the public
+              attributes its fact after names, never a sensitive or write only value (Round Table 131, L15).
 
 Prints names, addresses and digests alone, never a secret. Exit 0 when the check passes, 1 when it finds anything,
 2 on a refusal, an input it will not read.
@@ -2403,9 +2408,10 @@ def rotation_step(
     its own intent checkpointed with every address before plans no change and goes on. A phase's apply carries the
     intent's pointer with the output as the checkpoint wrote it, each address at exactly its fact before or its fact
     after, so a partial result a failed apply proved is finished, and an address at neither is the reconciliation's
-    (Round Table 129, L3). A confirmation, every address after, makes the intent applied and clears pending. A recorded
-    decision makes a completion, a named input's binding or a retirement the head over applied's pointer, never while
-    an intent is pending.
+    (Round Table 129, L3). A confirmation, every address after, makes the intent applied and clears pending, and runs
+    again on the intent it applied with the output unchanged, so a lost proof time is proved again (Round Table 131,
+    L5). A recorded decision makes a completion, a named input's binding or a retirement the head over applied's
+    pointer, never while an intent is pending.
 
     Args:
         step: checkpoint, apply, confirm or record
@@ -2470,6 +2476,19 @@ def rotation_step(
             raise Refused("the state moved since the intent's starting proof, stale, so the driver supersedes it")
         output = {"applied": stored["applied"], "head": intent, "pending": True}
         return envelope(pointer, output), "intent", f"the intent {named} checkpointed over {applied_digest}"
+    if step == "confirm" and not stored["pending"] and head_digest == named and applied_digest == named:
+        # a confirmation whose write landed and whose proof time or proof entry was lost runs again on the intent it
+        # applied, every address after, a plan of no changes giving a later and so safe time, by the design's 5.6 and
+        # the rows L5 and L10 of Round Table 131
+        intent = intent_fields(_checked_entry(stored["head"], environment, "state's applied head"))
+        _intent_pair(intent, release, commit)
+        found = facts_findings(state, intent["facts"], "after", schema)
+        if found:
+            cause = "the applied intent's addresses are not every one after, so the recovery decides"
+            raise Refused(f"{cause}, " + "; ".join(found))
+        return envelope(intent["resources"], stored), "intent", (
+            f"the intent {named} confirmed already, every address after, its completion proved again"
+        )
     if not stored["pending"] or head_digest != named:
         raise Refused(f"the state's head is not the pending intent {named}, so its checkpoint comes first")
     intent = intent_fields(_checked_entry(stored["head"], environment, "state's pending head"))
@@ -2909,14 +2928,15 @@ def _plan_of(data: bytes) -> dict:
     return plan
 
 
-def _plan_shape_findings(plan: dict) -> list[str]:
+def _plan_shape_findings(plan: dict, drifts: list | None = None) -> list[str]:
     """
     What no rotate step's plan may hold, whatever its step, an error, a plan left incomplete or deferred, and any
     drift a refresh found, since an unattended run would write an outside change into the state unread (Round Table
-    129, L2).
+    129, L2), but a phase's own transition landed with its answer lost, which its apply judges (Round Table 131, L9).
 
     Args:
         plan: The plan
+        drifts: The drift entries to refuse, the plan's every one when None
 
     Returns:
         Each finding, names alone
@@ -2926,28 +2946,44 @@ def _plan_shape_findings(plan: dict) -> list[str]:
         found.append("the plan is marked errored")
     if plan.get("complete") is False or plan.get("deferred_changes"):
         found.append("the plan is incomplete, a change deferred")
-    for drift in plan.get("resource_drift") or []:
+    for drift in (plan.get("resource_drift") or []) if drifts is None else drifts:
         actions = (drift.get("change") or {}).get("actions") if isinstance(drift, dict) else None
         address = drift.get("address") if isinstance(drift, dict) else None
         found.append(f"{address} drifted from the stored state, {actions}, which no rotate step writes")
     return found
 
 
-def _rotate_output_findings(plan: dict, step: str, output: dict | None) -> list[str]:
+def _rotate_output_findings(
+    plan: dict,
+    step: str,
+    output: dict | None,
+    stored: dict | None = None,
+) -> list[str]:
     """
     A rotate step's output changes, the anchor's root output moving to exactly the output its snapshot names in a
-    checkpoint, a confirmation or a recorded decision, and no output changing in a phase's apply, the release marker
-    never moving, since the run's release is the marker's (Round Table 126, Round Table 129, L11).
+    checkpoint, a confirmation or a recorded decision, and moving there wherever the stored output is another, so no
+    step is returned as done with its output unwritten, and no output changing in a phase's apply, the release marker
+    never moving, since the run's release is the marker's (Round Table 126, Round Table 129, L11, Round Table 131, L5).
 
     Args:
         plan: The plan
         step: The rotate step
         output: The snapshot envelope's output
+        stored: The anchor's root output the state holds, None where it holds none
 
     Returns:
         Each finding, by output name
     """
     found: list[str] = []
+    moving = (plan.get("output_changes") or {}).get(ANCHOR_OUTPUT)
+    if (
+        step != "apply"
+        and output is not None
+        and stored is not None
+        and not _same_json(stored, output)
+        and (not isinstance(moving, dict) or moving.get("actions") == ["no-op"])
+    ):
+        found.append(f"output {ANCHOR_OUTPUT} plans no move, and the rotate step {step} moves it to its snapshot's")
     for name, change in sorted((plan.get("output_changes") or {}).items()):
         actions = change.get("actions") if isinstance(change, dict) else None
         if actions == ["no-op"]:
@@ -3079,6 +3115,46 @@ def _deleted_findings(address: str, before_fact: dict, body: dict, specs: dict) 
     return found
 
 
+def _landed_findings(address: str, pair: dict, drift: dict, side: str | None, specs: dict) -> list[str]:
+    """
+    A drift at an address the pending intent's phase changes, admitted in a phase's apply only as that phase's own
+    update or delete landed in the provider with its answer lost, the stored object at exactly its fact before, the
+    refreshed one at exactly its fact after or gone where the fact after is absent, and every attribute the facts do
+    not name unchanged. A write only version is never refreshed, so a secret's update never lands this way and is
+    written again by the plan (Round Table 131, L9 and L11, the owner's "Admit in the apply (Recommended)" of
+    2026-12-06, reopening the refusal of all drift of 2026-12-04 for this case alone).
+
+    Args:
+        address: The address
+        pair: The intent's fact before and after there
+        drift: The plan's drift entry at the address
+        side: The side the stored state holds, after, before or None
+        specs: The provider schema's attributes of its type, by name
+
+    Returns:
+        Each finding, names alone, none when the drift is the phase's own transition landed
+    """
+    body    = drift.get("change") if isinstance(drift.get("change"), dict) else {}
+    actions = body.get("actions")
+    before  = body.get("before")
+    after   = body.get("after")
+    if drift.get("deposed") or side != "before" or not isinstance(before, dict):
+        return [f"{address} drifted from the stored state, {actions}, which is no transition of its phase landed"]
+    found = _fact_held_findings(address, pair["before"], before, specs, "before")
+    if pair["after"]["present"] is False:
+        if actions != ["delete"] or after is not None:
+            found.append(f"{address} drifted {actions}, and its transition is a delete")
+        return found
+    if actions != ["update"] or not isinstance(after, dict):
+        return found + [f"{address} drifted {actions}, and its transition is an update"]
+    found.extend(_fact_held_findings(address, pair["after"], after, specs, "after"))
+    named = set(pair["before"]["attributes"]) | set(pair["after"]["attributes"])
+    for name in sorted((set(before) | set(after)) - named):
+        if not _same_value(before.get(name), after.get(name), specs.get(name)):
+            found.append(f"{address} drifted {name}, which the intent's facts do not name")
+    return found
+
+
 def _transition_findings(address: str, pair: dict, side: str | None, change: dict | None, specs: dict) -> list[str]:
     """
     One address a phase changes held to its transition, a no op where the state holds its fact after already, its
@@ -3112,6 +3188,93 @@ def _transition_findings(address: str, pair: dict, side: str | None, change: dic
     return _updated_findings(address, pair, body, specs)
 
 
+def rotate_proved_findings(state: dict, output: dict | None) -> list[str]:
+    """
+    The rotate step's postcondition, the anchor's root output the state holds after the apply exactly the output its
+    snapshot named, read before the step returns what it proved, so no head and no proof time is returned for an
+    output the apply did not write (Round Table 131, L5).
+
+    Args:
+        state: The state pulled after the apply
+        output: The snapshot envelope's output, None when the run handed none
+
+    Returns:
+        The finding, none when the state holds the snapshot's output
+    """
+    if output is None:
+        return ["the run handed no snapshot, so the rotate step proves nothing"]
+    stored = anchor_output(state)
+    if stored is None or not _same_json(stored, output):
+        return [f"the state's {ANCHOR_OUTPUT} after the apply is not the output the step's snapshot named"]
+    return []
+
+
+def rotate_summary_lines(state: dict, step: str, schema: dict | None = None) -> list[str]:
+    """
+    What a rotate step's failed apply leaves to do, for the run's summary, the next rotate run finishing it and never
+    an older release, which the rotate mode refuses, and for a phase's apply each address its intent creates that the
+    state still lacks with the public attributes its fact after names, so a variable the provider took and the state
+    lacks is found and deleted by the owner, that one object, before the next run creates it (Round Table 131, L15,
+    the owner's "Refuse, you delete it (Recommended)" of 2026-12-06).
+
+    Args:
+        state: The state pulled after the failed apply
+        step: The rotate step
+        schema: The provider schema, None to name the addresses alone
+
+    Returns:
+        The summary's lines, markdown, names and public attributes alone, never a sensitive or write only value
+    """
+    head   = (
+        f"**The rotate step {step} failed.** Nothing is rolled back. The next rotate run of the same step reads the "
+        "state again and finishes it, never an older release, which the rotate mode refuses."
+    )
+    lines  = [head]
+    stored = anchor_output(state)
+    if step != "apply" or stored is None or not stored["pending"]:
+        return lines
+    held = _instances_with_resources(state)
+    for address, pair in sorted(intent_fields(stored["head"])["facts"].items()):
+        if pair["before"]["present"] or not pair["after"]["present"] or address in held:
+            continue
+        said = (
+            f"- `{address}` is created by this phase and absent from the state. If the next run fails on the "
+            "provider's conflict, the provider took the create and lost its answer, so delete that one object there, "
+            "and the next rotate run creates it."
+        )
+        lines.append(said)
+        specs = _plan_resource_specs(schema, address)
+        for name, value in sorted(pair["after"]["attributes"].items()):
+            spec = specs.get(name)
+            if not isinstance(spec, dict) or spec.get("sensitive") or spec.get("write_only"):
+                continue
+            if isinstance(value, str) or (isinstance(value, list) and all(isinstance(item, str) for item in value)):
+                lines.append(f"  - {name} {json.dumps(value, ensure_ascii = True)}")
+    return lines
+
+
+def _plan_resource_specs(schema: dict | None, address: str) -> dict:
+    """
+    The provider schema's attributes of the one resource type an address names, when exactly one provider holds that
+    type, none otherwise, so a summary names no attribute it cannot classify.
+
+    Args:
+        schema: The provider schema, or None
+        address: A resource instance's address, its type the step before its name once every index is left out, a
+            module's among them
+
+    Returns:
+        Each attribute's schema by its name
+    """
+    providers = schema.get("provider_schemas") if isinstance(schema, dict) else None
+    if not isinstance(providers, dict):
+        return {}
+    steps = re.sub(r'\["(?:[^"\\]|\\.)*"\]|\[\d+\]', "", address).split(".")
+    kind  = steps[-2] if len(steps) >= 2 else ""
+    found = [source for source, held in providers.items() if kind in ((held or {}).get("resource_schemas") or {})]
+    return _attribute_specs(schema, found[0], kind) if len(found) == 1 else {}
+
+
 def rotation_plan_findings(
     plan: dict,
     step: str,
@@ -3127,7 +3290,8 @@ def rotation_plan_findings(
     and a replace. A checkpoint, a confirmation and a recorded decision change no resource, the anchor's root output
     moving to exactly the output their snapshot names. A phase's apply changes no output, and at each address the
     pending intent's phase changes it makes exactly the transition not yet applied, every other address quiet, the held
-    ones among them.
+    ones among them. A phase's apply alone admits a drift at such an address that is the phase's own transition landed
+    with its answer lost, the address then judged after (Round Table 131, L9).
 
     Args:
         plan: The plan as `terraform show -json` writes it
@@ -3144,13 +3308,29 @@ def rotation_plan_findings(
     """
     if step not in ROTATE_STEPS:
         raise Refused(f"the rotate step {step!r} is none of {', '.join(ROTATE_STEPS)}")
-    found = _plan_shape_findings(plan) + _rotate_output_findings(plan, step, output)
+    stored = anchor_output(state)
     facts: dict = {}
     if step == "apply":
-        stored = anchor_output(state)
         if stored is None or not stored["pending"]:
             raise Refused("the state's head is no pending intent, so no phase is applied")
         facts = intent_fields(stored["head"])["facts"]
+    sides = fact_sides(state, facts, schema)
+    # a drift at an address the phase changes is judged as its transition landed, the first at each address, and
+    # every other drift refused
+    landed: dict[str, list[str]] = {}
+    drifts: list                 = []
+    for drift in plan.get("resource_drift") or []:
+        address = drift.get("address") if isinstance(drift, dict) else None
+        if address in facts and address not in landed:
+            specs = _attribute_specs(schema, drift.get("provider_name"), drift.get("type"))
+            landed[address] = _landed_findings(address, facts[address], drift, sides[address], specs)
+        else:
+            drifts.append(drift)
+    found = _plan_shape_findings(plan, drifts) + _rotate_output_findings(plan, step, output, stored)
+    for address, refused in sorted(landed.items()):
+        found.extend(refused)
+        if not refused:
+            sides[address] = "after"
     changes: dict[str, dict] = {}
     for change in plan.get("resource_changes") or []:
         if not isinstance(change, dict):
@@ -3164,8 +3344,9 @@ def rotation_plan_findings(
             changes[address] = change
         elif actions not in QUIET_ACTIONS:
             found.append(f"{address} plans {actions}, and the rotate step {step} changes no address but its phase's")
-    sides = fact_sides(state, facts, schema)
     for address in sorted(facts):
+        if landed.get(address):
+            continue
         change = changes.get(address)
         specs  = _attribute_specs(schema, (change or {}).get("provider_name"), (change or {}).get("type"))
         found.extend(_transition_findings(address, facts[address], sides[address], change, specs))
@@ -3349,6 +3530,15 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     check_rotate_cmd.add_argument("--step", choices = ROTATE_STEPS, required = True)
     check_rotate_cmd.add_argument("--snapshot", required = True)
     check_rotate_cmd.add_argument("--schema", required = True)
+
+    proved_cmd = sub.add_parser("rotate-proved", help = "hold the state after a rotate step to its snapshot's output")
+    proved_cmd.add_argument("--state", required = True)
+    proved_cmd.add_argument("--snapshot", required = True)
+
+    rotate_summary_cmd = sub.add_parser("rotate-summary", help = "write what a rotate step's failed apply leaves to do")
+    rotate_summary_cmd.add_argument("--state", required = True)
+    rotate_summary_cmd.add_argument("--step", choices = ROTATE_STEPS, required = True)
+    rotate_summary_cmd.add_argument("--schema", default = None)
 
     marker_cmd = sub.add_parser("marker", help = "hold the state's release marker to the release the caller resolved")
     marker_cmd.add_argument("--state", required = True)
@@ -3698,6 +3888,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 print(f"==> {account}")
                 _write_output("hold_kind", kind)
+                # a confirmation run again on an intent already applied writes while nothing is pending, so it
+                # defers to a live gate as a recorded decision does (Round Table 131, L10)
+                again = args.rotate_step == "confirm" and not (anchor_output(state) or {}).get("pending")
+                _write_output("rotate_again", "true" if again else "false")
             if envelope is not None:
                 Path(args.out).write_text(envelope, encoding = "ascii")
                 print(f"==> the snapshot written, {args.out}")
@@ -3711,6 +3905,19 @@ def main(argv: list[str] | None = None) -> int:
                 _read_json(args.schema),
             )
             return _report(found, f"The rotation's checker, the rotate step {args.step}")
+        if args.command == "rotate-proved":
+            found = rotate_proved_findings(
+                _state_of(Path(args.state).read_bytes(), "state"),
+                snapshot_output(args.snapshot),
+            )
+            return _report(found, "The rotate step's output held to its snapshot")
+        if args.command == "rotate-summary":
+            schema = None
+            if args.schema is not None and Path(args.schema).is_file():
+                schema = _read_json(args.schema)
+            for line in rotate_summary_lines(_state_of(Path(args.state).read_bytes(), "state"), args.step, schema):
+                print(line)
+            return 0
         if args.command == "anchor-public":
             return _anchor_public_command(args)
         if args.command == "reservations":

@@ -186,7 +186,7 @@ TEMP    = os.environ.get("RUNNER_TEMP", "")
 HANDOFF = {
     "run-contract", "at-least", "identity", "secrets-file", "enrollment", "anchor", "state-digest", "seal",
     "seal-version", "verify", "anchor-public", "recovery-hold", "head-digest", "reservations", "held-versions",
-    "no-changes", "marker", "rotate-check",
+    "no-changes", "marker", "rotate-check", "rotate-proved", "rotate-summary",
 }
 WATCHED = ("TF_ROTATION_SNAPSHOT", "TF_ROTATION_HELD_VERSIONS", "TF_ROTATION_HOLD_KIND", "MANIFEST_PATH")
 WRITES  = {"tf_inputs.py": ("--var-file", "--hashes", "--search"), "tf_state_rules.py": ("--existing-out",
@@ -248,6 +248,13 @@ if args[:1] == ["apply"]:
     entry["plan_sha256"] = hashlib.sha256(Path(args[-1]).read_bytes()).hexdigest()
 with open(os.environ["FAKE_LOG"], "a", encoding = "utf-8") as handle:
     handle.write(json.dumps(entry) + "\n")
+if args[:1] == ["apply"] and os.environ.get("FAKE_APPLY_FAILS"):
+    # an apply the provider failed partway, the state left as it was
+    sys.exit(1)
+if args[:1] == ["apply"] and reach == "live" and os.environ.get("FAKE_APPLIED"):
+    # the state the apply writes where a test names it, so the pulls after it read the applied state
+    applied = Path(os.environ["FAKE_APPLIED"]).read_text(encoding = "utf-8")
+    Path(os.environ["FAKE_STATE"]).write_text(applied, encoding = "utf-8")
 if args[:2] == ["version", "-json"]:
     print(json.dumps({"terraform_version": Path(os.environ["FAKE_INSTALLED"]).read_text(encoding = "utf-8")}))
 elif args[:2] == ["providers", "schema"]:
@@ -507,11 +514,14 @@ def _run(
     rotate_entry: str = "",
     jwks: dict | None = None,
     plan: dict | None = None,
+    applied: dict | None = None,
+    apply_fails: bool = False,
 ) -> tuple[list[dict], list[dict]]:
     """
     The run job run once, the workflow's own unless a changed one is given, answering each step's outcome and every
     recorded call in order. A recovery runs the live head's job first, as its own runner, its steps named head: and
     its outputs handed on as GitHub hands them, those withhold names dropped, and the run job not run when it fails.
+    The state an apply writes is the one applied names, the stored one unchanged where it names none.
     """
     if BASH is None:
         pytest.skip("no bash to run the job's steps")
@@ -538,6 +548,8 @@ def _run(
         (tmp_path / "moved.json").write_text(json.dumps(moved), encoding = "utf-8")
     if plan is not None:
         (tmp_path / "plan.json").write_text(json.dumps(plan), encoding = "utf-8")
+    if applied is not None:
+        (tmp_path / "applied.json").write_text(json.dumps(applied), encoding = "utf-8")
     listed = "".join(json.dumps(row) + "\n" for row in deployments or [])
     (tmp_path / "deployments.jsonl").write_text(listed, encoding = "utf-8")
     (tmp_path / "runs.json").write_text(json.dumps(runs or {}), encoding = "utf-8")
@@ -561,6 +573,8 @@ def _run(
         "FAKE_RUNS": (tmp_path / "runs.json").as_posix(),
         "FAKE_STATE_MOVED": (tmp_path / "moved.json").as_posix() if moved is not None else "",
         "FAKE_PLAN": (tmp_path / "plan.json").as_posix() if plan is not None else "",
+        "FAKE_APPLIED": (tmp_path / "applied.json").as_posix() if applied is not None else "",
+        "FAKE_APPLY_FAILS": "1" if apply_fails else "",
         "FAKE_ANCHOR": (tmp_path / "anchor.jsonl").as_posix(),
         "FAKE_JWKS": (tmp_path / "jwks.json").as_posix(),
         "FAKE_INSTALLED": (tmp_path / "installed.txt").as_posix(),
@@ -1171,6 +1185,13 @@ def _rotate(
     )
 
 
+def _moving(output: dict) -> dict:
+    # a checkpoint's, a confirmation's or a recorded decision's plan, no resource change and the anchor's root output
+    # moving to the step's snapshot, as Terraform plans it (Round Table 131, L5)
+    change = {"actions": ["update"], "after": output, "after_unknown": False}
+    return {"resource_changes": [], "output_changes": {tr.ANCHOR_OUTPUT: change}}
+
+
 def _preflight(calls: list[dict]) -> dict:
     return next(call for call in _releases(calls) if call["script"] == "tf_inputs.py")
 
@@ -1181,7 +1202,14 @@ def _ran(steps: list[dict], name: str) -> str:
 
 def test_a_checkpoint_hands_the_preflight_its_envelope_and_the_hold_then_applies(tmp_path):
     state = _rotate_state()
-    steps, calls = _rotate(tmp_path, "checkpoint", state, [_attested(BOOT), _attested(ROTATE_INTENT)])
+    steps, calls = _rotate(
+        tmp_path,
+        "checkpoint",
+        state,
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = _moving({"applied": BOOT, "head": ROTATE_INTENT, "pending": True}),
+        applied = CHECKPOINTED,
+    )
     assert _failed(steps) == []
     releases = _releases(calls)
     assert [call["script"].removesuffix(".py") for call in releases] == _expected("rotate", 2)
@@ -1210,6 +1238,8 @@ def test_a_confirmation_makes_the_intent_applied_and_reads_no_reservation(tmp_pa
         [BOOT, ROTATE_INTENT],
         deployments = [_reserved("dev", "gate")],
         runs = RUNNING,
+        plan = _moving({"applied": ROTATE_INTENT, "head": ROTATE_INTENT, "pending": False}),
+        applied = CONFIRMED,
     )
     assert _failed(steps) == []
     snapshot = json.loads(_preflight(calls)["env"]["TF_ROTATION_SNAPSHOT"])
@@ -1223,13 +1253,79 @@ def test_a_confirmation_makes_the_intent_applied_and_reads_no_reservation(tmp_pa
 
 def test_a_recorded_decision_makes_the_completion_the_head_under_the_decisions_hold(tmp_path):
     anchor = [BOOT, ROTATE_INTENT, _attested(DONE)]
-    steps, calls = _rotate(tmp_path, "record", CONFIRMED, anchor, entry = tr.entry_digest(DONE))
+    output = {"applied": ROTATE_INTENT, "head": DONE, "pending": False}
+    steps, calls = _rotate(
+        tmp_path,
+        "record",
+        CONFIRMED,
+        anchor,
+        entry = tr.entry_digest(DONE),
+        plan = _moving(output),
+        applied = _rotate_state(side = "after", head = DONE, applied = ROTATE_INTENT),
+    )
     assert _failed(steps) == []
     preflight = _preflight(calls)
     snapshot  = json.loads(preflight["env"]["TF_ROTATION_SNAPSHOT"])
     assert snapshot["output"] == {"applied": ROTATE_INTENT, "head": DONE, "pending": False}
     assert preflight["env"]["TF_ROTATION_HOLD_KIND"] == "decision"
     assert _terraform(calls, "apply")
+
+
+def test_a_confirmation_whose_apply_left_its_output_unwritten_returns_no_proof_time(tmp_path):
+    # the plan moved the output and the state after the apply does not hold it (Round Table 131, L5)
+    steps, _calls_made = _rotate(
+        tmp_path,
+        "confirm",
+        PENDING,
+        [BOOT, ROTATE_INTENT],
+        plan = _moving({"applied": ROTATE_INTENT, "head": ROTATE_INTENT, "pending": False}),
+    )
+    assert _stopped(steps) == ["Return what the rotate step proved"]
+    proved = next(step for step in steps if step["name"] == "Return what the rotate step proved")
+    assert "not the output the step's snapshot named" in proved["stdout"] and "proved_at" not in proved["stdout"]
+
+
+def test_a_confirmation_run_again_on_its_applied_intent_proves_its_time_again(tmp_path):
+    # its write landed and its proof time was lost, a plan of no changes and a fresh time (Round Table 131, L10)
+    steps, calls = _rotate(tmp_path, "confirm", CONFIRMED, [BOOT, ROTATE_INTENT])
+    assert _failed(steps) == []
+    assert _ran(steps, "Hold the run to the live reservations, before any plan") == "success"
+    snapshot = json.loads(_preflight(calls)["env"]["TF_ROTATION_SNAPSHOT"])
+    assert snapshot["output"] == {"applied": ROTATE_INTENT, "head": ROTATE_INTENT, "pending": False}
+    proved = next(step for step in steps if step["name"] == "Return what the rotate step proved")
+    assert proved["outcome"] == "success" and ROTATE_DIGEST in proved["stdout"]
+
+
+def test_a_confirmation_run_again_defers_to_a_live_gate(tmp_path):
+    # nothing of its own is pending, so it waits on a gate's plan as a recorded decision does
+    steps, calls = _rotate(
+        tmp_path,
+        "confirm",
+        CONFIRMED,
+        [BOOT, ROTATE_INTENT],
+        deployments = [_reserved("dev", "gate")],
+        runs = RUNNING,
+    )
+    assert _stopped(steps) == ["Hold the run to the live reservations, before any plan"]
+    assert not _terraform(calls, "plan") and not _terraform(calls, "apply")
+
+
+def test_a_failed_phase_apply_says_the_next_rotate_run_finishes_it_and_names_the_create_left(tmp_path):
+    # never an older release, which the rotate mode refuses, and the create the state lacks named, as asked by
+    # the row L15 of Round Table 131
+    steps, _calls_made = _rotate(
+        tmp_path,
+        "apply",
+        CHECKPOINTED,
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = PHASE_PLAN,
+        apply_fails = True,
+    )
+    assert _ran(steps, "Terraform apply") == "failure"
+    summary = (tmp_path / "summary.md").read_text(encoding = "utf-8")
+    assert "The rotate step apply failed" in summary and "never an older release" in summary
+    assert f"`{ACCEPTED}` is created by this phase" in summary and f"`{SECRET}`" not in summary
+    assert "dispatch an older release" not in summary
 
 
 def test_a_step_not_due_stops_at_the_anchor_before_any_preflight(tmp_path):
@@ -1342,6 +1438,7 @@ def test_a_head_moved_since_the_rotate_steps_read_stops_it_before_the_apply(tmp_
         _rotate_state(),
         [_attested(BOOT), _attested(ROTATE_INTENT)],
         moved = moved,
+        plan = _moving({"applied": BOOT, "head": ROTATE_INTENT, "pending": True}),
     )
     assert _stopped(steps) == ["Hold the state's head to this run's read, just before the write"]
     assert _terraform(calls, "plan") and not _terraform(calls, "apply")
