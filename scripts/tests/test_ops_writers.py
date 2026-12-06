@@ -54,7 +54,7 @@ CRON       = {
 }
 REPORTS    = ("REPORTS_CRON_SECRET_FITNESS_APP", "REPORTS_CRON_SECRET_TIFFANYS_SPACE")
 CICD       = "NeedlessAlloy/kriegerdataforge-cicd"
-CONTEXT    = "NeedlessAlloy/kriegerdataforge-context"
+CONTEXT    = "NeedlessAlloy/kriegerdataforge-context-old"
 BOOTSTRAP  = ("ops-distribute-app-secrets.yml", "run", "bootstrap-token")
 ARM        = "vars.ARM_OPS_SCHEDULE"
 # a mint whose token writes Actions variables, its workflow, job, step id and the one repository it is held to

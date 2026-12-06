@@ -66,7 +66,7 @@ Promote it to an ecosystem standard in 7 waves (see the hub tracker for the full
   **views** are not reliably API manageable, both modes diff Status against the registry's
   `status_options` and print exactly what to add. Option edits on existing custom fields are also
   manual (editing options via the API risks detaching items' selected values). One time UI
-  recipes live in the owner's `PROJECTS_BOARDS.md` (private, `kriegerdataforge-context/ops/`).
+  recipes live in the owner's `PROJECTS_BOARDS.md` (private, `kriegerdataforge-context-old/ops/`).
 - **Collaborator invites are best effort** (`updateProjectV2Collaborators` support for user owned
   projects varies), failures are warnings with a manual invite pointer, never run failures.
 - **Field schema** (identical on all 6 boards). Status (built in, target options Inbox / Triage /

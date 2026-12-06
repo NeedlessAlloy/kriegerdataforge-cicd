@@ -11,7 +11,7 @@ task shaped, open the one matching what you're doing.
 | [`PROD_GATE.md`](PROD_GATE.md) | The workflow a release must pass before `prod`. Its lanes per stack, running it for a release, and reading a red run |
 
 The owner's runbooks, `MANUAL_SETUP.md`, `SECRET_ROTATION.md`, `PROJECTS_BOARDS.md` and `REPORTS_TRIAGE_OPS.md`,
-moved to the private context repo on 2026-10-05 (D-050), `kriegerdataforge-context/ops/`.
+moved to the private context repo on 2026-10-05 (D-050), `kriegerdataforge-context-old/ops/`.
 
 New guide? Follow [`../agent/DOCUMENTATION_STANDARD.md`](../agent/DOCUMENTATION_STANDARD.md) and
 add it to [`../README.md`](../README.md) (the docs index) in the same PR.

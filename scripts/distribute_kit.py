@@ -90,9 +90,9 @@ VENDORED_VERSION_FILE = KIT_DIR / "docs" / "agent" / "KIT_VERSION"
 # (cicd D-046). It names a path only, since this repo is public. Its presence is judged by the path.
 AGENTS_FILE     = "AGENTS.md"
 ROLE_POINTER    = "docs/agent/AGENT_ROLES.md"
-ECOSYSTEM_PATH  = "../kriegerdataforge-context/AGENTS.md"
+ECOSYSTEM_PATH  = "../kriegerdataforge-context-old/AGENTS.md"
 ECOSYSTEM_LINES = (
-    "**Ecosystem context.** Before anything else, read `../kriegerdataforge-context/AGENTS.md`. That private repo",
+    "**Ecosystem context.** Before anything else, read `../kriegerdataforge-context-old/AGENTS.md`. That private repo",
     "beside this one holds where KDF is headed, the map of its repos and how sessions work. When it is not checked out",
     "there, carry on with this page.",
 )

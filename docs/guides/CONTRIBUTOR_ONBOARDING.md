@@ -70,7 +70,7 @@ keeps `.env.local.example` and `.env.kdf.example` at the root. `.env.kdf` holds 
 the Makefile uses, `GH_PACKAGES_PAT`, to install the private kdf-fmt, and `.env.local` holds nothing
 today. The workflows' credentials live as **GitHub Environment secrets** and are only ever
 referenced as `${{ secrets.NAME }}`. (The runbook for creating and rotating those secrets in GitHub
-is the owner's `MANUAL_SETUP.md` in the private `kriegerdataforge-context/ops/`, owner operated setup,
+is the owner's `MANUAL_SETUP.md` in the private `kriegerdataforge-context-old/ops/`, owner operated setup,
 not something you wire up to develop here.) The E2E suite keeps its own settings in `e2e/.env`, see `e2e/.env.example`.
 
 ---
@@ -228,9 +228,9 @@ and pause for owner approval before any behavior changing edit.
   Standard lane, not a failure.
 - **Workflow inputs / secrets / caller pattern?** → [`docs/WORKFLOWS.md`](../reference/WORKFLOWS.md).
 - **Environments, secrets, PAT/token setup, tenant onboarding, org migration?** → the owner's
-  `kriegerdataforge-context/ops/MANUAL_SETUP.md` (private).
+  `kriegerdataforge-context-old/ops/MANUAL_SETUP.md` (private).
 - **How do I rotate a secret (repository / environment)?** → the owner's
-  `kriegerdataforge-context/ops/SECRET_ROTATION.md` (private).
+  `kriegerdataforge-context-old/ops/SECRET_ROTATION.md` (private).
 - **Who can deploy what?** → `scripts/deployer_registry.json`. **Rotation registry** →
   `scripts/secret_registry.json`. **Kit distribution** →
   `scripts/kit_registry.json`.

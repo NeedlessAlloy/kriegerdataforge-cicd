@@ -25,7 +25,7 @@
 #   NeedlessAlloy/kriegerdataforge-template-npm-package
 #   NeedlessAlloy/kriegerdataforge-template-python-package
 #
-# See the owner's MANUAL_SETUP.md (kriegerdataforge-context/ops/, private), Phase 10 & 11, for setup instructions.
+# See the owner's MANUAL_SETUP.md (kriegerdataforge-context-old/ops/, private), Phase 10 & 11, for setup instructions.
 
 name: Issue Assistant — Create Repo
 
