@@ -451,7 +451,7 @@ clean-deep: ## Deep clean including virtual environment
 # edits, never the gate, which runs from main (cicd D-085).
 SCAN_EXCLUDE ?=
 SCAN_EXCLUDE += scripts/common/scan_rules  # the rules' own test cases are written to match them
-SCAN_LIMIT += tools/claude-code/kdf-guard.js@9e36ed468d418acb7a9df2cc1e1be9f3e64ef15cfed3d9eabc47d64484abebb5  # Opengrep's rule timeout ends before the guard's size
+SCAN_LIMIT += tools/claude-code/kdf-guard.js@25e7ff1dfad797bd3ce94fd86ba85d4785a90e701b5e46142cd4a10a8d9bdf63  # Opengrep's rule timeout ends before the guard's size
 KDF_SCAN_IMAGE := ghcr.io/needlessalloy/kdf-scan@sha256:9cce812cf098b107909ba272815ade909cacf41903ec0141ccb700d817a4ba72
 KDF_SCAN_RULES_COMMIT := 17e31e11ebac99fb7dfe1cd288f7a32151b6f3f9
 KDF_SCAN_CALLER_SHA := 2d7259eb912e7bfaf96ea379a68b0b2c35926e2262d977222d839c68c58b45f2
