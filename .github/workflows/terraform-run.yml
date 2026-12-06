@@ -10,7 +10,7 @@
 #   deploy      PROD, the named gate run's plan. The gate checker, the seal first, the Terraform version the manifest
 #               names, the gate run claimed once, the saved plan applied, then the state proof. Switch on. Under run
 #               contract 2 the seal, schema and floor alone are read before Terraform's setup, and the full verify
-#               runs once the preflight has made its hashes (D-118).
+#               runs once the preflight has made its hashes (D-119).
 #   validate    Plan with refresh, never apply, fails unless a plan of no changes. Switch off. With certify_digest,
 #               the owner's named way back after a repair or an outside change, the pulled state whose digest it names
 #               recorded after its structural proof, no plan of no changes asked, each differing address listed, and
@@ -22,7 +22,7 @@
 #               identity equal to the live one refused before init. A job before it, recovery_head, reads the live
 #               state's head with the live string and hands on public values alone, the scratch job holding its own
 #               connection and seal key to them before init and the backup's recorded head to the live one before its
-#               plan (D-118). Switch unheld.
+#               plan (D-119). Switch unheld.
 #   repair      One named thing, a version the recovery mode planned pushed with state push -force, bound to the two
 #               digests and the live lineage and serial it was reviewed against, the candidate read in the root with a
 #               data folder of its own (D-108), or one object imported at its manifest address by the caller's one
@@ -66,7 +66,7 @@
 #                             release still meets updating that copy with its reasons. Contract 2 is contract 1's
 #                             interface with the preflight run once the anchor is read, handed TF_ROTATION_SNAPSHOT
 #                             and --search, the plan proof reading that file too, frozen by contract_2.json beside it,
-#                             additive during the bridge and refused once ended (D-118)
+#                             additive during the bridge and refused once ended (D-119)
 #   manifest/manifest.json, or manifest_path     the secrets and their inputs, by resource address
 #   manifest/state_rules.json, or state_rules_path the committed rules, the proof's structural mode, run before
 #                             every plan and on a saved plan's prior states
@@ -367,7 +367,7 @@ jobs:
   # concurrency group taken since nothing is written, and public values alone handed on, the enrolled flag, the
   # commitments the scratch connection and the seal key are held to, never either value, the envelope and the live
   # head's digest. Every python3 here runs isolated, -I, so nothing in the release's checkout, the folder it runs
-  # in, is imported beside the live string (the terraform rotation's design, 5.7, Round Table 124, D-118)
+  # in, is imported beside the live string (the terraform rotation's design, 5.7, Round Table 124, D-119)
   recovery_head:
     name: Read the live head for a recovery (${{ inputs.environment }})
     needs: [switches, authorize]
@@ -825,7 +825,7 @@ jobs:
       # scripts runs and refused unless a contract this workflow runs, nothing taken from it but its number, which
       # selects contract 1's steps or contract 2's, contract 2 additive beside 1 during the bridge. The helper's older
       # contract command stays contract 1 alone, so a workflow from before contract 2 never takes a 2 (design 5.6,
-      # Round Table 92, L12, D-106, D-118)
+      # Round Table 92, L12, D-106, D-119)
       - name: Hold the release to a run contract this workflow runs
         id: contract
         run: python3 "$HELPER" run-contract --root . --release "v$RELEASE"
@@ -891,7 +891,7 @@ jobs:
       # naming no environment read it, so a substituted backend is refused before it is read, and an enrolled
       # environment's anchor held to some entry. The anchor's records and GitHub's published keys are read here for
       # the anchor's check once the state is read. A recovery's are read by the live head's job (the terraform
-      # rotation's design, 5.7, D-118)
+      # rotation's design, 5.7, D-119)
       - name: Hold the backend to the enrollment switch, before any connection
         id: enrollment
         if: inputs.mode != 'recovery'
@@ -1015,7 +1015,7 @@ jobs:
 
       # contract 2's deploy reads the Terraform the gate sealed before installing it, the seal, the schema and the floor
       # checked and the plan left alone, its full check waiting for the hashes its preflight makes once the state is
-      # read, and running word for word after it (the deploy mode's order, D-118)
+      # read, and running word for word after it (the deploy mode's order, D-119)
       - name: Check the gate's seal and read its Terraform, contract 2
         id: seal_version
         if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'
@@ -1130,7 +1130,7 @@ jobs:
       # the anchor's check once the state is read, the chain taken forward from the state's head, the scratch
       # connection and the seal key held to the newest trusted entry before any plan or write, and the snapshot written
       # for a release declaring contract 2. A release declaring contract 1 is refused once anything shows a generation
-      # (the terraform rotation's design, 5.7 and 5.15, D-118). The head read here is the step's output, the one each
+      # (the terraform rotation's design, 5.7 and 5.15, D-119). The head read here is the step's output, the one each
       # write holds the state to again just before it writes, and every run that writes or plans for a write, the
       # apply, the gate, the deploy, acceptance and repair, defers while the head is a pending intent (the design's
       # 5.6, step 3d-2), the named certification alone let through, its record check holding it to a state no record
@@ -1308,7 +1308,7 @@ jobs:
           rm -f "$RUNNER_TEMP/tf-secrets.json"
 
       # contract 2's full check of the gate's manifest, word for word the deploy's above, once the preflight has made
-      # the hashes it compares, the plan copied to the apply's path only now (the deploy mode's order, D-118)
+      # the hashes it compares, the plan copied to the apply's path only now (the deploy mode's order, D-119)
       - name: Verify the gate's manifest, contract 2
         if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'
         env:

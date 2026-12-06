@@ -385,7 +385,7 @@ class TestSeal:
 
     def test_the_seals_read_passes_a_sealed_manifest_whatever_its_fields_against_the_deploy(self):
         # contract 2's deploy reads the seal, schema and floor alone before its Terraform is installed, and the full
-        # verify after its preflight judges every compared field, the age and the hashes (D-118)
+        # verify after its preflight judges every compared field, the age and the hashes (D-119)
         old = tr.seal(_fields(created_at = "2020-01-01T00:00:00Z", gate_run_id = "10", secret_hashes = {}), KEY)
         assert tr.seal_findings(old, KEY, floor = "1.17.0") == []
         assert tr.verify(old, KEY, _expected(), NOW, floor = "1.17.0")

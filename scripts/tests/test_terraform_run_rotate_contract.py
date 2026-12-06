@@ -1,6 +1,6 @@
 """
 The rotate mode's contract with its caller, terraform-run.yml held to scripts/tests/fixtures/terraform_run/
-rotate_contract.json (the terraform rotation's design 5.3, D-118 decisions 10 to 18, step 3d-3).
+rotate_contract.json (the terraform rotation's design 5.3, D-119 decisions 10 to 18, step 3d-3).
 
 The fixture freezes what the caller, cicd's terraform-rotate.yml, passes and reads back, the grants it gives, the
 attempt that may run, the group and the one deployment the mode writes, before the caller builds. A change here moves

@@ -1,6 +1,6 @@
 """
 The terraform rotation's synthetic states and entries the rotate mode's tests share (the design's 5.6 and 5.15, step
-3d-3, D-118).
+3d-3, D-119).
 
 A session rotation's first phase over the vectors' bootstrap, its two addresses as a pulled state holds them before
 or after the phase, and the intent and the completion that follow the bootstrap. Every value is synthetic, the names

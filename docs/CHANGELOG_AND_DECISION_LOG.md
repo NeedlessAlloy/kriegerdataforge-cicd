@@ -6243,7 +6243,51 @@ its scope's prune and refuse every older restore, and the key could never rotate
 deleted every row it signed, the owner's runbook holding the steps. A revert to the single key reader would refuse
 every row a second key signed, so a revert waits until one key remains. VERSION 0.16.0.
 
-## D-118. The terraform rotation in the run, its automation entry, its switches, run contract 2 and the anchor's check
+## D-118. A throwaway DEV probe proves the hub's register and deactivate through the OIDC flow
+
+- **Date.** 2026-12-06
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Tier / scope:** Standard, the owner's choice of 2026-12-03 · `scripts/secret_registry.json`,
+  `scripts/oidc_generations.py`, `.github/workflows/oidc-client-secrets.yml`, their tests and
+  `docs/reference/WORKFLOWS.md` · no workflow input, output or secret name changed, one source binding added
+
+**Context.** D-112's flow has generated, registered, promoted, finished and recovered both real clients, but the hub's
+`oidc-clients.yml` `register` and `deactivate` have never run, and the hub's manual way to do them leaves soon. A real
+client cannot prove them, since the hub keeps a deactivated client's name for good, so a real client deactivated and
+registered again would need a new name, a new id and an outage. The flow resolves a source, a pending and an active
+home and three evidence phases for every client and every step, and a registration's token reads every evidence
+phase's repository.
+
+**Decision.**
+
+1. **A probe entry.** `PROBE_OIDC_CLIENT_SECRET`, client `probe`, an `engine_generated` entry with homes of its own
+   on DEV alone, `OIDC_PROBE_DEV_SOURCE` in `ops`, the hub's `KDF_OIDC_PENDING_SECRET_PROBE` and terraform's
+   `PROBE_OIDC_CLIENT_SECRET`. Its registration's evidence is the hub's `Register the pending secret of probe (dev)`,
+   and its applied and deployed evidence name terraform's and the hub's own runs, which no step reads, so the token
+   that reads runs reaches the two repositories a real client's registration reaches and no other.
+2. **Steps an entry allows.** An entry that lists its `steps` allows those alone, and the probe lists generate,
+   register and recover. Every step checks it before reading the record, so the probe is never promoted or finished,
+   its active name is never written and no apply or deploy carries its value. A real client lists none and keeps
+   every step.
+3. **DEV alone.** The probe names no `prod` home, so the flow refuses it on `prod` before reading or writing anything.
+4. **One binding.** The workflow passes each source by name, so the probe's source is bound for `generate` alone,
+   with its client and environment selected.
+5. **Its lifetime.** The owner generates it, the hub registers it, the flow records that run, the hub deactivates it
+   and the flow recovers it as `abandoned`. The hub keeps the deactivated probe on DEV for good, and this entry and its
+   binding leave in a later pull request once its recovery is recorded.
+
+**Alternatives considered.**
+
+- *Deactivate a real client and register it again.* Declined, a new name and id for that client and its sign in out
+  until its frontend redeployed.
+- *Run the hub's operations by hand.* Declined, it proves nothing of the flow that replaces the manual way.
+- *A probe that names a frontend in its evidence.* Declined, its registration's token would then read a repository
+  the probe never uses.
+
+**Consequences.** The registry holds three engine generated entries until the probe leaves. The tests hold the two
+real clients to every check they had and the probe to its own. VERSION 0.16.3.
+
+## D-119. The terraform rotation in the run, its automation entry, its switches, run contract 2 and the anchor's check
 
 - **Date.** 2026-12-03
 - **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
@@ -6497,5 +6541,5 @@ before live rotation is armed, a landed update passing its rule already. The own
 environment's switch off, so a sign off on a pending intent turns it off and on again. The driver opens a
 generation before its mint and derives a phase's facts with the release's resolver once its slot is checked (Round
 Table 129, L10). A rotation stops whenever a release lands between its verify and its call, and the next run
-resolves afresh. Numbered D-117 while it was built, it became D-118 when `main` gave D-117 to the backups' HMAC keys.
-VERSION 0.17.0.
+resolves afresh. Numbered D-117 while it was built, it became D-119 when `main` gave D-117 to the backups' HMAC keys
+and D-118 to the OIDC probe. VERSION 0.17.0.
