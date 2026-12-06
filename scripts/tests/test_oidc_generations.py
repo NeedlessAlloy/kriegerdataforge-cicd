@@ -40,9 +40,13 @@ SOURCE   = "OIDC_FITNESS_DEV_SOURCE"
 PENDING  = "KDF_OIDC_PENDING_SECRET_FITNESS"
 ACTIVE   = "FITNESS_OIDC_CLIENT_SECRET"
 REGISTER = "Register the pending secret of fitness"
-START    = datetime(2026, 11, 22, 12, 0, tzinfo = UTC)
-STAMP    = "%Y-%m-%dT%H:%M:%SZ"
-CLOSED   = {
+# the throwaway DEV probe's homes (D-118)
+PROBE_SOURCE  = "OIDC_PROBE_DEV_SOURCE"
+PROBE_PENDING = "KDF_OIDC_PENDING_SECRET_PROBE"
+PROBE_ACTIVE  = "PROBE_OIDC_CLIENT_SECRET"
+START         = datetime(2026, 11, 22, 12, 0, tzinfo = UTC)
+STAMP         = "%Y-%m-%dT%H:%M:%SZ"
+CLOSED        = {
     "id": "O1",
     "client": "fitness",
     "environment": "dev",
@@ -978,10 +982,29 @@ def kind_entries() -> list[dict[str, Any]]:
     return [entry for entry in entries if entry.get("kind") == "engine_generated"]
 
 
+def probe_entry() -> dict[str, Any]:
+    return next(entry for entry in kind_entries() if entry["client"] == "probe")
+
+
+def probe_engine(store: Store) -> og.Engine:
+    """
+    A new process over the registry's own probe entry, holding none of an earlier one's state.
+
+    Args:
+        store: what GitHub holds
+
+    Returns:
+        og.Engine: the engine
+    """
+    return og.Engine(Fake(store), [probe_entry()], now = store.tick, run_id = str(9000 + store.count), mask = [].append)
+
+
 def test_the_registry_holds_each_client_with_its_three_homes_in_dev_and_prod() -> None:
-    entries   = {entry["client"]: entry for entry in kind_entries()}
+    # a real client lists no steps, so every step is its own, and the probe alone lists them (D-118)
+    entries   = {entry["client"]: entry for entry in kind_entries() if "steps" not in entry}
     frontends = {"fitness": "fitness-app-frontend", "tiffanys-space": "tiffanys-space"}
-    assert sorted(entries) == sorted(frontends) and og.registry_entries() == list(entries.values())
+    assert sorted(entries) == sorted(frontends) and og.registry_entries() == kind_entries()
+    assert sorted(entry["client"] for entry in kind_entries()) == sorted([*frontends, "probe"])
     for client, entry in entries.items():
         upper = client.upper().replace("-", "_")
         assert entry["name"] == f"{upper}_OIDC_CLIENT_SECRET", "terraform's root variable, upper cased by tf_inputs.py"
@@ -997,6 +1020,102 @@ def test_the_registry_holds_each_client_with_its_three_homes_in_dev_and_prod() -
         assert entry[
             "evidence"
         ]["applied"]["jobs"] == {"dev": "Terraform apply (dev)", "prod": "Terraform deploy (prod)"}
+
+
+def test_the_probe_lives_on_dev_alone_with_homes_of_its_own_and_evidence_the_real_clients_reach() -> None:
+    entry = probe_entry()
+    assert entry["name"] == PROBE_ACTIVE and entry["steps"] == ["generate", "register", "recover"]
+    assert entry["consumer"] == "terraform" and entry["terraform_managed"] is True
+    assert "staging" not in entry and "check" not in entry and "github_repo_secrets" not in entry
+    homes = og.Engine(Fake(Store()), [entry]).homes("probe", "dev")
+    assert homes.source == (OPS, PROBE_SOURCE)
+    assert homes.pending == (HUB_DEV, PROBE_PENDING)
+    assert homes.active == (TF_DEV, PROBE_ACTIVE)
+    assert homes.evidence["registered"] == {
+        "repo": HUB,
+        "workflows": [".github/workflows/oidc-clients.yml"],
+        "job": "Register the pending secret of probe (dev)",
+    }
+    # the token that reads runs reaches for the probe the two repositories a real client's registration reaches
+    assert {phase["repo"] for phase in homes.evidence.values()} == {HUB, TF}
+    for key in ("sources", "pending_github_env_secrets", "github_env_secrets"):
+        assert [found["environment"] for found in entry[key]] == ["dev"], key
+    real = {
+        found["secret_name"]
+        for other in kind_entries()
+        if other["client"] != "probe"
+        for key in ("sources", "pending_github_env_secrets", "github_env_secrets")
+        for found in other[key]
+    }
+    assert not {PROBE_SOURCE, PROBE_PENDING, PROBE_ACTIVE} & real, "no name of a real client's"
+
+
+def test_the_probe_generates_registers_and_recovers_and_an_interrupted_generate_resumes_on_its_value() -> None:
+    store = Store(crash_after = 1)
+    with pytest.raises(Crash):
+        probe_engine(store).generate("probe", "dev", source(store, OPS, PROBE_SOURCE))
+    first = source(store, OPS, PROBE_SOURCE)
+
+    probe_engine(store).generate("probe", "dev", source(store, OPS, PROBE_SOURCE))
+    assert [name for _, name, _ in store.writes].count(PROBE_SOURCE) == 1, "its fingerprint matched, never remade"
+    assert generation(store)["fingerprint"] == fingerprint(first) and generation(store)["phase"] == "distributed"
+    assert source(store, HUB_DEV, PROBE_PENDING) == first
+
+    after  = generation(store)["at"]["distributed"]
+    run_id = a_run(
+        store,
+        HUB,
+        ".github/workflows/oidc-clients.yml",
+        "Register the pending secret of probe (dev)",
+        after,
+    )
+    probe_engine(store).register("probe", "dev", run_id)
+    assert generation(store)["phase"] == "registered"
+
+    probe_engine(store).recover("probe", "dev", generation(store)["id"], "abandoned")
+    assert generation(store)["phase"] == "abandoned"
+    assert (OPS, PROBE_SOURCE) not in store.secrets and (HUB_DEV, PROBE_PENDING) not in store.secrets
+    assert all(name != PROBE_ACTIVE for _, name, _ in store.writes), "no step wrote its active name"
+
+
+@pytest.mark.parametrize("mode", ["promote", "finish"])
+def test_the_probe_is_never_promoted_or_finished(mode: str) -> None:
+    store = Store()
+    probe_engine(store).generate("probe", "dev", "")
+    after  = generation(store)["at"]["distributed"]
+    run_id = a_run(
+        store,
+        HUB,
+        ".github/workflows/oidc-clients.yml",
+        "Register the pending secret of probe (dev)",
+        after,
+    )
+    probe_engine(store).register("probe", "dev", run_id)
+    saved = store.record
+
+    with pytest.raises(og.Refused, match = f"allows generate, register, recover alone, never {mode}"):
+        if mode == "promote":
+            probe_engine(store).promote("probe", "dev", source(store, OPS, PROBE_SOURCE))
+        else:
+            probe_engine(store).finish("probe", "dev", "1", "2")
+
+    assert store.record == saved and (TF_DEV, PROBE_ACTIVE) not in store.secrets
+
+
+@pytest.mark.parametrize("mode", ["generate", "register", "promote", "finish", "recover"])
+def test_the_probe_is_refused_on_prod_before_anything_is_read_or_written(mode: str) -> None:
+    store = Store()
+    probe = probe_engine(store)
+    steps = {
+        "generate": lambda: probe.generate("probe", "prod", ""),
+        "register": lambda: probe.register("probe", "prod", "1"),
+        "promote": lambda: probe.promote("probe", "prod", ""),
+        "finish": lambda: probe.finish("probe", "prod", "1", "2"),
+        "recover": lambda: probe.recover("probe", "prod", "O1", "abandoned"),
+    }
+    with pytest.raises(og.Refused, match = "names 0 sources in prod|never"):
+        steps[mode]()
+    assert not store.secrets and store.record is None and not store.writes
 
 
 def test_the_engine_refuses_every_write_of_the_kind_and_names_its_one_writer() -> None:
@@ -1045,14 +1164,20 @@ def test_the_flow_reads_each_source_only_for_its_writing_steps_and_its_client_an
     sources = {
         found["secret_name"]: (entry["client"], found["environment"])
         for entry in kind_entries()
+        if "steps" not in entry
         for found in entry["sources"]
     }
-    assert {key for key in env if key.endswith("_SOURCE")} == set(sources)
+    assert {key for key in env if key.endswith("_SOURCE")} == set(sources) | {PROBE_SOURCE}
     for name, (client, environment) in sources.items():
         value    = " ".join(str(env[name]).split())
         writing  = "(inputs.mode == 'generate' || inputs.mode == 'promote')"
         selected = f"{writing} && inputs.client == '{client}' && inputs.environment == '{environment}'"
         assert value == f"${{{{ {selected} && secrets.{name} || '' }}}}", name
+    # the probe's one source reaches generate alone, since its entry allows no promote (D-118)
+    probe    = " ".join(str(env[PROBE_SOURCE]).split())
+    selected = "inputs.mode == 'generate' && inputs.client == 'probe' && inputs.environment == 'dev'"
+    assert probe == f"${{{{ {selected} && secrets.{PROBE_SOURCE} || '' }}}}"
+    assert [found["secret_name"] for found in probe_entry()["sources"]] == [PROBE_SOURCE]
 
 
 def test_no_run_line_interpolates_an_input_and_the_status_holds_no_token_or_source() -> None:
