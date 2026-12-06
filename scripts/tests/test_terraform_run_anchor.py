@@ -942,6 +942,20 @@ class TestTheAnchorCommand:
         assert code == 0 and json.loads(written)["enrolled"] is True
 
 
+    @pytest.mark.parametrize("depth, taken", [(tr.JSON_DEPTH, 1), (tr.JSON_DEPTH + 1, 0)])
+    def test_the_readers_depth_is_its_own_alike_on_every_platform(self, tmp_path, depth, taken):
+        # a limit of the reader's own, so a Linux runner's larger stack takes no deeper record than a Windows one
+        record = '{"id": 1, "n": ' + "[" * (depth - 1) + "]" * (depth - 1) + "}"
+        path   = tmp_path / "records.jsonl"
+        path.write_text(record + "\n", encoding = "utf-8")
+        assert len(tr.anchor_records(str(path))) == taken
+
+
+    def test_brackets_inside_a_string_are_no_nesting(self):
+        assert not tr._too_deep('{"a": "' + "[{" * 200 + '\\"' + "}]" * 200 + '"}')
+        assert tr._too_deep("[" * (tr.JSON_DEPTH + 1) + "]" * (tr.JSON_DEPTH + 1))
+
+
     def test_the_records_reader_passes_over_what_it_cannot_take(self, tmp_path):
         path = tmp_path / "records.jsonl"
         path.write_text("\n".join([DEEP, "not json", "[1]", '{"id": 1}', ""]), encoding = "utf-8")

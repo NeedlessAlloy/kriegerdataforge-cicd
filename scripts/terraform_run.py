@@ -124,6 +124,11 @@ RECORD_SCHEMA: int             = 2
 RECORD_TYPE:   str             = "terraform_proof_record"
 RECORD_KINDS:  tuple[str, ...] = ("complete", "partial", "certified")
 
+# the deepest nesting of objects and arrays the anchor's readers take, far past any entry, record or token part, so a
+# deeper one is refused alike on every platform rather than by the interpreter's stack, which Python 3.14 sizes by the
+# machine's own, a Linux runner's eight times a Windows one's
+JSON_DEPTH: int = 64
+
 # the marker a rotate apply posts before it writes, naming its run, so a later run stopped on a state no record names
 # shows the owner which run wrote it and how its steps ended (Round Table 131, the owner's "Start, with the marker
 # (Recommended)" of 2026-12-06)
@@ -1886,7 +1891,10 @@ def _token_part(text: str, what: str) -> dict:
     """
     data = _b64url(text, what)
     try:
-        part = json.loads(data.decode("utf-8"), object_pairs_hook = _unique_members, parse_constant = _no_constant)
+        decoded = data.decode("utf-8")
+        if _too_deep(decoded):
+            raise ValueError("nested past the reader's depth")
+        part = json.loads(decoded, object_pairs_hook = _unique_members, parse_constant = _no_constant)
     except Refused as exc:
         raise Refused(f"the {what} {exc}") from None
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -2036,6 +2044,8 @@ def anchor_records(path: str) -> list:
         raise Refused(f"{path} cannot be read, {exc.__class__.__name__}") from None
     records: list = []
     for line in lines:
+        if _too_deep(line):
+            continue
         try:
             record = json.loads(line)
         except (ValueError, RecursionError):
@@ -2043,6 +2053,40 @@ def anchor_records(path: str) -> list:
         if isinstance(record, dict):
             records.append(record)
     return records
+
+
+def _too_deep(text: str, limit: int = JSON_DEPTH) -> bool:
+    """
+    Whether a JSON text nests objects and arrays past the readers' depth, counted outside its strings, so the readers
+    refuse it alike on every platform before the interpreter's stack would.
+
+    Args:
+        text: The JSON text
+        limit: The deepest nesting taken
+
+    Returns:
+        True when some object or array lies deeper than the limit
+    """
+    depth   = 0
+    quoted  = False
+    escaped = False
+    for char in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
 
 
 def carries_token(entry: dict) -> bool:
