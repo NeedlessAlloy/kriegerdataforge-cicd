@@ -6331,13 +6331,14 @@ runs two contracts.
 13. **Each step's envelope.** A checkpoint records an intent trusted after the state's head, computed from applied
    and starting from the very state pulled, over applied's pointer with the intent the head and pending set, and a
    run finding its own checkpoint with every address before plans no change and goes on. A phase's apply carries the
-   intent's pointer with the output its checkpoint wrote, every address still before. A confirmation, every address
-   after, makes the intent applied and clears pending. A recorded decision makes a completion, a named input's
-   binding or a retirement the head over applied's pointer, never over a pending intent. The plan check admits the
-   anchor's root output moving to exactly the output the run's snapshot names and nothing else, and the hold's
-   versions are the state's at every instance with a write only attribute's version, by address, the caller's
-   resolver choosing which it holds. A checkpoint and a recorded decision defer to a live gate's reservation too,
-   and a step on an intent already pending defers to none, by the owner's choice of 2026-12-04.
+   intent's pointer with the output its checkpoint wrote, each address at exactly its fact before or its fact after,
+   so a partial result a failed apply proved is finished, and an address at neither is the reconciliation's (Round
+   Table 129, L3). A confirmation, every address after, makes the intent applied and clears pending. A recorded
+   decision makes a completion, a named input's binding or a retirement the head over applied's pointer, never over
+   a pending intent. The hold's versions are the state's at every instance with a write only attribute's version, by
+   address, the caller's resolver choosing which it holds. A checkpoint and a recorded decision defer to a live
+   gate's reservation too, and a step on an intent already pending defers to none, by the owner's choice of
+   2026-12-04.
 14. **A repair's held addresses.** Once the live state records a head, a forced push also requires the candidate to
    agree with it at every address holding a write only attribute's version, the address on both sides, its version,
    its `id` and its `target` the same, so a backup from before an ordinary apply that carried a held change, or from
@@ -6346,6 +6347,19 @@ runs two contracts.
    since cicd cannot tell the two apart without reading the manifest's private map, by the owner's choice of
    2026-12-04. A forced push mending a rotation entry's `id` or `target` is refused, the import repair or the
    recovery taking that case.
+15. **The rotation's checker.** Every rotate step's plan, the JSON decoded from the saved binary before any release
+   script reads it, is held by a check of cicd's own that reads the pending intent's facts and no phase definition,
+   by Round Table 129 and the owner's choices of 2026-12-04. In every step it refuses an errored or incomplete plan,
+   any drift, an import, a moved address, a deposed object and a replace. A checkpoint, a confirmation and a recorded
+   decision change no resource, the anchor's root output moving to their snapshot's alone and the release marker
+   never. A phase's apply changes no output, and at each address the phase changes it makes the one action its
+   fact's presence before and after fixes, a create naming every attribute the plan knows and admitting an unknown
+   only at a whole attribute the fact does not name and the provider schema marks computed, an update moving the
+   named attributes alone, a delete of the object the fact names, and a no op where the address is after already,
+   every other address quiet. A set is compared by its members, the provider schema read for its type, in the
+   checker and in the steps' state checks alike. An intent's fact that asks no change is refused. The binary applied
+   is held to the digest the checker read, in place of a seal, since the plan and its apply share one job and no
+   rerun is admitted, so the rotate mode keeps no plan artifact and writes no claim.
 
 **Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
 for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
@@ -6367,12 +6381,22 @@ writes, and the caller's verify resolves the release anyway. *The checkpoint and
 taken, since one run job makes one plan, and a second preflight, plan, apply and proof in it would double its steps.
 *A rotate step deferring to a live gate at every step.* Not taken, since a pending intent already holds every other
 writer and waiting would hold both until the record lapses. *The commitment and proof entries left to the driver's
-build.* Not taken, so the driver builds against a whole contract.
+build.* Not taken, so the driver builds against a whole contract. *Phase definitions frozen now in contract 2 and
+read again by the run job.* Not taken, by Round Table 129's verdict, since none exists yet, a version follows bytes
+only the release's code computes, and a second account of the transitions could pass a plan the confirmation then
+refuses. *The release's own code printing the transitions at each check.* Not taken, since the check would then
+take its expectation from the code that makes the plan. *Acceptance's seal, artifact and claim in the rotate mode.*
+Not taken, by the owner's choice of 2026-12-04, since a seal made and checked in one job binds nothing the digest
+does not, and a plan artifact kept three days widens its reach. *Drift passed after a checkpoint outside the phase's
+addresses.* Not taken, by the owner's choice of 2026-12-04, all drift refused and a check before arming that real
+phase plans and a recent DEV validate show none.
 
 **Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
 an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
 releases move to contract 2 first. A scratch recovery now needs the live backend reachable and its head readable,
-the case of a live state lost going to a restore by hand first. The rotate mode's phase apply waits on the
-rotation's checker, refused until it is built, and the checker, the seal binding a plan to its intent and the
-reconciliation of an interrupted apply follow in this pull request. A rotation stops whenever a release lands
-between its verify and its call, and the next run resolves afresh.
+the case of a live state lost going to a restore by hand first. The rotation's checker holds every rotate step, and
+the reconciliation of an interrupted apply follows in this pull request. Drift landing between a checkpoint and its
+apply holds pending until the owner sets the outside change back or runs the recovery. The driver opens a
+generation before its mint and derives a phase's facts with the release's resolver once its slot is checked (Round
+Table 129, L10). A rotation stops whenever a release lands between its verify and its call, and the next run
+resolves afresh.

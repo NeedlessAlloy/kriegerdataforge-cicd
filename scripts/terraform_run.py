@@ -39,6 +39,8 @@ its floor held by `at-least` here.
               rotate mode's hold variable, the caller's resolver choosing which it holds (D-117).
   marker      The rotate mode's hold of the state's release marker, exactly vX.Y.Z, to the release its caller
               resolved, a moved release deferring the run to the next (Round Table 126).
+  rotate-check The rotation's checker, a rotate step's plan held to its step, every drift refused, a phase's apply
+              making exactly the pending intent's transitions not yet applied and nothing else (Round Table 129).
 
 Prints names, addresses and digests alone, never a secret. Exit 0 when the check passes, 1 when it finds anything,
 2 on a refusal, an input it will not read.
@@ -177,6 +179,15 @@ UTC_SECOND: re.Pattern[str] = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[
 # phase's completion, a named input's accepted binding and a retirement (the design's 5.6, step 3d-3)
 ROTATE_STEPS:   tuple[str, ...] = ("checkpoint", "apply", "confirm", "record")
 DECISION_KINDS: tuple[str, ...] = ("completion", "named-inputs", "retirement")
+
+# the one action a fact's transition plans, by its presence before and after, so a replace is never one, and the
+# provider's source a state names inside provider["..."], which a plan names bare (Round Table 129, L11 and L14)
+TRANSITION_ACTIONS: dict[tuple[bool, bool], list[str]] = {
+    (False, True): ["create"],
+    (True, False): ["delete"],
+    (True, True): ["update"],
+}
+PROVIDER_SOURCE:    re.Pattern[str]                    = re.compile(r'provider\["([^"]+)"\]$')
 
 # what a scratch recovery's preliminary job hands the scratch job, each a job output read as HEAD_<NAME>, every one
 # public (the design's 5.7, Round Table 124)
@@ -1301,9 +1312,27 @@ def _instances(state: dict) -> dict[str, dict]:
         Refused: When the state is not format 4, an index is neither a string nor a whole number, or two instances
             print one address
     """
+    return {address: attributes for address, (attributes, _resource) in _instances_with_resources(state).items()}
+
+
+def _instances_with_resources(state: dict) -> dict[str, tuple[dict, dict]]:
+    """
+    Every current managed resource instance's attributes and the resource it belongs to, by the address Terraform
+    prints, a data source and a deposed object left out.
+
+    Args:
+        state: A pulled state, format 4
+
+    Returns:
+        Each address to its attributes and its resource
+
+    Raises:
+        Refused: When the state is not format 4, an index is neither a string nor a whole number, or two instances
+            print one address
+    """
     if not isinstance(state, dict) or state.get("version") != 4:
         raise Refused("the state is not of format 4")
-    found: dict[str, dict] = {}
+    found: dict[str, tuple[dict, dict]] = {}
     for resource in state.get("resources") or []:
         if not isinstance(resource, dict) or resource.get("mode") != "managed":
             continue
@@ -1316,7 +1345,7 @@ def _instances(state: dict) -> dict[str, dict]:
             address    = head + _index_text(instance.get("index_key"))
             if address in found:
                 raise Refused(f"two instances of the state print the address {address}")
-            found[address] = attributes if isinstance(attributes, dict) else {}
+            found[address] = (attributes if isinstance(attributes, dict) else {}, resource)
     return found
 
 
@@ -2261,38 +2290,59 @@ def intent_fields(entry: dict) -> dict:
             raise Refused(f"the intent's fact at {address} is not before and after alone")
         _fact(pair["before"], f"intent's fact before at {address}")
         _fact(pair["after"], f"intent's fact after at {address}")
+        # a fact the same on both sides, or absent on both, asks no change of its address (Round Table 129, L14)
+        if _state_json(pair["before"]) == _state_json(pair["after"]):
+            raise Refused(f"the intent's fact at {address} is no transition, its before and its after the same")
     return entry
 
 
-def facts_findings(state: dict, facts: dict, side: str) -> list[str]:
+def facts_findings(state: dict, facts: dict, side: str, schema: dict | None = None) -> list[str]:
     """
     Each address an intent's phase changes that the state does not hold as its fact on one side, its presence and
-    every attribute the fact names, compared as canonical JSON, names alone and never a value.
+    every attribute the fact names, compared as canonical JSON, a set by its members in order where the provider
+    schema types it so (Round Table 129, L7), names alone and never a value.
 
     Args:
         state: A pulled state
         facts: The intent's facts by address
         side: before or after
+        schema: The provider schema `terraform providers schema -json` writes, None to read no set as one
 
     Returns:
         Each finding, none when every address holds its fact
     """
-    held:  dict[str, dict] = _instances(state)
-    found: list[str]       = []
+    held:  dict[str, tuple[dict, dict]] = _instances_with_resources(state)
+    found: list[str]                    = []
     for address in sorted(facts):
-        fact       = facts[address][side]
-        attributes = held.get(address)
-        if fact["present"] is False:
-            if attributes is not None:
-                found.append(f"{address} is present, and the intent's fact {side} holds it absent")
-            continue
-        if attributes is None:
-            found.append(f"{address} is absent, and the intent's fact {side} holds it present")
-            continue
-        for name in sorted(fact["attributes"]):
-            if name not in attributes or _state_json(attributes[name]) != _state_json(fact["attributes"][name]):
-                found.append(f"{address} holds {name} other than the intent's fact {side}")
+        attributes, resource = held.get(address, (None, {}))
+        specs = _attribute_specs(schema, _state_provider(resource.get("provider")), resource.get("type"))
+        found.extend(_fact_held_findings(address, facts[address][side], attributes, specs, side))
     return found
+
+
+def _fact_held_findings(address: str, fact: dict, attributes: dict | None, specs: dict, side: str) -> list[str]:
+    """
+    Whether a state's instance holds one side of a fact, its presence and every attribute the fact names.
+
+    Args:
+        address: The instance's address
+        fact: The fact's side, absent or present with its attributes
+        attributes: The instance's attributes, None when the state holds no such instance
+        specs: The provider schema's attributes of its type, by name
+        side: before or after, for a finding's words
+
+    Returns:
+        Each finding, none when it holds the fact
+    """
+    if fact["present"] is False:
+        return [] if attributes is None else [f"{address} is present, and the intent's fact {side} holds it absent"]
+    if attributes is None:
+        return [f"{address} is absent, and the intent's fact {side} holds it present"]
+    return [
+        f"{address} holds {name} other than the intent's fact {side}"
+        for name in sorted(fact["attributes"])
+        if name not in attributes or not _same_value(attributes[name], fact["attributes"][name], specs.get(name))
+    ]
 
 
 def _intent_pair(intent: dict, release: str, commit: str) -> None:
@@ -2341,6 +2391,7 @@ def rotation_step(
     verifies: Callable[[dict, str], bool],
     release: str,
     commit: str,
+    schema: dict | None = None,
 ) -> tuple[str, str, str]:
     """
     The snapshot a rotate step's one plan carries and the hold's kind, each step's envelope as the design's 5.15 table
@@ -2350,8 +2401,9 @@ def rotation_step(
     A checkpoint records an intent appended after the state's head, computed from the applied entry and starting from
     the very state pulled, every resource on applied's pointer and the head the intent, pending. A resumed run finding
     its own intent checkpointed with every address before plans no change and goes on. A phase's apply carries the
-    intent's pointer with the output as the checkpoint wrote it, every address still before, a partial result being
-    the reconciliation's. A confirmation, every address after, makes the intent applied and clears pending. A recorded
+    intent's pointer with the output as the checkpoint wrote it, each address at exactly its fact before or its fact
+    after, so a partial result a failed apply proved is finished, and an address at neither is the reconciliation's
+    (Round Table 129, L3). A confirmation, every address after, makes the intent applied and clears pending. A recorded
     decision makes a completion, a named input's binding or a retirement the head over applied's pointer, never while
     an intent is pending.
 
@@ -2364,6 +2416,7 @@ def rotation_step(
         verifies: Whether an entry's attestation verifies, given the entry and its digest
         release: The run's release, X.Y.Z, the one the state's marker names
         commit: The run's expected commit
+        schema: The provider schema, None to read no set as one
 
     Returns:
         The envelope's text, the hold's kind, and one line saying what was read
@@ -2423,8 +2476,19 @@ def rotation_step(
     _intent_pair(intent, release, commit)
     if intent["applied"] != applied_digest:
         raise Refused("the pending intent names another applied entry than the state's, so the recovery decides")
+    if step == "apply":
+        # each address before or after, the transitions not yet applied the plan's to make (Round Table 129, L3)
+        sides = fact_sides(state, intent["facts"], schema)
+        lost  = sorted(address for address, side in sides.items() if side is None)
+        if lost:
+            cause = "an address holds neither its fact before nor its fact after, so the reconciliation decides"
+            raise Refused(f"{cause}, {', '.join(lost)}")
+        done = sum(side == "after" for side in sides.values())
+        return envelope(intent["resources"], stored), "intent", (
+            f"the intent {named} applied at its own pointer, {done} of {len(sides)} addresses already after"
+        )
     side  = "after" if step == "confirm" else "before"
-    found = facts_findings(state, intent["facts"], side)
+    found = facts_findings(state, intent["facts"], side, schema)
     if found:
         cause = (
             "not every address carries the intent's facts after, so pending stays set"
@@ -2435,8 +2499,6 @@ def rotation_step(
     if step == "checkpoint":
         # the checkpoint's own output over applied's pointer, a plan of no changes, so a resumed run goes on
         return envelope(pointer, stored), "intent", f"the intent {named} is checkpointed already, its apply next"
-    if step == "apply":
-        return envelope(intent["resources"], stored), "intent", f"the intent {named} applied at its own pointer"
     output = {"applied": stored["head"], "head": stored["head"], "pending": False}
     return envelope(intent["resources"], output), "intent", f"the intent {named} confirmed, every address after"
 
@@ -2716,6 +2778,400 @@ def _unrecorded(
     raise Refused("the environment is not enrolled, its state records no head and its anchor goes beyond one bootstrap")
 
 # ======================================================================================================================
+# The rotation's checker (the design's 5.9, Round Table 129)
+# ======================================================================================================================
+
+def _state_provider(text: object) -> str | None:
+    """
+    The provider's source a state's resource names inside provider["..."], the plan's provider_name for it.
+
+    Args:
+        text: The resource's provider as the state writes it
+
+    Returns:
+        The source, None when it names none
+    """
+    found = PROVIDER_SOURCE.search(text) if isinstance(text, str) else None
+    return found.group(1) if found else None
+
+
+def _attribute_specs(schema: dict | None, provider: object, kind: object) -> dict:
+    """
+    The provider schema's attributes of one resource type, by name, none where the schema holds no such type.
+
+    Args:
+        schema: The provider schema `terraform providers schema -json` writes, or None
+        provider: The provider's source
+        kind: The resource type
+
+    Returns:
+        Each attribute's schema by its name
+    """
+    if not isinstance(schema, dict) or not isinstance(provider, str) or not isinstance(kind, str):
+        return {}
+    providers = schema.get("provider_schemas")
+    resources = (providers.get(provider) or {}).get("resource_schemas") if isinstance(providers, dict) else None
+    block     = ((resources or {}).get(kind) or {}).get("block") if isinstance(resources, dict) else None
+    specs     = (block or {}).get("attributes") if isinstance(block, dict) else None
+    return specs if isinstance(specs, dict) else {}
+
+
+def _set_typed(spec: object) -> bool:
+    """
+    Whether the provider schema types an attribute a set, of values or of nested objects.
+
+    Args:
+        spec: The attribute's schema, or None
+
+    Returns:
+        True for a set
+    """
+    if not isinstance(spec, dict):
+        return False
+    kind   = spec.get("type")
+    nested = spec.get("nested_type")
+    return (isinstance(kind, list) and kind[:1] == ["set"]) or (
+        isinstance(nested, dict) and nested.get("nesting_mode") == "set"
+    )
+
+
+def _same_value(value: object, expected: object, spec: object) -> bool:
+    """
+    Whether two values are one, compared as canonical JSON, a set's members in their own canonical order, so a set
+    rendered in another order is still the same set (Round Table 129, L7).
+
+    Args:
+        value: The value held or planned
+        expected: The value a fact names
+        spec: The attribute's schema, or None
+
+    Returns:
+        True when they are the same
+    """
+    if _set_typed(spec) and isinstance(value, list) and isinstance(expected, list):
+        return sorted(_state_json(item) for item in value) == sorted(_state_json(item) for item in expected)
+    return _state_json(value) == _state_json(expected)
+
+
+def fact_sides(state: dict, facts: dict, schema: dict | None = None) -> dict[str, str | None]:
+    """
+    Which side of its fact each address the intent's phase changes holds, after where it holds that side, before where
+    it holds the other, None where it holds neither.
+
+    Args:
+        state: A pulled state
+        facts: The intent's facts by address
+        schema: The provider schema, or None
+
+    Returns:
+        Each address to after, before or None
+    """
+    held:  dict[str, tuple[dict, dict]] = _instances_with_resources(state)
+    sides: dict[str, str | None]        = {}
+    for address, pair in facts.items():
+        attributes, resource = held.get(address, (None, {}))
+        specs = _attribute_specs(schema, _state_provider(resource.get("provider")), resource.get("type"))
+        sides[address] = None
+        for side in ("after", "before"):
+            if not _fact_held_findings(address, pair[side], attributes, specs, side):
+                sides[address] = side
+                break
+    return sides
+
+
+def _plan_of(data: bytes) -> dict:
+    """
+    A plan's JSON object as `terraform show -json` writes it, each fraction read exactly as a state's is.
+
+    Args:
+        data: The JSON's bytes
+
+    Returns:
+        The plan
+
+    Raises:
+        Refused: When the bytes are no JSON object, a key comes twice in one of its objects, or it holds NaN or an
+            infinity
+    """
+    try:
+        plan = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook = _unique_members,
+            parse_float = Decimal,
+            parse_constant = _no_constant,
+        )
+    except Refused as exc:
+        raise Refused(f"the plan {exc}") from None
+    except (UnicodeDecodeError, ValueError):
+        raise Refused("the plan is no JSON") from None
+    if not isinstance(plan, dict):
+        raise Refused("the plan is no JSON object")
+    return plan
+
+
+def _plan_shape_findings(plan: dict) -> list[str]:
+    """
+    What no rotate step's plan may hold, whatever its step, an error, a plan left incomplete or deferred, and any
+    drift a refresh found, since an unattended run would write an outside change into the state unread (Round Table
+    129, L2).
+
+    Args:
+        plan: The plan
+
+    Returns:
+        Each finding, names alone
+    """
+    found: list[str] = []
+    if plan.get("errored"):
+        found.append("the plan is marked errored")
+    if plan.get("complete") is False or plan.get("deferred_changes"):
+        found.append("the plan is incomplete, a change deferred")
+    for drift in plan.get("resource_drift") or []:
+        actions = (drift.get("change") or {}).get("actions") if isinstance(drift, dict) else None
+        address = drift.get("address") if isinstance(drift, dict) else None
+        found.append(f"{address} drifted from the stored state, {actions}, which no rotate step writes")
+    return found
+
+
+def _rotate_output_findings(plan: dict, step: str, output: dict | None) -> list[str]:
+    """
+    A rotate step's output changes, the anchor's root output moving to exactly the output its snapshot names in a
+    checkpoint, a confirmation or a recorded decision, and no output changing in a phase's apply, the release marker
+    never moving, since the run's release is the marker's (Round Table 126, Round Table 129, L11).
+
+    Args:
+        plan: The plan
+        step: The rotate step
+        output: The snapshot envelope's output
+
+    Returns:
+        Each finding, by output name
+    """
+    found: list[str] = []
+    for name, change in sorted((plan.get("output_changes") or {}).items()):
+        actions = change.get("actions") if isinstance(change, dict) else None
+        if actions == ["no-op"]:
+            continue
+        moves = (
+            name == ANCHOR_OUTPUT
+            and step != "apply"
+            and output is not None
+            and actions in (["update"], ["create"])
+            and _same_json(change.get("after"), output)
+            and not change.get("after_unknown")
+        )
+        if not moves:
+            found.append(f"output {name} plans {actions}, which the rotate step {step} does not make")
+    return found
+
+
+def _change_shape_findings(change: dict) -> list[str]:
+    """
+    What no rotate step's resource change may be at any address, an import, a moved address, a deposed object or a
+    replace in either order (Round Table 129, L11).
+
+    Args:
+        change: One of the plan's resource changes
+
+    Returns:
+        Each finding, by address
+    """
+    address = change.get("address")
+    body    = change.get("change") or {}
+    found: list[str] = []
+    if body.get("importing"):
+        found.append(f"{address} is imported, which no rotate step does")
+    if change.get("previous_address") not in (None, address):
+        found.append(f"{address} moved from {change.get('previous_address')}, which no rotate step does")
+    if change.get("deposed"):
+        found.append(f"{address} holds a deposed object, which no rotate step plans")
+    if body.get("actions") in (["delete", "create"], ["create", "delete"]):
+        found.append(f"{address} is replaced, which no rotate step does")
+    return found
+
+
+def _created_findings(address: str, after_fact: dict, body: dict, specs: dict) -> list[str]:
+    """
+    A create held to its fact after, every attribute the plan knows named by the fact with its value, a write only
+    one aside as null, and an unknown value admitted only at a whole attribute the fact does not name and the provider
+    schema marks computed (Round Table 129, L6 and L11).
+
+    Args:
+        address: The address
+        after_fact: The fact after, present with its attributes
+        body: The change's before, after and after_unknown
+        specs: The provider schema's attributes of its type, by name
+
+    Returns:
+        Each finding, names alone
+    """
+    after   = body.get("after") if isinstance(body.get("after"), dict) else {}
+    unknown = body.get("after_unknown") if isinstance(body.get("after_unknown"), dict) else {}
+    named   = after_fact["attributes"]
+    found: list[str] = [] if body.get("before") is None else [f"{address} is created over an object it held"]
+    for name in sorted(set(after) | set(unknown) | set(named)):
+        spec    = specs.get(name)
+        flagged = unknown.get(name)
+        if name in named:
+            if flagged or name not in after or not _same_value(after[name], named[name], spec):
+                found.append(f"{address} creates {name} other than the intent's fact after")
+        elif flagged:
+            computed = isinstance(spec, dict) and spec.get("computed") is True and not spec.get("required")
+            if flagged is not True or not computed:
+                found.append(f"{address} creates {name} unknown, and only a whole computed attribute may be")
+        elif after.get(name) is not None:
+            found.append(f"{address} creates {name}, a known attribute the intent's fact after does not name")
+    return found
+
+
+def _updated_findings(address: str, pair: dict, body: dict, specs: dict) -> list[str]:
+    """
+    An update held to its fact, each attribute the fact names before held there and each named after moving to it,
+    every other attribute unchanged, and no value unknown (Round Table 129, L11).
+
+    Args:
+        address: The address
+        pair: The fact before and after, each present
+        body: The change's before, after and after_unknown
+        specs: The provider schema's attributes of its type, by name
+
+    Returns:
+        Each finding, names alone
+    """
+    before  = body.get("before") if isinstance(body.get("before"), dict) else {}
+    after   = body.get("after") if isinstance(body.get("after"), dict) else {}
+    unknown = body.get("after_unknown") if isinstance(body.get("after_unknown"), dict) else {}
+    wanted  = (pair["before"]["attributes"], pair["after"]["attributes"])
+    found: list[str] = []
+    for name in sorted(set(before) | set(after) | set(unknown) | set(wanted[0]) | set(wanted[1])):
+        spec = specs.get(name)
+        if unknown.get(name):
+            found.append(f"{address} updates {name} to a value unknown")
+            continue
+        if name in wanted[0] and (name not in before or not _same_value(before[name], wanted[0][name], spec)):
+            found.append(f"{address} holds {name} other than the intent's fact before")
+        if name in wanted[1]:
+            if name not in after or not _same_value(after[name], wanted[1][name], spec):
+                found.append(f"{address} updates {name} other than the intent's fact after")
+        elif not _same_value(before.get(name), after.get(name), spec):
+            found.append(f"{address} changes {name}, which the intent's facts do not name")
+    return found
+
+
+def _deleted_findings(address: str, before_fact: dict, body: dict, specs: dict) -> list[str]:
+    """
+    A delete held to its fact before, each attribute the fact names held by the object deleted and nothing after.
+
+    Args:
+        address: The address
+        before_fact: The fact before, present with its attributes
+        body: The change's before and after
+        specs: The provider schema's attributes of its type, by name
+
+    Returns:
+        Each finding, names alone
+    """
+    before = body.get("before") if isinstance(body.get("before"), dict) else {}
+    found: list[str] = [] if body.get("after") is None else [f"{address} is deleted and still holds an object after"]
+    for name in sorted(before_fact["attributes"]):
+        if name not in before or not _same_value(before[name], before_fact["attributes"][name], specs.get(name)):
+            found.append(f"{address} deletes an object holding {name} other than the intent's fact before")
+    return found
+
+
+def _transition_findings(address: str, pair: dict, side: str | None, change: dict | None, specs: dict) -> list[str]:
+    """
+    One address a phase changes held to its transition, a no op where the state holds its fact after already, its
+    exact create, update or delete where the state holds its fact before, and the reconciliation's where it holds
+    neither (Round Table 129, L3 and L11).
+
+    Args:
+        address: The address
+        pair: The intent's fact before and after there
+        side: The side the state holds, after, before or None
+        change: The plan's change at the address, None when it plans none
+        specs: The provider schema's attributes of its type, by name
+
+    Returns:
+        Each finding, names alone
+    """
+    actions = (change.get("change") or {}).get("actions") if change else None
+    if side is None:
+        return [f"{address} holds neither the intent's fact before nor its fact after, so the reconciliation decides"]
+    if side == "after":
+        quiet = actions is None or actions in QUIET_ACTIONS
+        return [] if quiet else [f"{address} holds the intent's fact after already and plans {actions}"]
+    expected = TRANSITION_ACTIONS[(pair["before"]["present"], pair["after"]["present"])]
+    if actions != expected:
+        return [f"{address} plans {actions or 'nothing'}, and its transition is {expected}"]
+    body = change.get("change") or {}
+    if expected == ["create"]:
+        return _created_findings(address, pair["after"], body, specs)
+    if expected == ["delete"]:
+        return _deleted_findings(address, pair["before"], body, specs)
+    return _updated_findings(address, pair, body, specs)
+
+
+def rotation_plan_findings(
+    plan: dict,
+    step: str,
+    state: dict,
+    output: dict | None,
+    schema: dict | None = None,
+) -> list[str]:
+    """
+    The rotation's checker, a rotate step's plan held to exactly what its step makes, read from the JSON decoded from
+    the saved binary before any release script reads it (the design's 5.9, Round Table 129).
+
+    In every step it refuses an errored or incomplete plan, any drift, an import, a moved address, a deposed object
+    and a replace. A checkpoint, a confirmation and a recorded decision change no resource, the anchor's root output
+    moving to exactly the output their snapshot names. A phase's apply changes no output, and at each address the
+    pending intent's phase changes it makes exactly the transition not yet applied, every other address quiet, the held
+    ones among them.
+
+    Args:
+        plan: The plan as `terraform show -json` writes it
+        step: The rotate step, checkpoint, apply, confirm or record
+        state: The state pulled under the group before the plan
+        output: The snapshot envelope's output, the root output the step's apply writes
+        schema: The provider schema `terraform providers schema -json` writes, or None
+
+    Returns:
+        One finding per fault, names alone and never a value
+
+    Raises:
+        Refused: When the step is none of the rotate mode's, or a phase's apply finds no pending intent at the head
+    """
+    if step not in ROTATE_STEPS:
+        raise Refused(f"the rotate step {step!r} is none of {', '.join(ROTATE_STEPS)}")
+    found = _plan_shape_findings(plan) + _rotate_output_findings(plan, step, output)
+    facts: dict = {}
+    if step == "apply":
+        stored = anchor_output(state)
+        if stored is None or not stored["pending"]:
+            raise Refused("the state's head is no pending intent, so no phase is applied")
+        facts = intent_fields(stored["head"])["facts"]
+    changes: dict[str, dict] = {}
+    for change in plan.get("resource_changes") or []:
+        if not isinstance(change, dict):
+            raise Refused("the plan holds a resource change that is no object")
+        found.extend(_change_shape_findings(change))
+        address = change.get("address")
+        actions = (change.get("change") or {}).get("actions")
+        if change.get("deposed"):
+            continue
+        if address in facts:
+            changes[address] = change
+        elif actions not in QUIET_ACTIONS:
+            found.append(f"{address} plans {actions}, and the rotate step {step} changes no address but its phase's")
+    sides = fact_sides(state, facts, schema)
+    for address in sorted(facts):
+        change = changes.get(address)
+        specs  = _attribute_specs(schema, (change or {}).get("provider_name"), (change or {}).get("type"))
+        found.extend(_transition_findings(address, facts[address], sides[address], change, specs))
+    return found
+
+# ======================================================================================================================
 # CLI
 # ======================================================================================================================
 
@@ -2885,6 +3341,14 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     anchor_cmd.add_argument("--rotate-entry", default = "")
     anchor_cmd.add_argument("--release", default = "")
     anchor_cmd.add_argument("--commit", default = "")
+    anchor_cmd.add_argument("--schema", default = None)
+
+    check_rotate_cmd = sub.add_parser("rotate-check", help = "hold a rotate step's plan to exactly what its step makes")
+    check_rotate_cmd.add_argument("--plan", required = True)
+    check_rotate_cmd.add_argument("--state", required = True)
+    check_rotate_cmd.add_argument("--step", choices = ROTATE_STEPS, required = True)
+    check_rotate_cmd.add_argument("--snapshot", required = True)
+    check_rotate_cmd.add_argument("--schema", required = True)
 
     marker_cmd = sub.add_parser("marker", help = "hold the state's release marker to the release the caller resolved")
     marker_cmd.add_argument("--state", required = True)
@@ -3230,6 +3694,7 @@ def main(argv: list[str] | None = None) -> int:
                     functools.partial(_attested, keys = keys, repository = repository),
                     args.release,
                     args.commit,
+                    None if args.schema is None else _read_json(args.schema),
                 )
                 print(f"==> {account}")
                 _write_output("hold_kind", kind)
@@ -3237,6 +3702,15 @@ def main(argv: list[str] | None = None) -> int:
                 Path(args.out).write_text(envelope, encoding = "ascii")
                 print(f"==> the snapshot written, {args.out}")
             return 0
+        if args.command == "rotate-check":
+            found = rotation_plan_findings(
+                _plan_of(Path(args.plan).read_bytes()),
+                args.step,
+                _state_of(Path(args.state).read_bytes(), "state"),
+                snapshot_output(args.snapshot),
+                _read_json(args.schema),
+            )
+            return _report(found, f"The rotation's checker, the rotate step {args.step}")
         if args.command == "anchor-public":
             return _anchor_public_command(args)
         if args.command == "reservations":

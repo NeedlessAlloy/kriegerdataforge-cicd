@@ -39,6 +39,9 @@ FACTS = {
     },
 }
 
+# the two sides of a fact a state's address may hold, anything else neither
+FACT_SIDES = ("before", "after")
+
 # the pointer after phase 1, B accepted beside A
 PHASE_ONE = {"EXAMPLE_SESSION_SECRET": {"accepted": "B", "active": "A", "phase": 1}}
 
@@ -60,18 +63,27 @@ def rotation_state(
     head: dict | None = BOOT,
     applied: dict | None = None,
     pending: bool = False,
+    secret_side: str | None = None,
+    accepted_side: str | None = None,
 ) -> dict:
     """
-    A pulled state, its addresses at the facts' side, the anchor's output recording head and applied, none where head
-    is None.
+    A pulled state, its addresses at the facts' side, or each at its own, before, after or neither, the anchor's
+    output recording head and applied, none where head is None.
     """
+    secret    = secret_side or side
+    accepted  = accepted_side or side
+    comment   = {"before": "", "after": "accepts B"}.get(secret, "another comment")
     instances = [
         instance("EXAMPLE_INPUT", value_wo_version = 3),
-        instance("EXAMPLE_SESSION_SECRET", value_wo_version = 7, comment = "accepts B" if side == "after" else ""),
+        instance("EXAMPLE_SESSION_SECRET", value_wo_version = 7 if secret in FACT_SIDES else 8, comment = comment),
     ]
-    if side == "after":
+    if accepted != "before":
         instances.append(
-            instance("EXAMPLE_SESSION_SECRET_ACCEPTED", value_wo_version = 9, target = ["production", "preview"]),
+            instance(
+                "EXAMPLE_SESSION_SECRET_ACCEPTED",
+                value_wo_version = 9 if accepted == "after" else 8,
+                target = ["production", "preview"],
+            ),
         )
     state: dict = {
         "version": 4,
@@ -122,6 +134,34 @@ def rotation_intent(
     })
     intent.update(changed)
     return intent
+
+
+def variable_object(index: str, *, version: int | None = None, text: str | None = None, sensitive: bool = True) -> dict:
+    """
+    A variable as a state holds it, its value write only and so null, a secret's version the bytes' own or a public
+    text, and its targets a set.
+    """
+    return {
+        "id": f"id-{index.lower()}",
+        "key": index,
+        "value": None,
+        "value_wo_version": version,
+        "text": text,
+        "target": ["preview", "production"],
+        "sensitive": sensitive,
+        "comment": "",
+    }
+
+
+def created(attributes: dict) -> dict:
+    """
+    A create's fact after, every attribute the plan knows named, the id the provider computes and every null left
+    out, a write only value among them (Round Table 129, L6).
+    """
+    return {
+        "present": True,
+        "attributes": {name: value for name, value in attributes.items() if name != "id" and value is not None},
+    }
 
 
 def completion(after: dict) -> dict:

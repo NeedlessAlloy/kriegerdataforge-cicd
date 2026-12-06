@@ -1927,11 +1927,13 @@ class TestTheWritersHead:
         lines = _shell_lines(step["run"])
         assert "apply|gate-plan|deploy|acceptance|repair) writes=true ;;" in lines
         # the rotate mode no deferring writer, its own step deciding what a pending intent allows, an intent's steps
-        # held to the run's release and commit (step 3d-3, Round Table 126, L10)
+        # held to the run's release and commit (step 3d-3, Round Table 126, L10), and the provider schema read so a
+        # set is compared by its members (Round Table 129, L7)
         rotate = lines.index("rotate)")
-        assert lines[rotate + 1:rotate + 4] == [
+        assert lines[rotate + 1:rotate + 5] == [
             "writes=false",
-            'rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT")',
+            'rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT"',
+            '--schema "$RUNNER_TEMP/schema.json")',
             ";;",
         ]
         assert lines[-1].endswith('--writes "$writes" "${rotate[@]}"')
@@ -2051,3 +2053,61 @@ class TestTheWritersHead:
         held = lines.index('python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"')
         push = next(i for i, line in enumerate(lines) if "state push -force" in line)
         assert bind < own < held < push
+
+# ======================================================================================================================
+# The rotation's checker and the plan applied (the design's 5.9, Round Table 129, step 3d-3b)
+# ======================================================================================================================
+
+class TestTheRotationsChecker:
+    """
+    Every rotate step's plan held by the rotation's checker right after the plan's digest, before any release script
+    reads it, the binary applied held to that digest, and none of the gate's seal, artifact or claim in the mode.
+    """
+    def test_the_checker_runs_in_every_rotate_step_before_any_release_script_reads_the_plan(self, flow):
+        steps = _steps(flow, "run")
+        check = steps[_index(steps, "Check the rotate step's plan, the rotation's checker")]
+        assert check["if"] == "inputs.mode == 'rotate'"
+        assert check["env"]["STEP"] == "${{ inputs.rotate_step }}"
+        assert " ".join(check["run"].split()) == (
+            'python3 "$HELPER" rotate-check --plan "$RUNNER_TEMP/tfplan.proof.json" --state "$RUNNER_TEMP/before.json"'
+            ' --step "$STEP" --snapshot "$RUNNER_TEMP/tf-snapshot.json" --schema "$RUNNER_TEMP/schema.json"'
+        )
+        assert _index(steps, "Record the plan's digest") + 1 == _index(steps, "Check the rotate step's plan")
+        assert _index(steps, "Check the rotate step's plan") < _index(steps, "Build the run's rules")
+        assert _index(steps, "Read the provider schema") < _index(steps, "Read the anchor from the state's head")
+
+
+    def test_the_phases_apply_is_no_longer_refused_and_the_no_change_hold_is_not_the_modes(self, flow):
+        steps = _steps(flow, "run")
+        hold  = steps[_index(steps, "Hold the rotate step to its mode")]
+        assert "checkpoint|apply|confirm|record) ;;" in _shell_lines(hold["run"])
+        assert "rotation's checker" not in hold["run"]
+        quiet = steps[_index(steps, "Hold the plan to a plan of no changes")]
+        assert "rotate" not in quiet["if"]
+
+
+    def test_the_plan_applied_is_held_to_the_digest_the_checker_read(self, flow):
+        steps = _steps(flow, "run")
+        held  = steps[_index(steps, "Hold the plan to the one the rotation's checker read")]
+        assert held["if"] == "inputs.mode == 'rotate'"
+        assert held["env"]["PLAN_SHA256"] == "${{ steps.digest.outputs.plan_sha256 }}"
+        lines = _shell_lines(held["run"])
+        assert 'held="$(sha256sum "$RUNNER_TEMP/tfplan" | cut -d\' \' -f1)"' in lines
+        assert 'if [ -z "$PLAN_SHA256" ] || [ "$held" != "$PLAN_SHA256" ]; then' in lines
+        # only the head's hold, which runs no release script, between it and the apply in the rotate mode
+        first = _index(steps, "Hold the plan to the one the rotation's checker read") + 1
+        after = steps[first:_index(steps, "Terraform apply")]
+        ran   = [step["name"] for step in after if "rotate" in str(step.get("if", ""))]
+        assert ran == ["Hold the state's head to this run's read, just before the write"]
+
+
+    @pytest.mark.parametrize("name", [
+        "Seal the gate's manifest",
+        "Keep the plan and its manifest",
+        "Download the sealed plan back by this run's id (acceptance)",
+        "Verify the downloaded copy (acceptance)",
+        "Claim the gate run",
+    ])
+    def test_no_seal_artifact_or_claim_runs_in_the_rotate_mode(self, flow, name):
+        steps = _steps(flow, "run")
+        assert "rotate" not in str(steps[_index(steps, name)].get("if", ""))

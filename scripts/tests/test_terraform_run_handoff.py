@@ -24,7 +24,7 @@ import pytest
 import terraform_run as tr
 import yaml
 from tests.oidc_fakes import published_keys
-from tests.rotation_states import completion, rotation_intent
+from tests.rotation_states import ACCEPTED, OUTSIDE, SECRET, completion, rotation_intent
 from tests.rotation_states import rotation_state as _rotate_state
 from tests.test_terraform_run_anchor import KEY, KID, _attested
 from tests.workflow_runner import expand, posix_env, run_job, run_job_with_outputs
@@ -63,6 +63,42 @@ ROTATE_DIGEST = tr.entry_digest(ROTATE_INTENT)
 PENDING       = _rotate_state(side = "after", head = ROTATE_INTENT, applied = BOOT, pending = True)
 CONFIRMED     = _rotate_state(side = "after", head = ROTATE_INTENT, applied = ROTATE_INTENT)
 DONE          = completion(ROTATE_INTENT)
+
+# the intent checkpointed with every address still before, which its phase's apply finds, and the plan that apply
+# makes, the secret's public attribute moving and the accepted one created, no value unknown (Round Table 129)
+CHECKPOINTED = _rotate_state(head = ROTATE_INTENT, applied = BOOT, pending = True)
+PHASE_PLAN   = {
+    "resource_changes": [
+        {
+            "address": SECRET,
+            "change": {
+                "actions": ["update"],
+                "before": {"value_wo_version": 7, "comment": ""},
+                "after": {"value_wo_version": 7, "comment": "accepts B"},
+                "after_unknown": {},
+            },
+        },
+        {
+            "address": ACCEPTED,
+            "change": {
+                "actions": ["create"],
+                "before": None,
+                "after": {"value_wo_version": 9, "target": ["production", "preview"]},
+                "after_unknown": {},
+            },
+        },
+    ],
+    "output_changes": {},
+}
+
+# the steps a gate's plan crosses runs by, none of which the rotate mode's one job takes (Round Table 129, L15)
+SEAL_STEPS = (
+    "Seal the gate's manifest",
+    "Keep the plan and its manifest",
+    "Download the sealed plan back by this run's id (acceptance)",
+    "Verify the downloaded copy (acceptance)",
+    "Claim the gate run",
+)
 
 # the search file contract 2's preflight and plan proof read, and the snapshot's file
 SEARCH = ' --search "$RUNNER_TEMP/tf-search.json"'
@@ -150,7 +186,7 @@ TEMP    = os.environ.get("RUNNER_TEMP", "")
 HANDOFF = {
     "run-contract", "at-least", "identity", "secrets-file", "enrollment", "anchor", "state-digest", "seal",
     "seal-version", "verify", "anchor-public", "recovery-hold", "head-digest", "reservations", "held-versions",
-    "no-changes", "marker",
+    "no-changes", "marker", "rotate-check",
 }
 WATCHED = ("TF_ROTATION_SNAPSHOT", "TF_ROTATION_HELD_VERSIONS", "TF_ROTATION_HOLD_KIND", "MANIFEST_PATH")
 WRITES  = {"tf_inputs.py": ("--var-file", "--hashes", "--search"), "tf_state_rules.py": ("--existing-out",
@@ -232,7 +268,11 @@ elif args[:1] == ["plan"]:
     Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("-out="))).write_text("plan", encoding = "utf-8")
     sys.exit(2)
 elif args[:1] == ["show"]:
-    print(json.dumps({"resource_changes": [], "output_changes": {}}) if "-json" in args else "no changes")
+    # a plan of no changes, or the plan a test names
+    named = os.environ.get("FAKE_PLAN", "")
+    quiet = json.dumps({"resource_changes": [], "output_changes": {}})
+    shown = Path(named).read_text(encoding = "utf-8") if named else quiet
+    print(shown if "-json" in args else "no changes")
 elif args[:2] == ["output", "-raw"]:
     print("v1.0.0", end = "")
 '''
@@ -466,6 +506,7 @@ def _run(
     rotate_step: str = "",
     rotate_entry: str = "",
     jwks: dict | None = None,
+    plan: dict | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """
     The run job run once, the workflow's own unless a changed one is given, answering each step's outcome and every
@@ -495,6 +536,8 @@ def _run(
     (tmp_path / "backup.json").write_text(json.dumps(backup if backup is not None else stored), encoding = "utf-8")
     if moved is not None:
         (tmp_path / "moved.json").write_text(json.dumps(moved), encoding = "utf-8")
+    if plan is not None:
+        (tmp_path / "plan.json").write_text(json.dumps(plan), encoding = "utf-8")
     listed = "".join(json.dumps(row) + "\n" for row in deployments or [])
     (tmp_path / "deployments.jsonl").write_text(listed, encoding = "utf-8")
     (tmp_path / "runs.json").write_text(json.dumps(runs or {}), encoding = "utf-8")
@@ -517,6 +560,7 @@ def _run(
         "FAKE_DEPLOYMENTS": (tmp_path / "deployments.jsonl").as_posix(),
         "FAKE_RUNS": (tmp_path / "runs.json").as_posix(),
         "FAKE_STATE_MOVED": (tmp_path / "moved.json").as_posix() if moved is not None else "",
+        "FAKE_PLAN": (tmp_path / "plan.json").as_posix() if plan is not None else "",
         "FAKE_ANCHOR": (tmp_path / "anchor.jsonl").as_posix(),
         "FAKE_JWKS": (tmp_path / "jwks.json").as_posix(),
         "FAKE_INSTALLED": (tmp_path / "installed.txt").as_posix(),
@@ -1149,10 +1193,12 @@ def test_a_checkpoint_hands_the_preflight_its_envelope_and_the_hold_then_applies
     assert preflight["env"]["TF_ROTATION_HOLD_KIND"] == "intent"
     assert json.loads(preflight["env"]["TF_ROTATION_HELD_VERSIONS"]) == tr.state_versions(state)
     assert all(call["env"]["TF_ROTATION_HELD_VERSIONS"] is None for call in releases if call is not preflight)
-    # the reservations read before any plan, the plan held to no change but the anchor output's, then the apply
+    # the reservations read before any plan, the plan held by the rotation's checker, then the apply of that plan
     assert _ran(steps, "Hold the run to the live reservations, before any plan") == "success"
-    assert _ran(steps, "Hold the plan to a plan of no changes") == "success"
+    assert _ran(steps, "Check the rotate step's plan, the rotation's checker") == "success"
+    assert _ran(steps, "Hold the plan to a plan of no changes") == "skipped"
     assert _ran(steps, "Hold the state's head to this run's read, just before the write") == "success"
+    assert _ran(steps, "Hold the plan to the one the rotation's checker read") == "success"
     assert _terraform(calls, "apply") and _ran(steps, "Return what the rotate step proved") == "success"
 
 
@@ -1218,7 +1264,7 @@ def test_a_checkpoint_or_a_recorded_decision_defers_to_a_live_gate(tmp_path, ste
 
 @pytest.mark.parametrize("step, entry, older, match", [
     ("", ROTATE_DIGEST, False, "names one step"),
-    ("apply", ROTATE_DIGEST, False, "rotation's checker"),
+    ("rotate", ROTATE_DIGEST, False, "names one step"),
     ("checkpoint", "", False, "no entry's digest"),
     ("checkpoint", "A" * 64, False, "no entry's digest"),
     ("checkpoint", ROTATE_DIGEST, True, "never an older one"),
@@ -1299,3 +1345,90 @@ def test_a_head_moved_since_the_rotate_steps_read_stops_it_before_the_apply(tmp_
     )
     assert _stopped(steps) == ["Hold the state's head to this run's read, just before the write"]
     assert _terraform(calls, "plan") and not _terraform(calls, "apply")
+
+# ======================================================================================================================
+# The phase's apply, held by the rotation's checker (the design's 5.9, Round Table 129, step 3d-3b)
+# ======================================================================================================================
+
+def test_a_phases_apply_makes_its_transitions_and_applies_the_plan_its_checker_read(tmp_path):
+    steps, calls = _rotate(
+        tmp_path,
+        "apply",
+        CHECKPOINTED,
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = PHASE_PLAN,
+    )
+    assert _failed(steps) == []
+    snapshot = json.loads(_preflight(calls)["env"]["TF_ROTATION_SNAPSHOT"])
+    assert snapshot["resources"] == ROTATE_INTENT["resources"]
+    assert snapshot["output"] == {"applied": BOOT, "head": ROTATE_INTENT, "pending": True}
+    assert _ran(steps, "Check the rotate step's plan, the rotation's checker") == "success"
+    assert _ran(steps, "Hold the plan to the one the rotation's checker read") == "success"
+    # the release's rules built from the plan after the checker passed, the call a refusal never reaches
+    assert any("--full-out" in call["argv"] for call in _releases(calls))
+    # the binary applied is the one the stub's plan wrote and the checker's JSON was decoded from
+    assert [call["plan_sha256"] for call in _terraform(calls, "apply")] == [hashlib.sha256(b"plan").hexdigest()]
+    assert all(_ran(steps, name) == "skipped" for name in SEAL_STEPS)
+    assert not [row for row in _deployments_written(tmp_path) if tr.CLAIM_KEY in (row.get("payload") or {})]
+
+
+def test_an_apply_resumed_after_a_partial_result_makes_the_rest_alone(tmp_path):
+    # the secret's change proved by a failed apply, the accepted one's create the plan's (Round Table 129, L3)
+    state = _rotate_state(head = ROTATE_INTENT, applied = BOOT, pending = True, secret_side = "after")
+    plan  = copy.deepcopy(PHASE_PLAN)
+    held  = {"value_wo_version": 7, "comment": "accepts B"}
+    plan["resource_changes"][0]["change"].update({"actions": ["no-op"], "before": held, "after": held})
+    steps, calls = _rotate(tmp_path, "apply", state, [_attested(BOOT), _attested(ROTATE_INTENT)], plan = plan)
+    assert _failed(steps) == [] and _terraform(calls, "apply")
+
+
+def test_a_phases_plan_changing_another_address_stops_at_the_checker(tmp_path):
+    plan = copy.deepcopy(PHASE_PLAN)
+    plan["resource_changes"].append({
+        "address": OUTSIDE,
+        "change": {"actions": ["update"], "before": {"value_wo_version": 3}, "after": {"value_wo_version": 4}},
+    })
+    steps, calls = _rotate(tmp_path, "apply", CHECKPOINTED, [_attested(BOOT), _attested(ROTATE_INTENT)], plan = plan)
+    assert _stopped(steps) == ["Check the rotate step's plan, the rotation's checker"]
+    assert OUTSIDE in next(step for step in steps if step["outcome"] == "failure")["stdout"]
+    assert not _terraform(calls, "apply")
+    # the release's rules built from the plan, its first script to read it, never run after a refusal
+    assert all("--full-out" not in call["argv"] for call in _releases(calls))
+
+
+def test_drift_in_a_checkpoint_stops_it_before_pending_is_set(tmp_path):
+    # an outside change a refresh found, which the checkpoint's apply would write into the state (Round Table 129, L2)
+    plan = {
+        "resource_changes": [],
+        "output_changes": {},
+        "resource_drift": [{"address": OUTSIDE, "change": {"actions": ["update"]}}],
+    }
+    steps, calls = _rotate(
+        tmp_path,
+        "checkpoint",
+        _rotate_state(),
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = plan,
+    )
+    assert _stopped(steps) == ["Check the rotate step's plan, the rotation's checker"]
+    assert not _terraform(calls, "apply")
+
+
+def test_a_plan_changed_after_its_check_is_refused_before_the_apply(tmp_path):
+    flow  = yaml.safe_load(WORKFLOW.read_text(encoding = "utf-8"))
+    job   = copy.deepcopy(flow["jobs"]["run"])
+    names = [step.get("name") for step in job["steps"]]
+    job["steps"].insert(names.index("Check the rotate step's plan, the rotation's checker") + 1, {
+        "name": "Change the plan after its check",
+        "run": 'printf other > "$RUNNER_TEMP/tfplan"',
+    })
+    steps, calls = _rotate(
+        tmp_path,
+        "apply",
+        CHECKPOINTED,
+        [_attested(BOOT), _attested(ROTATE_INTENT)],
+        plan = PHASE_PLAN,
+        job = job,
+    )
+    assert _stopped(steps) == ["Hold the plan to the one the rotation's checker read"]
+    assert not _terraform(calls, "apply")

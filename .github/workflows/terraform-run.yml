@@ -786,8 +786,7 @@ jobs:
             exit 0
           fi
           case "$STEP" in
-            checkpoint|confirm|record) ;;
-            apply) echo "::error::the phase's apply waits on the rotation's checker, not built yet"; exit 1 ;;
+            checkpoint|apply|confirm|record) ;;
             *) echo "::error::the rotate mode names one step, checkpoint, apply, confirm or record"; exit 1 ;;
           esac
           if ! printf '%s' "$ENTRY" | grep -qxE '[0-9a-f]{64}'; then
@@ -1156,7 +1155,8 @@ jobs:
             validate) if [ -n "$CERTIFY" ]; then writes=true; else writes=false; fi ;;
             rotate)
               writes=false
-              rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT")
+              rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT"
+                --schema "$RUNNER_TEMP/schema.json")
               ;;
             *) writes=false ;;
           esac
@@ -1404,6 +1404,18 @@ jobs:
         if: inputs.mode != 'repair'
         run: echo "plan_sha256=$(sha256sum "$RUNNER_TEMP/tfplan" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
+      # ── rotate, the rotation's checker on the JSON decoded from the saved binary, before any release script reads
+      #    it, every drift refused in every step, a checkpoint, a confirmation and a recorded decision changing no
+      #    resource, and a phase's apply making exactly the pending intent's transitions not yet applied (the design's
+      #    5.9, Round Table 129, the owner's choices of 2026-12-04) ───────────────────────────────────────────────────
+      - name: Check the rotate step's plan, the rotation's checker
+        if: inputs.mode == 'rotate'
+        env:
+          STEP: ${{ inputs.rotate_step }}
+        run: >-
+          python3 "$HELPER" rotate-check --plan "$RUNNER_TEMP/tfplan.proof.json" --state "$RUNNER_TEMP/before.json"
+          --step "$STEP" --snapshot "$RUNNER_TEMP/tf-snapshot.json" --schema "$RUNNER_TEMP/schema.json"
+
       # the full rules for the state after this run's write and the stored state's own inventory, from the plan it
       # applies, never from the state judged or the variables file (Round Table 88, L5, L7 and L8)
       - name: Build the run's rules
@@ -1459,11 +1471,10 @@ jobs:
 
       # the anchor's root output may move only to the output the run's snapshot names, a recorded head's one change,
       # and the helper reads no snapshot where the anchor's check wrote none (the terraform rotation's design, 5.15).
-      # A rotate step's checkpoint, confirmation and recorded decision change that output alone
+      # Every rotate step is the rotation's checker's instead, run before any release script reads the plan
       - name: Hold the plan to a plan of no changes
         if: >-
           (inputs.mode == 'validate' && inputs.certify_digest == '') || inputs.mode == 'acceptance'
-          || (inputs.mode == 'rotate' && inputs.rotate_step != 'apply')
         run: >-
           python3 "$HELPER" no-changes --plan "$RUNNER_TEMP/tfplan.json" --release "v$RELEASE"
           --snapshot "$RUNNER_TEMP/tf-snapshot.json"
@@ -1615,6 +1626,22 @@ jobs:
             ${{ runner.temp }}/sealed/manifest.json
           retention-days: 3
           if-no-files-found: error
+
+      # ── rotate, the binary applied held to the one the rotation's checker read, in place of a seal, since the plan
+      #    and its apply share this job and no rerun is admitted, only the head's hold, which runs no release script,
+      #    standing between it and the apply (Round Table 129, L15 with L4, the owner's choice of 2026-12-04) ──────────
+      - name: Hold the plan to the one the rotation's checker read
+        if: inputs.mode == 'rotate'
+        env:
+          PLAN_SHA256: ${{ steps.digest.outputs.plan_sha256 }}
+        run: |
+          set -euo pipefail
+          held="$(sha256sum "$RUNNER_TEMP/tfplan" | cut -d' ' -f1)"
+          if [ -z "$PLAN_SHA256" ] || [ "$held" != "$PLAN_SHA256" ]; then
+            echo "::error::the plan about to be applied is not the one the rotation's checker read"
+            exit 1
+          fi
+          echo "the plan applied is the one the rotation's checker read, sha256 $held"
 
       # ── acceptance, the deploy's handoff on DEV in one job, the artifact brought back by this run's own id and its
       #    copy verified by the deploy's own script against the values this job computed (D-106) ─────────────────────

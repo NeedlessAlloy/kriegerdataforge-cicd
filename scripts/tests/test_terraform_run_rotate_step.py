@@ -170,10 +170,26 @@ class TestThePhase:
             _step(step, DIGEST, _state(), [_attested(BOOT), _attested(INTENT)])
 
 
-    def test_an_apply_finding_the_phase_partly_applied_leaves_it_to_the_reconciliation(self):
-        partly = _state(side = "after", head = INTENT, applied = BOOT, pending = True)
-        with pytest.raises(Refused, match = "reconciliation decides"):
-            _step("apply", DIGEST, partly, [_attested(BOOT), _attested(INTENT)])
+    @pytest.mark.parametrize(
+        "secret, accepted, done",
+        [("after", "before", 1), ("before", "after", 1), ("after", "after", 2)],
+        ids = ["secret-after", "accepted-after", "all-after"],
+    )
+    def test_an_apply_finds_a_partial_result_a_failed_apply_proved_and_finishes_it(self, secret, accepted, done):
+        # each address at its fact before or after, the transitions not yet applied the plan's (Round Table 129, L3)
+        partly = _state(head = INTENT, applied = BOOT, pending = True, secret_side = secret, accepted_side = accepted)
+        envelope, kind, account = _step("apply", DIGEST, partly, [_attested(BOOT), _attested(INTENT)])
+        assert kind == "intent" and _snapshot(envelope)["resources"] == PHASE_ONE
+        assert f"{done} of 2 addresses already after" in account
+
+
+    @pytest.mark.parametrize("secret, accepted", [("neither", "before"), ("after", "neither")])
+    def test_an_apply_finding_an_address_at_neither_side_leaves_it_to_the_reconciliation(self, secret, accepted):
+        lost = _state(head = INTENT, applied = BOOT, pending = True, secret_side = secret, accepted_side = accepted)
+        with pytest.raises(Refused, match = "reconciliation decides") as caught:
+            _step("apply", DIGEST, lost, [_attested(BOOT), _attested(INTENT)])
+        assert (SECRET in str(caught.value)) == (secret == "neither")
+        assert "another comment" not in str(caught.value)
 
 
     def test_the_confirmation_makes_the_intent_applied(self):
@@ -272,11 +288,14 @@ class TestEveryStep:
             ({"commit": "A" * 40}, "full commit"),
             ({"commit": "a" * 39}, "full commit"),
             ({"resources": {"EXAMPLE_SESSION_SECRET": {"active": "C", "accepted": None, "phase": 1}}}, "pointer"),
+            # a fact asking no change of its address (Round Table 129, L14)
+            ({"facts": {ACCEPTED: {"before": {"present": False}, "after": {"present": False}}}}, "no transition"),
+            ({"facts": {SECRET: {"before": FACTS[SECRET]["after"], "after": FACTS[SECRET]["after"]}}}, "no transition"),
         ],
         ids = [
             "no-facts", "one-side", "empty-address", "present-alone", "present-one", "a-fraction", "nameless",
             "applied", "proof", "release-no-v", "release-two-numbers", "release-none", "commit-upper", "commit-short",
-            "pointer",
+            "pointer", "absent-both", "same-both",
         ],
     )
     def test_an_intent_not_as_frozen_is_refused(self, changed, match):
