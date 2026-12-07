@@ -32,6 +32,17 @@ DROPS  = ["TF_STATE_PG_CONN_STR", "TF_STATE_RECOVERY_CONN_STR", "TF_MANIFEST_KEY
 # a backend identity the proof records bind, made up
 IDENTITY = "db.example.test:5432/terraform?schema=dev"
 
+# the least bootstrap and the intent chained to it, the design's 5.15 vectors, as the anchor's root output holds them
+BOOTSTRAP  = {"environment": "dev", "kind": "bootstrap", "predecessor": None, "v": 1}
+INTENT     = {
+    "environment": "dev",
+    "kind": "intent",
+    "predecessor": "30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c",
+    "v": 1,
+}
+RECORDED   = {"applied": BOOTSTRAP, "head": BOOTSTRAP, "pending": False}
+CHECKPOINT = {"applied": BOOTSTRAP, "head": INTENT, "pending": True}
+
 # ======================================================================================================================
 # Versions
 # ======================================================================================================================
@@ -149,13 +160,87 @@ class TestNoChanges:
     def test_a_plan_marked_errored_is_a_change(self):
         assert tr.no_change_findings({"errored": True}, "v0.11.0")
 
+
+def _anchor(actions: list[str], after: object, before: object = None) -> dict:
+    return {"rotation_anchor_head": {"actions": actions, "before": before, "after": after}}
+
+
+class TestTheAnchorsOutput:
+    """
+    The anchor's root output may move only to exactly the output the run's snapshot names, a recorded head's one
+    change, every other move a change as before (the terraform rotation's design, 5.15, step 3d-3).
+    """
+    @pytest.mark.parametrize(
+        "change",
+        [_anchor(["create"], RECORDED), _anchor(["update"], CHECKPOINT, RECORDED)],
+        ids = ["the-bootstrap-recorded", "a-checkpoint"],
+    )
+    def test_the_move_to_the_snapshots_output_passes(self, change):
+        expected = change["rotation_anchor_head"]["after"]
+        plan     = _plan([("a", ["no-op"])], {**_marker("v0.10.0", "v0.11.0"), **change})
+        assert tr.no_change_findings(plan, "v0.11.0", expected) == []
+        assert tr.differences(plan, "v0.11.0", expected) == []
+
+
+    def test_with_no_snapshot_every_move_of_the_output_is_a_change(self):
+        found = tr.no_change_findings(_plan([], _anchor(["create"], RECORDED)), "v0.11.0")
+        assert len(found) == 1 and "rotation_anchor_head" in found[0] and "snapshot" in found[0]
+
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            {**CHECKPOINT, "pending": False},
+            {**CHECKPOINT, "pending": 1},
+            {**CHECKPOINT, "head": BOOTSTRAP},
+            {**CHECKPOINT, "extra": True},
+            None,
+            json.dumps(CHECKPOINT),
+        ],
+        ids = ["pending-flipped", "pending-one", "another-head", "an-extra-key", "unknown", "a-string"],
+    )
+    def test_a_move_to_anything_else_is_a_change(self, after):
+        plan = _plan([], _anchor(["update"], after, RECORDED))
+        assert len(tr.no_change_findings(plan, "v0.11.0", CHECKPOINT)) == 1
+
+
+    def test_the_outputs_delete_is_a_change_whatever_the_snapshot(self):
+        plan = _plan([], _anchor(["delete"], None, RECORDED))
+        assert len(tr.no_change_findings(plan, "v0.11.0", RECORDED)) == 1
+
+
+    def test_a_resource_change_beside_the_admitted_move_is_still_a_change(self):
+        plan  = _plan([("a.b", ["update"])], _anchor(["update"], CHECKPOINT, RECORDED))
+        found = tr.no_change_findings(plan, "v0.11.0", CHECKPOINT)
+        assert found == ["a.b plans ['update']"]
+
+
+    def test_the_cli_reads_the_snapshots_output_and_none_where_no_file_is(self, tmp_path):
+        plan     = tmp_path / "plan.json"
+        snapshot = tmp_path / "tf-snapshot.json"
+        plan.write_text(json.dumps(_plan([], _anchor(["update"], CHECKPOINT, RECORDED))), encoding = "utf-8")
+        argv = ["no-changes", "--plan", str(plan), "--release", "v0.11.0", "--snapshot", str(snapshot)]
+        assert tr.main(argv) == 1
+        snapshot.write_text(tr.snapshot_envelope("dev", True, CHECKPOINT), encoding = "utf-8")
+        assert tr.main(argv) == 0
+
+
+    @pytest.mark.parametrize("text", ["[]", "{}", '{"output": 3}', "not json"])
+    def test_a_snapshot_that_is_no_envelope_is_refused(self, tmp_path, text):
+        plan     = tmp_path / "plan.json"
+        snapshot = tmp_path / "tf-snapshot.json"
+        plan.write_text(json.dumps(_plan([])), encoding = "utf-8")
+        snapshot.write_text(text, encoding = "utf-8")
+        argv = ["no-changes", "--plan", str(plan), "--release", "v0.11.0", "--snapshot", str(snapshot)]
+        assert tr.main(argv) == 2
+
 # ======================================================================================================================
 # The sealed plan manifest
 # ======================================================================================================================
 
 def _fields(**overrides) -> dict:
     fields = {
-        "schema": 1,
+        "schema": tr.MANIFEST_SCHEMA,
         "gate_run_id": "9",
         "gate_run_attempt": "1",
         "environment": "prod",
@@ -165,6 +250,7 @@ def _fields(**overrides) -> dict:
         "terraform_version": "1.17.1",
         "lock_sha256": "b" * 64,
         "secret_hashes": {"module.a.secret[\"X\"]": "c" * 64},
+        "anchor_head": "none",
         "created_at": "2026-11-11T08:00:00Z",
     }
     fields.update(overrides)
@@ -216,6 +302,7 @@ class TestSeal:
         ("plan_sha256", "e" * 64),
         ("lock_sha256", "e" * 64),
         ("secret_hashes", {"module.a.secret[\"X\"]": "e" * 64}),
+        ("anchor_head", "a" * 64),
     ])
     def test_each_field_must_equal_the_deploys_own(self, field, value):
         found = tr.verify(tr.seal(_fields(), KEY), KEY, _expected(**{field: value}), NOW, floor = "1.17.0")
@@ -258,7 +345,7 @@ class TestSeal:
 
 
     def test_a_manifest_of_another_schema_is_refused(self):
-        manifest = tr.seal(_fields(schema = 2), KEY)
+        manifest = tr.seal(_fields(schema = tr.MANIFEST_SCHEMA + 1), KEY)
         assert tr.verify(manifest, KEY, _expected(), NOW, floor = "1.17.0")
 
 
@@ -266,8 +353,70 @@ class TestSeal:
         assert tr.verify({"fields": _fields()}, KEY, _expected(), NOW, floor = "1.17.0")
 
 
+    @pytest.mark.parametrize("sealed, own", [("a" * 64, "b" * 64), ("a" * 64, "none"), ("none", "b" * 64)])
+    def test_a_head_moved_since_the_gate_names_a_new_gate(self, sealed, own):
+        # the gate's planned from head held to the deploy's own read, refused before the claim (Round Table 125)
+        found = tr.verify(
+            tr.seal(_fields(anchor_head = sealed), KEY),
+            KEY,
+            _expected(anchor_head = own),
+            NOW,
+            floor = "1.17.0",
+        )
+        assert found == ["the manifest's anchor_head is not the deploy's own" + tr.HEAD_CAUSE]
+
+
+    @pytest.mark.parametrize("check", ["verify", "seal"])
+    def test_a_gate_sealed_before_the_change_is_refused_naming_a_new_gate(self, check):
+        # a manifest of the older schema and no anchor_head, a gate in flight at the merge
+        old    = {key: value for key, value in _fields(schema = 1).items() if key != "anchor_head"}
+        sealed = tr.seal(old, KEY)
+        found  = (
+            tr.verify(sealed, KEY, _expected(), NOW, floor = "1.17.0") if check == "verify"
+            else tr.seal_findings(sealed, KEY, floor = "1.17.0")
+        )
+        assert found and found[0].endswith(tr.SCHEMA_CAUSE)
+        assert check == "seal" or any("anchor_head" in line for line in found)
+
+
     def test_the_version_verified_is_returned_for_the_install(self):
         assert tr.verified_terraform_version(tr.seal(_fields(), KEY)) == "1.17.1"
+
+
+    def test_the_seals_read_passes_a_sealed_manifest_whatever_its_fields_against_the_deploy(self):
+        # contract 2's deploy reads the seal, schema and floor alone before its Terraform is installed, and the full
+        # verify after its preflight judges every compared field, the age and the hashes (D-119)
+        old = tr.seal(_fields(created_at = "2020-01-01T00:00:00Z", gate_run_id = "10", secret_hashes = {}), KEY)
+        assert tr.seal_findings(old, KEY, floor = "1.17.0") == []
+        assert tr.verify(old, KEY, _expected(), NOW, floor = "1.17.0")
+
+
+    def test_the_seals_read_refuses_a_broken_seal_and_judges_nothing_else(self):
+        manifest = tr.seal(_fields(terraform_version = "1.16.9", schema = 2), KEY)
+        manifest["fields"]["terraform_version"] = "1.17.1"
+        assert tr.seal_findings(manifest, KEY, floor = "1.17.0") == ["the manifest's seal does not hold"]
+        broken   = ["the manifest's seal does not hold"]
+        unsealed = ["the manifest holds no fields or no seal"]
+        assert tr.seal_findings(tr.seal(_fields(), KEY), "kdfmk-another", floor = "1.17.0") == broken
+        assert tr.seal_findings({"fields": _fields()}, KEY, floor = "1.17.0") == unsealed
+        assert tr.seal_findings([], KEY, floor = "1.17.0") == unsealed
+
+
+    @pytest.mark.parametrize("fields, word", [
+        ({"terraform_version": "1.16.9"}, "floor"),
+        ({"terraform_version": "1.17.1; curl"}, "X.Y.Z"),
+        ({"terraform_version": ""}, "X.Y.Z"),
+        ({"schema": tr.MANIFEST_SCHEMA + 1}, "schema"),
+    ])
+    def test_the_seals_read_refuses_a_version_below_the_floor_or_another_schema(self, fields, word):
+        found = tr.seal_findings(tr.seal(_fields(**fields), KEY), KEY, floor = "1.17.0")
+        assert len(found) == 1 and word in found[0]
+        assert tr.verify(tr.seal(_fields(**fields), KEY), KEY, _expected(), NOW, floor = "1.17.0") == found
+
+
+    def test_the_seals_read_refuses_an_empty_key(self):
+        with pytest.raises(Refused):
+            tr.seal_findings(tr.seal(_fields(), KEY), "", floor = "1.17.0")
 
 # ======================================================================================================================
 # The run contract a release declares (design 5.6, Round Table 92, L12)
@@ -814,6 +963,25 @@ class TestCli:
         expected.write_text(json.dumps(_expected()), encoding = "utf-8")
         assert tr.main(["verify", "--manifest", str(manifest), "--expected", str(expected), "--floor", "1.17.0"]) == 0
         assert out.read_text(encoding = "utf-8") == "terraform_version=1.17.1\n"
+
+
+    def test_seal_version_writes_the_sealed_terraform_and_nothing_when_refused(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("TF_MANIFEST_KEY", KEY)
+        out = tmp_path / "out"
+        out.write_text("", encoding = "utf-8")
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text(json.dumps(tr.seal(_fields(), KEY)), encoding = "utf-8")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.17.0"]) == 0
+        assert out.read_text(encoding = "utf-8") == "terraform_version=1.17.1\n"
+        out.write_text("", encoding = "utf-8")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.18.0"]) == 1
+        monkeypatch.setenv("TF_MANIFEST_KEY", "kdfmk-another")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.17.0"]) == 1
+        monkeypatch.delenv("TF_MANIFEST_KEY")
+        assert tr.main(["seal-version", "--manifest", str(manifest), "--floor", "1.17.0"]) == 2
+        assert out.read_text(encoding = "utf-8") == ""
+        assert KEY not in capsys.readouterr().out
 
 
     @pytest.mark.parametrize("version, floor, code", [

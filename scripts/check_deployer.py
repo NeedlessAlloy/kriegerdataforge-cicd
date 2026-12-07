@@ -29,8 +29,15 @@ GITHUB_ACTOR_ID, never by a login and never by its App's id. It is admitted only
 the profile `redeploy`, so any other workflow that calls this check refuses it, and only on a run it both started
 and triggered, a `workflow_dispatch` on its first attempt, the first attempt standing in for the triggering actor,
 which a run carries as a login alone, from the exact caller workflow and ref its grant names for the repo and
-environment. What it may deploy is the deploy job's own check (scripts/deploy_stamp.py). The path taken, `bot` or
-`human`, is written to GITHUB_OUTPUT as `path` when the check allows.
+environment. What it may deploy is the deploy job's own check (scripts/deploy_stamp.py). The path taken, `bot`,
+`human` or `automation`, is written to GITHUB_OUTPUT as `path` when the check allows.
+
+The automation rule. A scheduled run of terraform-run.yml, whose calling job always names its mode, is judged by the
+registry's automation entries alone, checked before every other rule, and never falls back to the logins, since a
+scheduled run carries as its actors whoever last edited the schedule. An entry admits one exact repo, caller workflow
+path and ref, event, mode and environment, read from the run's event, its GITHUB_WORKFLOW_REF and that mode, on the
+run's first attempt alone, its GITHUB_WORKFLOW_SHA a full commit printed with the decision (the terraform rotation's
+design, 5.8). A scheduled run whose job names no mode, a database backup's among them, keeps the logins' rule.
 
 Inputs (CLI flags take precedence over environment variables):
   --repo         / DEPLOY_REPO        / GITHUB_REPOSITORY            e.g. "NeedlessAlloy/fitness-app-frontend"
@@ -42,6 +49,8 @@ Inputs (CLI flags take precedence over environment variables):
   --event        / DEPLOY_EVENT       / GITHUB_EVENT_NAME            the caller's event
   --workflow-ref / DEPLOY_WORKFLOW_REF / GITHUB_WORKFLOW_REF         the caller's workflow path and ref
   --run-attempt  / DEPLOY_RUN_ATTEMPT / GITHUB_RUN_ATTEMPT           the run's attempt
+  --mode         / DEPLOY_MODE                                       the terraform mode, from terraform-run.yml alone
+  --workflow-sha / DEPLOY_WORKFLOW_SHA / GITHUB_WORKFLOW_SHA         the caller's workflow commit
 
 Usage:
     python3 check_deployer.py
@@ -56,6 +65,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -67,6 +77,13 @@ REGISTRY_FILE = Path(__file__).parent / "deployer_registry.json"
 
 # the profile the deploy reusables name, the one place a bot is ever admitted
 DEPLOY_PROFILE = "redeploy"
+
+# the event the automation rule alone judges, and a full commit as GitHub names a workflow's
+SCHEDULED_EVENT = "schedule"
+FULL_COMMIT     = re.compile(r"[0-9a-f]{40}")
+
+# the fields an automation entry names, each matched exactly
+AUTOMATION_FIELDS = ("repo", "workflow", "ref", "event", "mode", "environment")
 
 # ======================================================================================================================
 # Registry helpers
@@ -183,6 +200,73 @@ def is_bot_authorized(
         return False, f"The bot's run calls from {workflow_ref!r}, and its grant names {expected!r} alone."
     return True, f"The bot is admitted to redeploy {repo} [{environment}] from {expected}."
 
+
+def find_scheduled(registry: dict) -> list[dict]:
+    """
+    The registry's automation entries for scheduled runs, each one exact caller, or none.
+
+    Args:
+        registry: the deployer registry
+
+    Returns:
+        list[dict]: the entries that are JSON objects naming every field
+    """
+    entries = (registry.get("automation") or {}).get("scheduled") or []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict) and all(
+        isinstance(entry.get(field), str) and entry.get(field) for field in AUTOMATION_FIELDS
+    )]
+
+
+def is_scheduled_authorized(
+    registry: dict,
+    *,
+    repo: str,
+    environment: str,
+    mode: str,
+    event: str,
+    workflow_ref: str,
+    workflow_sha: str,
+    run_attempt: str,
+) -> tuple[bool, str]:
+    """
+    Return (authorized, human-readable reason) for a scheduled run, admitted by an exact automation entry alone.
+
+    Args:
+        registry: the deployer registry
+        repo: the repository the run is for
+        environment: the environment it names
+        mode: the terraform mode the calling job names
+        event: the caller's event
+        workflow_ref: the caller's workflow path and ref, as GitHub writes it
+        workflow_sha: the caller's workflow commit
+        run_attempt: the run's attempt
+
+    Returns:
+        tuple[bool, str]: whether the run is admitted, and why
+    """
+    if event != SCHEDULED_EVENT:
+        return False, f"The automation rule judges a scheduled run alone, and this run's event is {event!r}."
+    if run_attempt.strip() != "1":
+        return False, f"A scheduled run is admitted on its first attempt alone, and this is attempt {run_attempt!r}."
+    if not FULL_COMMIT.fullmatch(workflow_sha.strip()):
+        return False, "A scheduled run's caller names no full workflow commit."
+    for entry in find_scheduled(registry):
+        expected = f"{entry['repo']}/{entry['workflow']}@{entry['ref']}"
+        if (
+            entry["repo"] == repo and entry["environment"] == environment and entry["mode"] == mode
+            and entry["event"] == event and workflow_ref == expected
+        ):
+            return True, (
+                f"The scheduled {mode} run of {repo} [{environment}] is admitted from {expected} at "
+                f"{workflow_sha.strip()}."
+            )
+    return False, (
+        f"No automation entry admits a scheduled {mode or 'unnamed'} run of {repo} [{environment}] from "
+        f"{workflow_ref!r}, and a scheduled run never falls back to the logins."
+    )
+
 # ======================================================================================================================
 # Output helpers
 # ======================================================================================================================
@@ -236,6 +320,8 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
             "  --event        <- DEPLOY_EVENT / GITHUB_EVENT_NAME",
             "  --workflow-ref <- DEPLOY_WORKFLOW_REF / GITHUB_WORKFLOW_REF",
             "  --run-attempt  <- DEPLOY_RUN_ATTEMPT / GITHUB_RUN_ATTEMPT",
+            "  --mode         <- DEPLOY_MODE",
+            "  --workflow-sha <- DEPLOY_WORKFLOW_SHA / GITHUB_WORKFLOW_SHA",
         )),
     )
     parser.add_argument("--repo", default = None, help = "owner/repo, e.g. NeedlessAlloy/tiffanys-space")
@@ -247,6 +333,8 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--event", default = None, help = "the caller's event")
     parser.add_argument("--workflow-ref", default = None, help = "the caller's workflow path and ref")
     parser.add_argument("--run-attempt", default = None, help = "the run's attempt")
+    parser.add_argument("--mode", default = None, help = "the terraform mode the calling job names")
+    parser.add_argument("--workflow-sha", default = None, help = "the caller's workflow commit")
     return parser.parse_args(argv)
 
 
@@ -281,6 +369,26 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     registry = _load_registry()
+    event    = _resolve(args.event, "DEPLOY_EVENT", "GITHUB_EVENT_NAME")
+    mode     = _resolve(args.mode, "DEPLOY_MODE")
+    # a scheduled terraform run, which names its mode, is the automation rule's alone, first, since its actors are
+    # whoever last edited the schedule. another caller's scheduled run, a backup's, names no mode and keeps the logins
+    if event == SCHEDULED_EVENT and mode.strip():
+        authorized, reason = is_scheduled_authorized(
+            registry,
+            repo = repo,
+            environment = environment,
+            mode = mode,
+            event = event,
+            workflow_ref = _resolve(args.workflow_ref, "DEPLOY_WORKFLOW_REF", "GITHUB_WORKFLOW_REF"),
+            workflow_sha = _resolve(args.workflow_sha, "DEPLOY_WORKFLOW_SHA", "GITHUB_WORKFLOW_SHA"),
+            run_attempt = _resolve(args.run_attempt, "DEPLOY_RUN_ATTEMPT", "GITHUB_RUN_ATTEMPT"),
+        )
+        _emit(reason, ok = authorized)
+        if not authorized:
+            return 1
+        _write_path("automation")
+        return 0
     # a bot is known by its numeric id alone, and a run it started is its rule's, never the logins'
     grants = find_bot(registry, _resolve(args.actor_id, "DEPLOY_ACTOR_ID", "GITHUB_ACTOR_ID"))
     if grants is not None:
@@ -289,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
             repo = repo,
             environment = environment,
             profile = _resolve(args.profile, "DEPLOY_PROFILE"),
-            event = _resolve(args.event, "DEPLOY_EVENT", "GITHUB_EVENT_NAME"),
+            event = event,
             workflow_ref = _resolve(args.workflow_ref, "DEPLOY_WORKFLOW_REF", "GITHUB_WORKFLOW_REF"),
             run_attempt = _resolve(args.run_attempt, "DEPLOY_RUN_ATTEMPT", "GITHUB_RUN_ATTEMPT"),
             started_by = started_by,

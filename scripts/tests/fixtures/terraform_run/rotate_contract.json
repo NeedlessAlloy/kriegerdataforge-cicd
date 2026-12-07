@@ -1,0 +1,30 @@
+{
+  "_comment": "The rotate mode's contract with its caller, cicd's terraform-rotate.yml, frozen before the caller builds (the terraform rotation's design 5.3, D-119 decisions 10 to 18, Round Tables 126, 129 and 131). The caller passes the live release and its full commit its verify resolved, the run kind, the step and the entry it acts on, under exactly the grants listed, and reads back the outputs. The run job's token asks no more than each caller grants, the run is refused on any attempt but the first, and the two deployments the mode writes are the sealed marker naming its run before its apply writes and the sealed proof record of the state it proved.",
+  "inputs": {
+    "mode": "rotate",
+    "environment": ["dev", "prod"],
+    "release": "X.Y.Z, the live release the caller's verify resolved, the state's marker held to it under the group",
+    "expected_commit": "the release's full commit the caller resolved, the intent's own commit for its steps",
+    "rotate_kind": ["scheduled", "named", "recovery", "named-inputs"],
+    "rotate_step": ["checkpoint", "apply", "confirm", "record"],
+    "rotate_entry": "the digest of the anchor entry the step acts on, 64 lower case hex digits"
+  },
+  "new_inputs": {
+    "rotate_step": {"required": false, "type": "string", "default": ""},
+    "rotate_entry": {"required": false, "type": "string", "default": ""}
+  },
+  "outputs": ["plan_sha256", "rotate_head", "rotate_proved_at"],
+  "confirm_again": "a confirmation named on the intent the state's head already applied, every address after, plans no change, defers to a live gate's reservation, and returns a fresh rotate_proved_at, every step's head and proof time returned only once the state holds the output its snapshot named (Round Table 131, L5)",
+  "failed_apply": "a failed step's next run is the same step and entry at the same release, never an older release, the summary naming each create the state lacks (Round Table 131, L15)",
+  "events": {
+    "schedule": ["scheduled"],
+    "workflow_dispatch": ["named", "recovery", "named-inputs"]
+  },
+  "attempt": "1",
+  "permissions": {"contents": "read", "actions": "read", "deployments": "write"},
+  "caller_grants": [
+    {"contents": "read", "actions": "read", "deployments": "write"}
+  ],
+  "group": "terraform-${{ inputs.environment }}",
+  "deployment_writes": ["terraform_rotate_apply", "terraform_proof_record"]
+}

@@ -371,10 +371,11 @@ and that environment's switch here as well as in the caller, then one job in the
 | `apply` | `dev` | on | plan with refresh, the policies, the run's rules, the plan proof, apply, the state proof, the record |
 | `gate-plan` | `prod` | on | the newest record held, plan, the run's rules, every state the saved plan carries proven from the binary, the manifest sealed, both kept three days |
 | `deploy` | `prod` | on | the named gate run checked, the seal verified, its Terraform installed, the newest record held, the gate's binary decoded and its rules built, the run claimed once, the saved plan applied, the state proof, the record |
-| `validate` | either | off | plan with refresh, never applied, fails unless a plan of no changes. With `certify_digest`, the pulled state of that digest recorded, each differing address listed |
+| `validate` | either | off | plan with refresh, never applied, fails unless a plan of no changes. With `certify_digest`, the pulled state of that digest recorded, each differing address listed, and while a rotation's intent is pending only a state no record names (D-119) |
 | `recovery` | either | unheld | plan against a scratch schema through `TF_STATE_RECOVERY_CONN_STR` alone, never applied |
 | `repair` | either | off | one action, `push` (bound by `bind-push`, its candidate read in the root with a `TF_DATA_DIR` of the runner's own, D-108) or `import` (the caller's shared import), then the structural proof, no record |
 | `acceptance` | `dev` | unheld | PROD's gate and deploy in one job on the same code, the newest record held, the plan and its proofs, the seal and the upload, the download back by the run's own id, the deploy's verify of that copy, the claim, the copy applied and the claim marked, refused unless a plan of no changes |
+| `rotate` | either | on, and the rotation switch naming a slice, or the switch alone on the owner's dispatch | one step of a rotation `terraform-rotate.yml` drives, `rotate_step` a checkpoint, a phase's apply, a confirmation or a recorded decision on the entry `rotate_entry` names, one plan held by the rotation's checker and one apply, the state proof and the record, the schedule's one mode and never on a rerun (D-119) |
 
 The run contract (D-106). A release floor compares numbers alone, so each release declares the interface it holds in
 `manifest/run_contract.json`, `{"contract": 1}` and nothing else. Every run reads it with `terraform_run.py contract`
@@ -390,6 +391,27 @@ contract 1 release cannot meet declares contract 2, in order, a terraform releas
 each environment, then cicd moved to 2, every run between refused by the reader, so no workflow runs two contracts
 (the owner's answer of 2026-11-12).
 
+Run contract 2 and the anchor (D-119). Contract 2 is contract 1's interface with the preflight run once the anchor is
+read, handed `TF_ROTATION_SNAPSHOT` and `--search`, frozen by `contract_2.json` beside contract 1's, both supported
+during the bridge. Once the switch, the state or an attested entry shows a generation, a release declaring contract 1
+is refused. An enrolled environment's live backend credential is held to the enrollment switch's binding before any
+connection, the state's `rotation_anchor_head` output read, the anchor's chain taken forward from its head with each
+entry's attestation checked, the scratch connection and the seal key held to the newest trusted entry, and the
+snapshot handed to the preflight. Every writer defers to a live rotation's reservation before any plan, and while
+the state's head is a pending intent every run that writes or plans for a write defers to it, the named
+certification of a state no record names alone let through.
+
+The rotate mode (D-119). One plan and one apply under the group for each step, the checkpoint recording an intent as
+the state's head with `pending` set, a phase's apply making its transitions not yet applied, the confirmation moving
+`applied` and clearing `pending`, and a recorded decision making a completion, a named input's binding or a
+retirement the head. The rotation's checker holds every rotate step's plan, read from the saved binary before any
+release script, to exactly what its step makes, any drift, import, move, deposed object or replace refused, but in a
+phase's apply that phase's own update or delete landed with its answer lost. The binary applied is held to the digest
+the checker read. A rotate apply posts a sealed marker naming its run before it writes, and returns `rotate_head`, and
+a confirmation `rotate_proved_at`, only once the state holds the output its snapshot named. A confirmation runs again
+on the intent it applied, so a lost proof time is proved again. A failed rotate step's summary says the next run of
+the same step finishes it, and names each create the state lacks for the owner to delete in the provider.
+
 A PROD gate is never rerun. Its sealed manifest names the attempt that made the plan, and the deploy holds that to the
 run's latest attempt, so a rerun of a failed lane leaves a green gate unable to deploy, and the verify's refusal of the
 attempt says so. A failed gate is dispatched again. Acceptance shows on DEV everything one job can, while the gate
@@ -401,7 +423,12 @@ rule after one that stopped, and the owner's named `validate`, record the state 
 under `TF_MANIFEST_KEY` by this job. The PROD gate and deploy stop unless the stored state is the newest record's.
 Before naming a digest, the owner runs an ordinary `validate`, which names each address that differs, and looks each
 up in Vercel or sets it back, since the record trusts those values. A rotation of `TF_MANIFEST_KEY` leaves every
-record's seal failing, so the same three steps follow each rotation before the next PROD gate.
+record's seal failing, so the same three steps follow each rotation before the next PROD gate. The rotate mode holds
+its state to the newest record too, and each record of a state recording a head also seals its rest, the state outside
+its serial, the anchor's output and the check results, and while an intent is pending its frame, what a refresh cannot
+verify of the phase. A rotate step finding a state no record names goes on where the newest record's frame, or its
+rest after a checkpoint or a confirmation whose record was lost, explains it, and otherwise stops, naming each marked
+run that may have written it with how its apply and its record ended, for the owner's named certification (D-119).
 
 A state's digest (D-107). `terraform state pull` writes the stored state anew each time, its check results in Go's map
 order, so two pulls of one state can differ in their bytes. Every digest of a state the workflow prints, binds or
@@ -422,6 +449,8 @@ steps above follow once.
 | `repair_action`, `repair_address`, `repair_object_id`, `repair_candidate_sha256`, `repair_live_sha256`, `repair_live_lineage`, `repair_live_serial`, `repair_named_release` | string | `''` | `repair` |
 | `manifest_path`, `state_rules_path` | string | `manifest/manifest.json`, `manifest/state_rules.json` | no. The rules in the proof's structural mode |
 | `certify_digest` | string | `''` | `validate` alone, the state digest a run's summary printed of the state the owner names to record (D-107) |
+| `rotate_kind` | string | `''` | `rotate` alone, the run it serves, `scheduled`, `named`, `recovery` or `named-inputs` (D-119) |
+| `rotate_step`, `rotate_entry` | string | `''` | `rotate` alone, `checkpoint`, `apply`, `confirm` or `record`, and the digest of the anchor entry the step acts on (D-119) |
 
 - **Secrets read (via `inherit`).** `TF_STATE_PG_CONN_STR` mapped to `PG_CONN_STR`, the backend's channel, for
   the whole job in the writing modes, `TF_STATE_RECOVERY_CONN_STR` in `recovery` and a `repair` push's candidate
@@ -430,8 +459,10 @@ steps above follow once.
   `recovery` the live string reaches that step alone, inside the bundle it drops, and is mapped nowhere. A caller
   inherits, since passing secrets by name would need cicd to declare each tenant's, so that step's
   `toJSON(secrets)` carries the scan's `overprovisioned-secrets` marker with that reason.
-- **Variables read.** `TF_ACTIONS_ON_DEV`, `TF_ACTIONS_ON_PROD`, and the environment's `TF_STATE_SCHEMA` and
-  `TF_STATE_IDENTITY`, the live backend's public identity, never read from the release.
+- **Variables read.** `TF_ACTIONS_ON_DEV`, `TF_ACTIONS_ON_PROD`, `ROTATION_ON_DEV`, `ROTATION_ON_PROD` (the
+  slices the rotation arms) and `ROTATION_ENROLLED_DEV`, `ROTATION_ENROLLED_PROD` (the enrollment switches, each
+  environment's live backend binding), each read once by a job naming no environment, and the environment's
+  `TF_STATE_SCHEMA` and `TF_STATE_IDENTITY`, the live backend's public identity, never read from the release.
 - **The caller's files.** `manifest/run_contract.json` (the run contract, D-106), `scripts/tf_inputs.py` (the
   preflight and the derived versions), `scripts/tf_state_proof.py`,
   `scripts/tf_state_extra.py` (before every proof, D-105), `scripts/tf_state_rules.py` (the run's own rules from the
@@ -442,10 +473,15 @@ steps above follow once.
   cicd names no tenant (AGENTS.md rule 12).
 - **Helpers.** `scripts/terraform_run.py`, `at-least`, `identity`, `no-changes`, `seal`, `verify`, `state-digest`
   (the canonical digest, with `--expect` the named validate's check, D-107), `bind-push`, `differences` (each change
-  and drifted address validate lists), `record-seal`, `record-check`, `contract` (the run contract, D-106), and
-  `check_prod_gate.py --gate-run`.
-- **Outputs.** `plan_sha256`. **Permissions.** `authorize`: `contents: read`. `run`: `contents: read`,
-  `actions: read` (the gate's artifact), `deployments: write` (the gate run's claim and the proof records).
+  and drifted address validate lists), `record-seal`, `record-check`, `contract` (the run contract, D-106),
+  `run-contract`, `enrollment`, `anchor`, `anchor-public`, `recovery-hold`, `head-digest`, `held-versions`,
+  `reservations`, `marker`, `rotate-check`, `rotate-proved`, `rotate-summary`, `rotate-marker` and `rotate-runs`
+  (D-119), and `check_prod_gate.py --gate-run`.
+- **Outputs.** `plan_sha256`, and in the rotate mode `rotate_head` and, for a confirmation, `rotate_proved_at`.
+  **Permissions.** `switches`: none, it reads the switches' variables alone. `authorize`: `contents: read`.
+  `recovery_head`: `contents: read`, `deployments: read` (the anchor's entries). `run`: `contents: read`,
+  `actions: read` (the gate's artifact and the runs a reservation or a marker names), `deployments: write` (the gate
+  run's claim, the reservations, the proof records and a rotate apply's marker).
 - **Consumer.** `kriegerdataforge-terraform`, from the move on.
 
 ```yaml
@@ -1191,7 +1227,7 @@ shown where it differs from top level):
 | `cd-python-vercel.yml` | `authorize`: `contents:read`, `deploy`: `contents:read` |
 | `db-backup.yml` | `authorize`, `precheck`, `dump`, `verify`: `contents:read`, `store`: `contents:read` + `actions:read`, `report`: `issues:write` (caller must grant) |
 | `db-restore.yml` | every job: `contents:read` |
-| `terraform-run.yml` | `authorize`: `contents:read`, `run`: `contents:read` + `actions:read` + `deployments:write` |
+| `terraform-run.yml` | `switches`: none, `authorize`: `contents:read`, `recovery_head`: `contents:read` + `deployments:read`, `run`: `contents:read` + `actions:read` + `deployments:write` |
 | `bump-version-check.yml` | job: `contents:read` |
 | `create-github-release.yml` | job: `contents:write` (caller must grant) |
 | `ci-codeql.yml` | job: `actions:read` + `contents:read` + `security-events:write` (caller must grant) |

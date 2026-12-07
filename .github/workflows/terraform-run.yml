@@ -8,14 +8,21 @@
 #   gate-plan   PROD's gate. Plan, the proofs of every state the saved plan carries, the manifest sealed under
 #               TF_MANIFEST_KEY, the plan and its manifest uploaded for three days. Switch on.
 #   deploy      PROD, the named gate run's plan. The gate checker, the seal first, the Terraform version the manifest
-#               names, the gate run claimed once, the saved plan applied, then the state proof. Switch on.
+#               names, the gate run claimed once, the saved plan applied, then the state proof. Switch on. Under run
+#               contract 2 the seal, schema and floor alone are read before Terraform's setup, and the full verify
+#               runs once the preflight has made its hashes (D-119).
 #   validate    Plan with refresh, never apply, fails unless a plan of no changes. Switch off. With certify_digest,
 #               the owner's named way back after a repair or an outside change, the pulled state whose digest it names
-#               recorded after its structural proof, no plan of no changes asked, each differing address listed. Every
-#               digest of a state here is the helper's state-digest, the sha256 of its canonical JSON (D-107).
+#               recorded after its structural proof, no plan of no changes asked, each differing address listed, and
+#               while an intent is pending only a state no record names, the case a rotate run sends to the owner
+#               (Round Table 131). Every digest of a state here is the helper's state-digest, the sha256 of its
+#               canonical JSON (D-107).
 #   recovery    Plan against a scratch schema through TF_STATE_RECOVERY_CONN_STR alone, never apply, the live string
-#               mapped nowhere and dropped from the secrets the caller's code reads, and a backend identity equal to
-#               the live one refused before init. Switch unheld.
+#               mapped nowhere in that job and dropped from the secrets the caller's code reads, and a backend
+#               identity equal to the live one refused before init. A job before it, recovery_head, reads the live
+#               state's head with the live string and hands on public values alone, the scratch job holding its own
+#               connection and seal key to them before init and the backup's recorded head to the live one before its
+#               plan (D-119). Switch unheld.
 #   repair      One named thing, a version the recovery mode planned pushed with state push -force, bound to the two
 #               digests and the live lineage and serial it was reviewed against, the candidate read in the root with a
 #               data folder of its own (D-108), or one object imported at its manifest address by the caller's one
@@ -24,7 +31,12 @@
 #               upload, the download back by the run's own id and the verify of that copy, the record check, the claim,
 #               the apply of the copy and the claim marked, refused in this workflow unless the plan is a plan of no
 #               changes. What one job cannot show, the gate checker's lookup of a named run and the plan's binding to
-#               that run's latest attempt, first runs on PROD, each failing closed before an apply. Switch unheld.
+#               that run's latest attempt, first runs on PROD, each failing closed before an apply, and so do contract
+#               2's seal read and the Terraform it installs, which only a deploy runs. Switch unheld.
+#   rotate      Either environment, a step of the rotation cicd's terraform-rotate.yml drives, rotate_kind naming the
+#               run it serves. Switch on and the rotation switch naming a slice, or the switch alone on the owner's
+#               dispatch of the recovery, a named rotation or the anchor of named inputs. The one mode a schedule
+#               runs, and never on a rerun.
 #
 # A plan of no changes holds no resource change and no output change but the release marker's move to the run's own
 # release. A newer release always moves the marker, so a rule reading any change as a failure would fail every run.
@@ -37,16 +49,24 @@
 # Secrets, in the environment: TF_STATE_PG_CONN_STR (the writer, mapped to PG_CONN_STR, the backend's own channel),
 #   TF_STATE_RECOVERY_CONN_STR (the scratch schema, recovery and repair alone), TF_MANIFEST_KEY (the versions' and
 #   the manifest's key), the Vercel token and every secret the caller's manifest names.
-# Variables: TF_ACTIONS_ON_DEV, TF_ACTIONS_ON_PROD (the switches, the owner's), and in the environment
-#   TF_STATE_SCHEMA (the backend block's schema) and TF_STATE_IDENTITY (the live backend's identity,
-#   host:port/database?schema=name, public, never read from the release being applied).
+# Variables: TF_ACTIONS_ON_DEV, TF_ACTIONS_ON_PROD (the switches, the owner's), ROTATION_ON_DEV, ROTATION_ON_PROD
+#   (the slices the rotation arms, comma separated, off while naming none, a word such as false or off naming none,
+#   the owner's dispatches never held by it) and ROTATION_ENROLLED_DEV, ROTATION_ENROLLED_PROD (the
+#   enrollment switches, each environment's live backend binding), each read once by the switches job, which names no
+#   environment, since an environment's variable of the same name takes precedence in a job naming it, and each job
+#   that decides refusing when its own read differs. In the environment TF_STATE_SCHEMA (the backend block's schema)
+#   and TF_STATE_IDENTITY (the live backend's identity, host:port/database?schema=name, public, never read from the
+#   release being applied).
 #
 # The caller's repo holds, at the commit applied, by these names (environment agnostic here, AGENTS.md rule 12):
-#   manifest/run_contract.json the run contract the release declares, {"contract": 1}, read before any of its scripts
-#                             and refused when missing, malformed or another number (D-106). Contract 1 is every
-#                             name below and each script's call in every mode, frozen wider by this repo's
+#   manifest/run_contract.json the run contract the release declares, {"contract": 1} or {"contract": 2}, read before
+#                             any of its scripts and refused when missing, malformed or another number (D-106). Contract
+#                             1 is every name below and each script's call in every mode, frozen wider by this repo's
 #                             scripts/tests/fixtures/terraform_run/contract_1.json, a change every contract 1
-#                             release still meets updating that copy with its reasons, any other declaring contract 2
+#                             release still meets updating that copy with its reasons. Contract 2 is contract 1's
+#                             interface with the preflight run once the anchor is read, handed TF_ROTATION_SNAPSHOT
+#                             and --search, the plan proof reading that file too, frozen by contract_2.json beside it,
+#                             additive during the bridge and refused once ended (D-119)
 #   manifest/manifest.json, or manifest_path     the secrets and their inputs, by resource address
 #   manifest/state_rules.json, or state_rules_path the committed rules, the proof's structural mode, run before
 #                             every plan and on a saved plan's prior states
@@ -78,7 +98,7 @@ on:
   workflow_call:
     inputs:
       mode:
-        description: 'apply, gate-plan, deploy, validate, recovery, repair or acceptance, see the header'
+        description: 'apply, gate-plan, deploy, validate, recovery, repair, acceptance or rotate, see the header'
         required: true
         type: string
       environment:
@@ -176,17 +196,57 @@ on:
         required: false
         type: string
         default: ''
+      rotate_kind:
+        description: 'rotate, the run it serves, scheduled, named, recovery or named-inputs'
+        required: false
+        type: string
+        default: ''
+      rotate_step:
+        description: 'rotate, the one plan and apply it makes, checkpoint, apply, confirm or record'
+        required: false
+        type: string
+        default: ''
+      rotate_entry:
+        description: 'rotate, the digest of the anchor entry the step acts on, an intent or a recorded decision'
+        required: false
+        type: string
+        default: ''
     outputs:
       plan_sha256:
         description: 'The sha256 of the plan this run made or applied'
         value: ${{ jobs.run.outputs.plan_sha256 }}
+      rotate_head:
+        description: 'rotate, the digest of the entry the state records as its head after the step'
+        value: ${{ jobs.run.outputs.rotate_head }}
+      rotate_proved_at:
+        description: 'rotate confirm, the UTC time completion was proved, YYYY-MM-DDTHH:MM:SSZ'
+        value: ${{ jobs.run.outputs.rotate_proved_at }}
 
 permissions: {}
 
 jobs:
+  # ── The switches, read where no environment can shadow them ──────────────────────────────────────────────────────
+  # an environment's variable takes precedence over the repository's of the same name in a job naming it, so every
+  # switch is read once here, naming none, and passed on to each job that decides (design 5.3)
+  switches:
+    name: Read the switches
+    runs-on: ubuntu-slim
+    permissions: {}
+    outputs:
+      actions_dev: ${{ vars.TF_ACTIONS_ON_DEV }}
+      actions_prod: ${{ vars.TF_ACTIONS_ON_PROD }}
+      rotation_dev: ${{ vars.ROTATION_ON_DEV }}
+      rotation_prod: ${{ vars.ROTATION_ON_PROD }}
+      enrolled_dev: ${{ vars.ROTATION_ENROLLED_DEV }}
+      enrolled_prod: ${{ vars.ROTATION_ENROLLED_PROD }}
+    steps:
+      - name: Read where no environment is named
+        run: echo "the switches are passed on as this job read them"
+
   # ── The deployer and the switch, holding nothing ──────────────────────────────────────────────────────────────────
   authorize:
     name: Authorize the run
+    needs: switches
     runs-on: ubuntu-slim
     permissions:
       contents: read
@@ -201,41 +261,75 @@ jobs:
           persist-credentials: false
           token: ${{ github.token }}
 
+      # the mode named, so a scheduled run is judged by the registry's automation entries alone, its event, caller and
+      # commit read from the runner's own GITHUB_EVENT_NAME, GITHUB_WORKFLOW_REF and GITHUB_WORKFLOW_SHA
       - name: Verify the deployer is approved
         run: python3 _kdf_cicd/scripts/check_deployer.py
         env:
           DEPLOY_REPO: ${{ github.repository }}
           DEPLOY_ACTOR: ${{ github.triggering_actor }}
           DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_MODE: ${{ inputs.mode }}
 
-      # Held here as well as in the caller (Round Table 78, L2). apply, gate-plan and deploy need the switch on,
-      # validate and repair need it off, recovery and acceptance are not held by it. apply and acceptance are DEV's,
-      # gate-plan and deploy PROD's
+      # Held here as well as in the caller (Round Table 78, L2). apply, gate-plan, deploy and rotate need the switch
+      # on, validate and repair need it off, recovery and acceptance are not held by it. apply and acceptance are
+      # DEV's, gate-plan and deploy PROD's. Each switch decides as the switches job read it, and this job's own read
+      # must equal it (design 5.3). A schedule runs the rotate mode alone, whose scheduled run also needs the rotation
+      # switch naming a slice, the owner's other dispatches the switch alone, the mode holding a named rotation to its
+      # pending intent and named inputs to their output only change, and the mode is never rerun (5.5, 5.8, 5.9)
       - name: Hold the mode to its environment and switch
         env:
           MODE: ${{ inputs.mode }}
           TARGET: ${{ inputs.environment }}
-          SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
-          SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          KIND: ${{ inputs.rotate_kind }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+          SWITCH_DEV: ${{ needs.switches.outputs.actions_dev }}
+          SWITCH_PROD: ${{ needs.switches.outputs.actions_prod }}
+          ROTATION_DEV: ${{ needs.switches.outputs.rotation_dev }}
+          ROTATION_PROD: ${{ needs.switches.outputs.rotation_prod }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          OWN_SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
+          OWN_SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          OWN_ROTATION_DEV: ${{ vars.ROTATION_ON_DEV }}
+          OWN_ROTATION_PROD: ${{ vars.ROTATION_ON_PROD }}
+          OWN_ENROLLED_DEV: ${{ vars.ROTATION_ENROLLED_DEV }}
+          OWN_ENROLLED_PROD: ${{ vars.ROTATION_ENROLLED_PROD }}
         run: |
           set -euo pipefail
+          for name in SWITCH_DEV SWITCH_PROD ROTATION_DEV ROTATION_PROD ENROLLED_DEV ENROLLED_PROD; do
+            own="OWN_$name"
+            if [ "${!name}" != "${!own}" ]; then
+              echo "::error::$name as this job reads it differs from its read where no environment is named"
+              exit 1
+            fi
+          done
           case "$TARGET" in
-            dev) switch="$SWITCH_DEV" ;;
-            prod) switch="$SWITCH_PROD" ;;
+            dev) switch="$SWITCH_DEV"; rotation="$ROTATION_DEV" ;;
+            prod) switch="$SWITCH_PROD"; rotation="$ROTATION_PROD" ;;
             *) echo "::error::the environment must be dev or prod"; exit 1 ;;
           esac
           case "$MODE" in
             apply|acceptance) home=dev ;;
             gate-plan|deploy) home=prod ;;
-            validate|recovery|repair) home=any ;;
+            validate|recovery|repair|rotate) home=any ;;
             *) echo "::error::unknown mode, see the workflow header"; exit 1 ;;
           esac
           if [ "$home" != any ] && [ "$home" != "$TARGET" ]; then
             echo "::error::the $MODE mode runs on $home alone"
             exit 1
           fi
+          if [ "$EVENT" = schedule ] && [ "$MODE" != rotate ]; then
+            echo "::error::a scheduled run is refused in the $MODE mode, a schedule runs the rotate mode alone"
+            exit 1
+          fi
+          if [ "$MODE" != rotate ] && [ -n "$KIND" ]; then
+            echo "::error::rotate_kind is the rotate mode's alone"
+            exit 1
+          fi
           case "$MODE" in
-            apply|gate-plan|deploy) want=true ;;
+            apply|gate-plan|deploy|rotate) want=true ;;
             validate|repair) want=false ;;
             *) want=any ;;
           esac
@@ -247,14 +341,291 @@ jobs:
             echo "::error::the $TARGET switch is on, the $MODE mode needs it off"
             exit 1
           fi
+          if [ "$MODE" = rotate ]; then
+            if [ "$ATTEMPT" != 1 ]; then
+              echo "::error::a rerun of the rotate mode is refused, a new run reads every switch afresh"
+              exit 1
+            fi
+            case "$EVENT:$KIND" in
+              schedule:scheduled|workflow_dispatch:named|workflow_dispatch:recovery|workflow_dispatch:named-inputs) ;;
+              *) echo "::error::no rotate run is $KIND on $EVENT, see the workflow header"; exit 1 ;;
+            esac
+            # the rotation switch names the slices armed, comma separated, so its scheduled run needs a slice named,
+            # and a word such as false or off, set to stop it, names none
+            slices='^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$'
+            words=',(true|false|on|off|yes|no|none),'
+            if [ "$KIND" = scheduled ] && { [[ ! $rotation =~ $slices ]] || [[ ,$rotation, =~ $words ]]; }; then
+              echo "::error::the $TARGET rotation switch names no slice, the scheduled rotation needs one armed"
+              exit 1
+            fi
+          fi
           echo "the $MODE mode may run on $TARGET, its switch ${switch:-unset}"
+
+  # ── A recovery's live head, read where the live backend is mapped and the scratch one never is ──────────────────
+  # the recovery job maps the scratch connection alone, so the live state's head is read here first, in the
+  # environment, by cicd's helpers and Terraform alone, no script of the release run beside the live credential, no
+  # concurrency group taken since nothing is written, and public values alone handed on, the enrolled flag, the
+  # commitments the scratch connection and the seal key are held to, never either value, the envelope and the live
+  # head's digest. Every python3 here runs isolated, -I, so nothing in the release's checkout, the folder it runs
+  # in, is imported beside the live string (the terraform rotation's design, 5.7, Round Table 124, D-119)
+  recovery_head:
+    name: Read the live head for a recovery (${{ inputs.environment }})
+    needs: [switches, authorize]
+    if: inputs.mode == 'recovery' && github.actor == github.triggering_actor
+    runs-on: ubuntu-slim
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      contract: ${{ steps.contract.outputs.number }}
+      enrolled: ${{ steps.head.outputs.enrolled }}
+      commitments: ${{ steps.head.outputs.commitments }}
+      envelope: ${{ steps.head.outputs.envelope }}
+      live_head: ${{ steps.head.outputs.live_head }}
+    env:
+      TF_DIR: environments/${{ inputs.environment }}
+      TF_IN_AUTOMATION: '1'
+      TF_INPUT: '0'
+      MODE: ${{ inputs.mode }}
+      TARGET: ${{ inputs.environment }}
+      RELEASE: ${{ inputs.release }}
+      HELPER: _kdf_cicd/scripts/terraform_run.py
+      # the live backend's own channel, in this job alone of a recovery, the one secret it names
+      PG_CONN_STR: ${{ secrets.TF_STATE_PG_CONN_STR }}
+    steps:
+      # the authorize job's step word for word, as the run job holds it
+      - name: Hold the mode to its environment and switch, on every execution
+        env:
+          MODE: ${{ inputs.mode }}
+          TARGET: ${{ inputs.environment }}
+          KIND: ${{ inputs.rotate_kind }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+          SWITCH_DEV: ${{ needs.switches.outputs.actions_dev }}
+          SWITCH_PROD: ${{ needs.switches.outputs.actions_prod }}
+          ROTATION_DEV: ${{ needs.switches.outputs.rotation_dev }}
+          ROTATION_PROD: ${{ needs.switches.outputs.rotation_prod }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          OWN_SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
+          OWN_SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          OWN_ROTATION_DEV: ${{ vars.ROTATION_ON_DEV }}
+          OWN_ROTATION_PROD: ${{ vars.ROTATION_ON_PROD }}
+          OWN_ENROLLED_DEV: ${{ vars.ROTATION_ENROLLED_DEV }}
+          OWN_ENROLLED_PROD: ${{ vars.ROTATION_ENROLLED_PROD }}
+        run: |
+          set -euo pipefail
+          for name in SWITCH_DEV SWITCH_PROD ROTATION_DEV ROTATION_PROD ENROLLED_DEV ENROLLED_PROD; do
+            own="OWN_$name"
+            if [ "${!name}" != "${!own}" ]; then
+              echo "::error::$name as this job reads it differs from its read where no environment is named"
+              exit 1
+            fi
+          done
+          case "$TARGET" in
+            dev) switch="$SWITCH_DEV"; rotation="$ROTATION_DEV" ;;
+            prod) switch="$SWITCH_PROD"; rotation="$ROTATION_PROD" ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          case "$MODE" in
+            apply|acceptance) home=dev ;;
+            gate-plan|deploy) home=prod ;;
+            validate|recovery|repair|rotate) home=any ;;
+            *) echo "::error::unknown mode, see the workflow header"; exit 1 ;;
+          esac
+          if [ "$home" != any ] && [ "$home" != "$TARGET" ]; then
+            echo "::error::the $MODE mode runs on $home alone"
+            exit 1
+          fi
+          if [ "$EVENT" = schedule ] && [ "$MODE" != rotate ]; then
+            echo "::error::a scheduled run is refused in the $MODE mode, a schedule runs the rotate mode alone"
+            exit 1
+          fi
+          if [ "$MODE" != rotate ] && [ -n "$KIND" ]; then
+            echo "::error::rotate_kind is the rotate mode's alone"
+            exit 1
+          fi
+          case "$MODE" in
+            apply|gate-plan|deploy|rotate) want=true ;;
+            validate|repair) want=false ;;
+            *) want=any ;;
+          esac
+          if [ "$want" = true ] && [ "$switch" != true ]; then
+            echo "::error::the $TARGET switch is off, the $MODE mode needs it on"
+            exit 1
+          fi
+          if [ "$want" = false ] && [ "$switch" = true ]; then
+            echo "::error::the $TARGET switch is on, the $MODE mode needs it off"
+            exit 1
+          fi
+          if [ "$MODE" = rotate ]; then
+            if [ "$ATTEMPT" != 1 ]; then
+              echo "::error::a rerun of the rotate mode is refused, a new run reads every switch afresh"
+              exit 1
+            fi
+            case "$EVENT:$KIND" in
+              schedule:scheduled|workflow_dispatch:named|workflow_dispatch:recovery|workflow_dispatch:named-inputs) ;;
+              *) echo "::error::no rotate run is $KIND on $EVENT, see the workflow header"; exit 1 ;;
+            esac
+            # the rotation switch names the slices armed, comma separated, so its scheduled run needs a slice named,
+            # and a word such as false or off, set to stop it, names none
+            slices='^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$'
+            words=',(true|false|on|off|yes|no|none),'
+            if [ "$KIND" = scheduled ] && { [[ ! $rotation =~ $slices ]] || [[ ,$rotation, =~ $words ]]; }; then
+              echo "::error::the $TARGET rotation switch names no slice, the scheduled rotation needs one armed"
+              exit 1
+            fi
+          fi
+          echo "the $MODE mode may run on $TARGET, its switch ${switch:-unset}"
+
+      - name: Check out the release commit
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ inputs.expected_commit }}
+          persist-credentials: false
+
+      - name: Hold the checkout to the resolved commit
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$EXPECTED_COMMIT" | grep -qxE '[0-9a-f]{40}'; then
+            echo "::error::expected_commit is no full commit SHA"
+            exit 1
+          fi
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$EXPECTED_COMMIT" ]; then
+            echo "::error::the checkout is $head, not the resolved $EXPECTED_COMMIT"
+            exit 1
+          fi
+          echo "the checkout is the resolved commit $head"
+
+      - name: Check out the helpers (kriegerdataforge-cicd)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: NeedlessAlloy/kriegerdataforge-cicd
+          ref: main
+          sparse-checkout: scripts
+          path: _kdf_cicd
+          persist-credentials: false
+          token: ${{ github.token }}
+
+      - name: Hold the release and the Terraform version to their floors
+        env:
+          RELEASE_FLOOR: ${{ inputs.release_floor }}
+          TF_VERSION: ${{ inputs.terraform_version }}
+          TF_FLOOR: ${{ inputs.terraform_floor }}
+        run: |
+          set -euo pipefail
+          python3 -I "$HELPER" at-least --version "$RELEASE" --floor "$RELEASE_FLOOR" --what "the release"
+          python3 -I "$HELPER" at-least --version "$TF_VERSION" --floor "$TF_FLOOR" --what "Terraform"
+
+      - name: Hold the release to a run contract this workflow runs
+        id: contract
+        run: python3 -I "$HELPER" run-contract --root . --release "v$RELEASE"
+
+      - name: Hold the live backend's identity
+        env:
+          TF_STATE_SCHEMA: ${{ vars.TF_STATE_SCHEMA }}
+          TF_STATE_IDENTITY: ${{ vars.TF_STATE_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TF_STATE_IDENTITY" ]; then
+            echo "::error::the environment names no TF_STATE_IDENTITY"
+            exit 1
+          fi
+          identity="$(python3 -I "$HELPER" identity --env-var PG_CONN_STR --schema "$TF_STATE_SCHEMA")"
+          if [ "$identity" != "$TF_STATE_IDENTITY" ]; then
+            echo "::error::the backend $identity is not the environment's $TF_STATE_IDENTITY"
+            exit 1
+          fi
+          echo "the live backend is $identity"
+
+      # the run job's step, the live credential held to the switch before any connection
+      - name: Hold the backend to the enrollment switch, before any connection
+        id: enrollment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          ANCHOR_JQ: >-
+            .[] | select(.payload.rotation_anchor_entry != null)
+            | {id: .id, entry: .payload.rotation_anchor_entry}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            dev) switch=ENROLLED_DEV ;;
+            prod) switch=ENROLLED_PROD ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/deployments?environment=rotation-anchor-$TARGET&per_page=100" --paginate \
+            --jq "$ANCHOR_JQ" > "$RUNNER_TEMP/anchor.jsonl"
+          if [ -s "$RUNNER_TEMP/anchor.jsonl" ]; then
+            curl -fsS --proto '=https' --tlsv1.2 --max-time 60 -o "$RUNNER_TEMP/jwks.json" \
+              https://token.actions.githubusercontent.com/.well-known/jwks
+          fi
+          python3 -I "$HELPER" enrollment --switch-env "$switch" --records "$RUNNER_TEMP/anchor.jsonl"
+
+      - name: Set up Terraform for the live read
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Read the installed Terraform back
+        env:
+          WANTED: ${{ inputs.terraform_version }}
+        run: |
+          set -euo pipefail
+          installed="$(terraform version -json \
+            | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["terraform_version"])')"
+          if [ "$installed" != "$WANTED" ]; then
+            echo "::error::Terraform $installed is installed, $WANTED was asked"
+            exit 1
+          fi
+          echo "Terraform $installed"
+
+      - name: Terraform init
+        run: terraform -chdir="$TF_DIR" init -input=false -lockfile=readonly
+
+      # the anchor read from the live state's head as every other run reads it, the chain chosen and nothing held, the
+      # scratch connection never mapped here, so the commitments are handed on and the scratch job holds its own
+      - name: Read the anchor from the live state's head, public values alone
+        id: head
+        env:
+          ENROLLED: ${{ steps.enrollment.outputs.enrolled }}
+          CONTRACT: ${{ steps.contract.outputs.number }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/live.json"
+          {
+            echo "### The $TARGET live state a recovery is held to"
+            echo
+            echo "\`$(python3 -I "$HELPER" state-digest --state "$RUNNER_TEMP/live.json")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 -I "$HELPER" anchor-public --records "$RUNNER_TEMP/anchor.jsonl" --jwks "$RUNNER_TEMP/jwks.json" \
+            --state "$RUNNER_TEMP/live.json" --environment "$TARGET" --enrolled "$ENROLLED" --contract "$CONTRACT"
+
+      - name: Remove the pulled live state
+        if: always()
+        run: rm -f "$RUNNER_TEMP/live.json"
 
   # ── The one job in the environment ────────────────────────────────────────────────────────────────────────────────
   run:
     name: Terraform ${{ inputs.mode }} (${{ inputs.environment }})
-    needs: authorize
-    # a rerun of failed jobs alone keeps the deployer check's pass, so only the login that started the run reruns it
-    if: github.actor == github.triggering_actor
+    needs: [switches, authorize, recovery_head]
+    # a rerun of failed jobs alone keeps the deployer check's pass, so only the login that started the run reruns it.
+    # The live head's job runs in recovery alone, so its skip must not skip this job, and a status call drops the
+    # implied success of every need, so the deployer check's success is named for every mode, the live head's success
+    # for a recovery and its skip for every other, never always() (Round Table 124, L6)
+    if: >-
+      needs.authorize.result == 'success' && !cancelled()
+      && (inputs.mode == 'recovery' && needs.recovery_head.result == 'success'
+      || inputs.mode != 'recovery' && needs.recovery_head.result == 'skipped')
+      && github.actor == github.triggering_actor
     runs-on: ubuntu-slim
     environment: ${{ inputs.environment }}
     concurrency:
@@ -268,6 +639,8 @@ jobs:
       deployments: write
     outputs:
       plan_sha256: ${{ steps.digest.outputs.plan_sha256 }}
+      rotate_head: ${{ steps.proved.outputs.head }}
+      rotate_proved_at: ${{ steps.proved.outputs.proved_at }}
     env:
       TF_DIR: environments/${{ inputs.environment }}
       TF_IN_AUTOMATION: '1'
@@ -282,33 +655,62 @@ jobs:
         ${{ inputs.mode == 'recovery' && secrets.TF_STATE_RECOVERY_CONN_STR
         || inputs.mode != 'recovery' && secrets.TF_STATE_PG_CONN_STR || '' }}
     steps:
-      # held again on every execution of this job, the authorize job's script word for word, since a rerun of failed
-      # jobs alone keeps that job's pass and a switch turned off since would not stop the rerun
+      # held again on every execution of this job, the authorize job's step word for word, since a rerun of failed
+      # jobs alone keeps that job's pass and a switch turned off since would not stop the rerun. Its own read here is
+      # where this environment's variable of a switch's name would take precedence, so one that differs refuses
       - name: Hold the mode to its environment and switch, on every execution
         env:
           MODE: ${{ inputs.mode }}
           TARGET: ${{ inputs.environment }}
-          SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
-          SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          KIND: ${{ inputs.rotate_kind }}
+          EVENT: ${{ github.event_name }}
+          ATTEMPT: ${{ github.run_attempt }}
+          SWITCH_DEV: ${{ needs.switches.outputs.actions_dev }}
+          SWITCH_PROD: ${{ needs.switches.outputs.actions_prod }}
+          ROTATION_DEV: ${{ needs.switches.outputs.rotation_dev }}
+          ROTATION_PROD: ${{ needs.switches.outputs.rotation_prod }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          OWN_SWITCH_DEV: ${{ vars.TF_ACTIONS_ON_DEV }}
+          OWN_SWITCH_PROD: ${{ vars.TF_ACTIONS_ON_PROD }}
+          OWN_ROTATION_DEV: ${{ vars.ROTATION_ON_DEV }}
+          OWN_ROTATION_PROD: ${{ vars.ROTATION_ON_PROD }}
+          OWN_ENROLLED_DEV: ${{ vars.ROTATION_ENROLLED_DEV }}
+          OWN_ENROLLED_PROD: ${{ vars.ROTATION_ENROLLED_PROD }}
         run: |
           set -euo pipefail
+          for name in SWITCH_DEV SWITCH_PROD ROTATION_DEV ROTATION_PROD ENROLLED_DEV ENROLLED_PROD; do
+            own="OWN_$name"
+            if [ "${!name}" != "${!own}" ]; then
+              echo "::error::$name as this job reads it differs from its read where no environment is named"
+              exit 1
+            fi
+          done
           case "$TARGET" in
-            dev) switch="$SWITCH_DEV" ;;
-            prod) switch="$SWITCH_PROD" ;;
+            dev) switch="$SWITCH_DEV"; rotation="$ROTATION_DEV" ;;
+            prod) switch="$SWITCH_PROD"; rotation="$ROTATION_PROD" ;;
             *) echo "::error::the environment must be dev or prod"; exit 1 ;;
           esac
           case "$MODE" in
             apply|acceptance) home=dev ;;
             gate-plan|deploy) home=prod ;;
-            validate|recovery|repair) home=any ;;
+            validate|recovery|repair|rotate) home=any ;;
             *) echo "::error::unknown mode, see the workflow header"; exit 1 ;;
           esac
           if [ "$home" != any ] && [ "$home" != "$TARGET" ]; then
             echo "::error::the $MODE mode runs on $home alone"
             exit 1
           fi
+          if [ "$EVENT" = schedule ] && [ "$MODE" != rotate ]; then
+            echo "::error::a scheduled run is refused in the $MODE mode, a schedule runs the rotate mode alone"
+            exit 1
+          fi
+          if [ "$MODE" != rotate ] && [ -n "$KIND" ]; then
+            echo "::error::rotate_kind is the rotate mode's alone"
+            exit 1
+          fi
           case "$MODE" in
-            apply|gate-plan|deploy) want=true ;;
+            apply|gate-plan|deploy|rotate) want=true ;;
             validate|repair) want=false ;;
             *) want=any ;;
           esac
@@ -319,6 +721,24 @@ jobs:
           if [ "$want" = false ] && [ "$switch" = true ]; then
             echo "::error::the $TARGET switch is on, the $MODE mode needs it off"
             exit 1
+          fi
+          if [ "$MODE" = rotate ]; then
+            if [ "$ATTEMPT" != 1 ]; then
+              echo "::error::a rerun of the rotate mode is refused, a new run reads every switch afresh"
+              exit 1
+            fi
+            case "$EVENT:$KIND" in
+              schedule:scheduled|workflow_dispatch:named|workflow_dispatch:recovery|workflow_dispatch:named-inputs) ;;
+              *) echo "::error::no rotate run is $KIND on $EVENT, see the workflow header"; exit 1 ;;
+            esac
+            # the rotation switch names the slices armed, comma separated, so its scheduled run needs a slice named,
+            # and a word such as false or off, set to stop it, names none
+            slices='^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$'
+            words=',(true|false|on|off|yes|no|none),'
+            if [ "$KIND" = scheduled ] && { [[ ! $rotation =~ $slices ]] || [[ ,$rotation, =~ $words ]]; }; then
+              echo "::error::the $TARGET rotation switch names no slice, the scheduled rotation needs one armed"
+              exit 1
+            fi
           fi
           echo "the $MODE mode may run on $TARGET, its switch ${switch:-unset}"
 
@@ -350,6 +770,37 @@ jobs:
           echo "::error::certify_digest is the named validate's alone, the $MODE mode takes none"
           exit 1
 
+      # the rotate mode makes one plan and one apply, named with the entry it acts on, its step and entry no other
+      # mode's, and applies the live release alone, never an older one named on purpose (the design's 5.6, step 3d-3).
+      # The phase's apply waits on the rotation's checker
+      - name: Hold the rotate step to its mode
+        env:
+          STEP: ${{ inputs.rotate_step }}
+          ENTRY: ${{ inputs.rotate_entry }}
+          OLDER: ${{ inputs.allow_older_release }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" != rotate ]; then
+            if [ -n "$STEP" ] || [ -n "$ENTRY" ]; then
+              echo "::error::rotate_step and rotate_entry are the rotate mode's alone"
+              exit 1
+            fi
+            exit 0
+          fi
+          case "$STEP" in
+            checkpoint|apply|confirm|record) ;;
+            *) echo "::error::the rotate mode names one step, checkpoint, apply, confirm or record"; exit 1 ;;
+          esac
+          if ! printf '%s' "$ENTRY" | grep -qxE '[0-9a-f]{64}'; then
+            echo "::error::rotate_entry is no entry's digest"
+            exit 1
+          fi
+          if [ "$OLDER" = true ]; then
+            echo "::error::the rotate mode applies the live release alone, never an older one named on purpose"
+            exit 1
+          fi
+          echo "the rotate step $STEP acts on the entry $ENTRY"
+
       - name: Check out the helpers (kriegerdataforge-cicd)
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -371,10 +822,19 @@ jobs:
           python3 "$HELPER" at-least --version "$TF_VERSION" --floor "$TF_FLOOR" --what "Terraform"
 
       # a floor compares numbers alone, so the release declares the interface it holds, read here before any of its
-      # scripts runs and refused unless a contract this workflow supports, nothing taken from it but its number
-      # (design 5.6, Round Table 92, L12, D-106)
-      - name: Hold the release to a run contract this workflow supports
-        run: python3 "$HELPER" contract --root . --release "v$RELEASE"
+      # scripts runs and refused unless a contract this workflow runs, nothing taken from it but its number, which
+      # selects contract 1's steps or contract 2's, contract 2 additive beside 1 during the bridge. The helper's older
+      # contract command stays contract 1 alone, so a workflow from before contract 2 never takes a 2 (design 5.6,
+      # Round Table 92, L12, D-106, D-119)
+      - name: Hold the release to a run contract this workflow runs
+        id: contract
+        run: python3 "$HELPER" run-contract --root . --release "v$RELEASE"
+
+      - name: Hold the rotate mode to run contract 2
+        if: inputs.mode == 'rotate' && steps.contract.outputs.number != '2'
+        run: |
+          echo "::error::the rotate mode runs a release declaring run contract 2 alone"
+          exit 1
 
       - name: Hold the backend's identity
         id: identity
@@ -400,6 +860,63 @@ jobs:
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
           echo "the backend is $identity"
 
+      # a recovery's scratch backend held to the live head's job before any connection, the attempt, the contract and
+      # the switch as this job reads them, then the scratch connection and the seal key to the commitments that job
+      # handed on, and contract 2's envelope written where its preflight reads it, each handed value read through env
+      # and an empty one refused where it is needed (the terraform rotation's design, 5.7, Round Table 124, L3 and L8)
+      - name: Hold the scratch backend to the live head, before any connection
+        if: inputs.mode == 'recovery'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          CONTRACT: ${{ steps.contract.outputs.number }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          HEAD_ATTEMPT: ${{ needs.recovery_head.outputs.attempt }}
+          HEAD_CONTRACT: ${{ needs.recovery_head.outputs.contract }}
+          HEAD_ENROLLED: ${{ needs.recovery_head.outputs.enrolled }}
+          HEAD_COMMITMENTS: ${{ needs.recovery_head.outputs.commitments }}
+          HEAD_ENVELOPE: ${{ needs.recovery_head.outputs.envelope }}
+          HEAD_LIVE_HEAD: ${{ needs.recovery_head.outputs.live_head }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            dev) switch=ENROLLED_DEV ;;
+            prod) switch=ENROLLED_PROD ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          python3 "$HELPER" recovery-hold --contract "$CONTRACT" --switch-env "$switch" \
+            --out "$RUNNER_TEMP/tf-snapshot.json"
+
+      # before any connection, the live backend credential held to the environment's enrollment switch as the job
+      # naming no environment read it, so a substituted backend is refused before it is read, and an enrolled
+      # environment's anchor held to some entry. The anchor's records and GitHub's published keys are read here for
+      # the anchor's check once the state is read. A recovery's are read by the live head's job (the terraform
+      # rotation's design, 5.7, D-119)
+      - name: Hold the backend to the enrollment switch, before any connection
+        id: enrollment
+        if: inputs.mode != 'recovery'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENROLLED_DEV: ${{ needs.switches.outputs.enrolled_dev }}
+          ENROLLED_PROD: ${{ needs.switches.outputs.enrolled_prod }}
+          ANCHOR_JQ: >-
+            .[] | select(.payload.rotation_anchor_entry != null)
+            | {id: .id, entry: .payload.rotation_anchor_entry}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            dev) switch=ENROLLED_DEV ;;
+            prod) switch=ENROLLED_PROD ;;
+            *) echo "::error::the environment must be dev or prod"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/deployments?environment=rotation-anchor-$TARGET&per_page=100" --paginate \
+            --jq "$ANCHOR_JQ" > "$RUNNER_TEMP/anchor.jsonl"
+          if [ -s "$RUNNER_TEMP/anchor.jsonl" ]; then
+            curl -fsS --proto '=https' --tlsv1.2 --max-time 60 -o "$RUNNER_TEMP/jwks.json" \
+              https://token.actions.githubusercontent.com/.well-known/jwks
+          fi
+          python3 -I "$HELPER" enrollment --switch-env "$switch" --records "$RUNNER_TEMP/anchor.jsonl"
+
       # cicd's own step alone receives the inherited bundle, and drops the connection strings, the key and the job's
       # token from it, so the file the caller's preflight reads holds no connection string. In a recovery the live
       # string reaches this step alone, inside the bundle it drops before any of the caller's code runs, and is mapped
@@ -408,6 +925,7 @@ jobs:
       # configuration does. A caller passes a secret by name only when cicd declares that name under
       # on.workflow_call.secrets, and declaring each would name a tenant here (D-102), so the bundle is read whole
       - name: Drop the connection strings from the secrets the caller's preflight reads
+        if: steps.contract.outputs.number == '1'
         env:
           # zizmor: ignore[overprovisioned-secrets] naming each secret here would name a tenant as D-102 says
           SECRETS_JSON: ${{ toJSON(secrets) }}
@@ -417,8 +935,9 @@ jobs:
             --drop TF_STATE_PG_CONN_STR --drop TF_STATE_RECOVERY_CONN_STR --drop TF_MANIFEST_KEY --drop github_token
 
       # the preflight and the derived versions, addresses and versions printed, the values written to a file in the
-      # runner's temporary folder for this job alone
+      # runner's temporary folder for this job alone. Contract 2's runs once the anchor is read, below
       - name: Map the inputs (the caller's preflight)
+        if: steps.contract.outputs.number == '1'
         env:
           TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
           MANIFEST_PATH: ${{ inputs.manifest_path }}
@@ -454,7 +973,7 @@ jobs:
 
       - name: Verify the gate's manifest
         id: verify
-        if: inputs.mode == 'deploy'
+        if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '1'
         env:
           TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
           TF_FLOOR: ${{ inputs.terraform_floor }}
@@ -467,9 +986,13 @@ jobs:
           set -euo pipefail
           plan_sha="$(sha256sum "$RUNNER_TEMP/gate/tfplan" | cut -d' ' -f1)"
           lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
-          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" <<'PY'
+          head=none
+          if [ -f "$RUNNER_TEMP/before.json" ]; then
+            head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/before.json")"
+          fi
+          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" "$head" <<'PY'
           import json, os, sys
-          out, plan_sha, lock_sha = sys.argv[1:4]
+          out, plan_sha, lock_sha, head = sys.argv[1:5]
           with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
               hashes = json.load(fh)
           expected = {
@@ -481,6 +1004,7 @@ jobs:
               "plan_sha256": plan_sha,
               "lock_sha256": lock_sha,
               "secret_hashes": hashes,
+              "anchor_head": head,
           }
           with open(out, "w", encoding = "utf-8") as fh:
               json.dump(expected, fh)
@@ -488,6 +1012,19 @@ jobs:
           python3 "$HELPER" verify --manifest "$RUNNER_TEMP/gate/manifest.json" \
             --expected "$RUNNER_TEMP/expected.json" --floor "$TF_FLOOR" --max-age-hours "$MAX_AGE"
           cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"
+
+      # contract 2's deploy reads the Terraform the gate sealed before installing it, the seal, the schema and the floor
+      # checked and the plan left alone, its full check waiting for the hashes its preflight makes once the state is
+      # read, and running word for word after it (the deploy mode's order, D-119)
+      - name: Check the gate's seal and read its Terraform, contract 2
+        id: seal_version
+        if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          TF_FLOOR: ${{ inputs.terraform_floor }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" seal-version --manifest "$RUNNER_TEMP/gate/manifest.json" --floor "$TF_FLOOR"
 
       # ── Terraform, the caller's version for a plan, the manifest's for a deploy, read back either way ──────────────
       - name: Set up Terraform for a plan
@@ -501,12 +1038,17 @@ jobs:
         if: inputs.mode == 'deploy'
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
         with:
-          terraform_version: ${{ steps.verify.outputs.terraform_version }}
+          terraform_version: >-
+            ${{ steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version
+            || steps.verify.outputs.terraform_version }}
           terraform_wrapper: false
 
       - name: Read the installed Terraform back
         env:
-          WANTED: ${{ inputs.mode == 'deploy' && steps.verify.outputs.terraform_version || inputs.terraform_version }}
+          WANTED: >-
+            ${{ inputs.mode == 'deploy'
+            && (steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version
+            || steps.verify.outputs.terraform_version) || inputs.terraform_version }}
         run: |
           set -euo pipefail
           installed="$(terraform version -json \
@@ -522,6 +1064,22 @@ jobs:
 
       - name: Read the provider schema
         run: terraform -chdir="$TF_DIR" providers schema -json > "$RUNNER_TEMP/schema.json"
+
+      # a recovery's backup must record the live head whole, applied, head and pending, or no repair could push it, so
+      # one that differs is refused before its plan, and the digest taken now names the state the plan reads, the
+      # report holding the candidate to it (Round Table 124, L4 and L7)
+      - name: Hold the backup's head to the live head, before the plan
+        id: candidate
+        if: inputs.mode == 'recovery'
+        env:
+          LIVE_HEAD: ${{ needs.recovery_head.outputs.live_head }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/candidate.json"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$LIVE_HEAD"
+          digest="$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/candidate.json")"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/candidate.json"
 
       # an empty, unexpected or unmigrated state refused before any plan, recovery's scratch copy excepted
       - name: Hold the state before the plan
@@ -540,6 +1098,12 @@ jobs:
             echo "::warning::the live state is empty, the repair goes ahead and the proof after it decides"
           fi
           terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/before.json"
+          # the rotate mode applies the release the state's marker names alone, its caller's resolved release held to
+          # it here before any of the release's scripts reads the state, a moved release deferring the run to the
+          # next, which resolves afresh (Round Table 126, L10)
+          if [ "$MODE" = rotate ]; then
+            python3 "$HELPER" marker --state "$RUNNER_TEMP/before.json" --release "$RELEASE"
+          fi
           # the committed rules with every address the stored state holds a write only version at kept secret, so a
           # secret a release moves is held at its old address too, then the supplemental check first, which refuses
           # private data no schema holds by count, so the frozen proof, which names such a key, the payload's own
@@ -563,24 +1127,290 @@ jobs:
             echo "\`$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/before.json")\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # the anchor's check once the state is read, the chain taken forward from the state's head, the scratch
+      # connection and the seal key held to the newest trusted entry before any plan or write, and the snapshot written
+      # for a release declaring contract 2. A release declaring contract 1 is refused once anything shows a generation
+      # (the terraform rotation's design, 5.7 and 5.15, D-119). The head read here is the step's output, the one each
+      # write holds the state to again just before it writes, and every run that writes or plans for a write, the
+      # apply, the gate, the deploy, acceptance and repair, defers while the head is a pending intent (the design's
+      # 5.6, step 3d-2), the named certification alone let through, its record check holding it to a state no record
+      # names (Round Table 131)
+      - name: Read the anchor from the state's head
+        id: anchor
+        if: inputs.mode != 'recovery'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          TF_STATE_RECOVERY_CONN_STR: ${{ secrets.TF_STATE_RECOVERY_CONN_STR }}
+          ENROLLED: ${{ steps.enrollment.outputs.enrolled }}
+          CONTRACT: ${{ steps.contract.outputs.number }}
+          CERTIFY: ${{ inputs.certify_digest }}
+          STEP: ${{ inputs.rotate_step }}
+          ENTRY: ${{ inputs.rotate_entry }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          # the rotate mode's own steps decide what a pending intent allows, so it is no deferring writer here, and
+          # its envelope is its step's (the design's 5.15 table), an intent's steps held to the release and commit its
+          # facts were derived from (Round Table 126, L10)
+          rotate=()
+          case "$MODE" in
+            apply|gate-plan|deploy|acceptance|repair) writes=true ;;
+            # the owner's named certification is let through a pending intent, its record check holding it to a
+            # stored state no record names (Round Table 131)
+            validate) if [ -n "$CERTIFY" ]; then writes=certify; else writes=false; fi ;;
+            rotate)
+              writes=false
+              rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT"
+                --schema "$RUNNER_TEMP/schema.json")
+              ;;
+            *) writes=false ;;
+          esac
+          python3 "$HELPER" anchor --records "$RUNNER_TEMP/anchor.jsonl" --jwks "$RUNNER_TEMP/jwks.json" \
+            --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --enrolled "$ENROLLED" --contract "$CONTRACT" \
+            --out "$RUNNER_TEMP/tf-snapshot.json" --writes "$writes" "${rotate[@]}"
+
+      # the live reservations, read from the run's own environment beside the claims, each live only by what GitHub
+      # keeps, the run it names in progress, or a gate's run that ended well and is unclaimed, within 72 hours of its
+      # creation, nothing in a record trusted for it. Every writer defers to a live rotation's, before any plan, the
+      # safety resting on the head check all the same (the design's 5.9, Round Table 125, the owner's choice of
+      # 2026-12-04)
+      # A rotate step that starts a write while nothing of its own is pending, a checkpoint, a recorded decision or a
+      # confirmation run again on an intent already applied (Round Table 131, L10), also defers to a live gate's, and
+      # once its intent is pending it defers to none, since every other writer then defers to that intent and waiting
+      # would hold both (step 3d-3)
+      - name: Hold the run to the live reservations, before any plan
+        if: >-
+          inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'deploy'
+          || inputs.mode == 'acceptance' || inputs.mode == 'repair'
+          || (inputs.mode == 'validate' && inputs.certify_digest != '')
+          || (inputs.mode == 'rotate' && (inputs.rotate_step == 'checkpoint' || inputs.rotate_step == 'record'
+          || steps.anchor.outputs.rotate_again == 'true'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESERVED_JQ: >-
+            .[] | select(.payload.terraform_reservation != null or .payload.terraform_gate_run != null)
+            | {id: .id, created_at: .created_at, payload: .payload}
+          RUN_JQ: >-
+            {id: .id, status: .status, conclusion: .conclusion, run_attempt: .run_attempt, path: .path,
+            head_branch: .head_branch}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$TARGET&per_page=100" --paginate \
+            --jq "$RESERVED_JQ" > "$RUNNER_TEMP/reserved.jsonl"
+          : > "$RUNNER_TEMP/runs.jsonl"
+          # the runs to look up written first, so a failed listing stops the writer rather than looking up none
+          python3 "$HELPER" reservations --deployments "$RUNNER_TEMP/reserved.jsonl" \
+            --list-runs "$RUNNER_TEMP/runs-to-read"
+          # a run GitHub does not return ends its record, and any other error stops the writer
+          while read -r id; do
+            case "$id" in
+              ''|*[!0-9]*) echo "::error::a run to look up is no run id"; exit 1 ;;
+            esac
+            if run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq "$RUN_JQ" \
+                2> "$RUNNER_TEMP/run-error" < /dev/null)"; then
+              printf '%s\n' "$run" >> "$RUNNER_TEMP/runs.jsonl"
+            elif grep -q 'HTTP 404' "$RUNNER_TEMP/run-error"; then
+              printf '{"id": "%s", "missing": true}\n' "$id" >> "$RUNNER_TEMP/runs.jsonl"
+            else
+              cat "$RUNNER_TEMP/run-error" >&2
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/runs-to-read"
+          defer=(--defer-to rotation)
+          if [ "$MODE" = rotate ]; then
+            defer+=(--defer-to gate)
+          fi
+          python3 "$HELPER" reservations --deployments "$RUNNER_TEMP/reserved.jsonl" --runs "$RUNNER_TEMP/runs.jsonl" \
+            "${defer[@]}" --own-run "$GITHUB_RUN_ID"
+
+      # a gate's plan holds the environment until its deploy's claim, or its run's failure, or 72 hours, so a rotation
+      # defers to it, written under a key of its own and never the claim's, and acceptance writes one too so DEV runs
+      # the record and its end by the claim first (Round Table 125, L8)
+      - name: Reserve the environment for this gate's plan
+        if: inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          FOLLOWS: ${{ steps.anchor.outputs.head }}
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/reservation.json" <<'PY'
+          import json, os, sys
+          held = {
+              "v": 1,
+              "kind": "gate",
+              "environment": os.environ["TARGET"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "follows": os.environ["FOLLOWS"] or "none",
+          }
+          body = {
+              "ref": os.environ["EXPECTED_COMMIT"],
+              "environment": os.environ["TARGET"],
+              "auto_merge": False,
+              "required_contexts": [],
+              "production_environment": os.environ["TARGET"] == "prod",
+              "description": "terraform gate plan reservation of run " + os.environ["GITHUB_RUN_ID"],
+              "payload": {"terraform_reservation": held},
+          }
+          with open(sys.argv[1], "w", encoding = "utf-8") as fh:
+              json.dump(body, fh)
+          PY
+          id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/deployments" --input "$RUNNER_TEMP/reservation.json" \
+            --jq '.id')"
+          echo "the $TARGET environment reserved for this gate's plan by deployment $id"
+
+      # the versions the state holds, read under the group in the job that plans, so the caller's resolver holds every
+      # address outside the rotation's set at them and a rotation's plan shows its own addresses alone, cicd naming
+      # none (the design's 5.9, Round Table 114)
+      - name: Read the versions the state holds, the rotate mode's hold
+        if: inputs.mode == 'rotate'
+        run: python3 "$HELPER" held-versions --state "$RUNNER_TEMP/before.json" --out "$RUNNER_TEMP/tf-held.json"
+
+      # contract 2's own copy of cicd's filter, word for word, written just before its preflight, so the file lives
+      # for the preflight alone and never beside init, the providers or the release's state checks (the owner's choice
+      # of 2026-12-03)
+      - name: Drop the connection strings from the secrets the caller's preflight reads, contract 2
+        if: steps.contract.outputs.number == '2'
+        env:
+          # zizmor: ignore[overprovisioned-secrets] naming each secret here would name a tenant as D-102 says
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" secrets-file --env-var SECRETS_JSON --out "$RUNNER_TEMP/tf-secrets.json" \
+            --drop TF_STATE_PG_CONN_STR --drop TF_STATE_RECOVERY_CONN_STR --drop TF_MANIFEST_KEY --drop github_token
+
+      # contract 2's preflight, once the anchor is read, handed the snapshot in its one variable and the file each
+      # member of a composite is searched for alone in, reading the secrets file written just above and removing it. A
+      # recovery hands the live head's envelope, which its hold wrote to the same file. A contract 2 deploy compares the
+      # hashes it makes just below. The rotate mode alone hands the hold's two variables beside the snapshot, the
+      # versions the state holds and its step's kind of hold (the design's 5.9)
+      - name: Map the inputs with the snapshot, contract 2 (the caller's preflight)
+        if: steps.contract.outputs.number == '2'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          MANIFEST_PATH: ${{ inputs.manifest_path }}
+          HOLD_KIND: ${{ steps.anchor.outputs.hold_kind }}
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/tf-snapshot.json" ]; then
+            TF_ROTATION_SNAPSHOT="$(cat "$RUNNER_TEMP/tf-snapshot.json")"
+            export TF_ROTATION_SNAPSHOT
+          fi
+          if [ -f "$RUNNER_TEMP/tf-held.json" ]; then
+            TF_ROTATION_HELD_VERSIONS="$(cat "$RUNNER_TEMP/tf-held.json")"
+            TF_ROTATION_HOLD_KIND="$HOLD_KIND"
+            export TF_ROTATION_HELD_VERSIONS TF_ROTATION_HOLD_KIND
+          fi
+          python3 scripts/tf_inputs.py --environment "$TARGET" --manifest "$MANIFEST_PATH" --release "v$RELEASE" \
+            --secrets-file "$RUNNER_TEMP/tf-secrets.json" --var-file "$RUNNER_TEMP/tf-inputs.tfvars.json" \
+            --hashes "$RUNNER_TEMP/tf-secret-hashes.json" --search "$RUNNER_TEMP/tf-search.json"
+          rm -f "$RUNNER_TEMP/tf-secrets.json"
+
+      # contract 2's full check of the gate's manifest, word for word the deploy's above, once the preflight has made
+      # the hashes it compares, the plan copied to the apply's path only now (the deploy mode's order, D-119)
+      - name: Verify the gate's manifest, contract 2
+        if: (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'
+        env:
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          TF_FLOOR: ${{ inputs.terraform_floor }}
+          MAX_AGE: ${{ inputs.max_plan_age_hours }}
+          GATE_RUN_ID: ${{ steps.gate.outputs.gate_run_id }}
+          GATE_RUN_ATTEMPT: ${{ steps.gate.outputs.gate_run_attempt }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          IDENTITY: ${{ steps.identity.outputs.identity }}
+        run: |
+          set -euo pipefail
+          plan_sha="$(sha256sum "$RUNNER_TEMP/gate/tfplan" | cut -d' ' -f1)"
+          lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
+          head=none
+          if [ -f "$RUNNER_TEMP/before.json" ]; then
+            head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/before.json")"
+          fi
+          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" "$head" <<'PY'
+          import json, os, sys
+          out, plan_sha, lock_sha, head = sys.argv[1:5]
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
+              hashes = json.load(fh)
+          expected = {
+              "gate_run_id": os.environ["GATE_RUN_ID"],
+              "gate_run_attempt": os.environ["GATE_RUN_ATTEMPT"],
+              "environment": os.environ["TARGET"],
+              "backend_identity": os.environ["IDENTITY"],
+              "commit": os.environ["EXPECTED_COMMIT"],
+              "plan_sha256": plan_sha,
+              "lock_sha256": lock_sha,
+              "secret_hashes": hashes,
+              "anchor_head": head,
+          }
+          with open(out, "w", encoding = "utf-8") as fh:
+              json.dump(expected, fh)
+          PY
+          python3 "$HELPER" verify --manifest "$RUNNER_TEMP/gate/manifest.json" \
+            --expected "$RUNNER_TEMP/expected.json" --floor "$TF_FLOOR" --max-age-hours "$MAX_AGE"
+          cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"
+
       # the PROD gate and deploy rest on the stored state only when the newest sealed record names it, the newest
       # judged alone, so a forged or broken newer one stops the run and never lets an older one stand in. Acceptance
-      # runs the same check on DEV (D-106)
+      # runs the same check on DEV (D-106), and so does the rotate mode in either environment (step 3d-3). A rotate
+      # checkpoint, apply or confirmation admits a state no record names where the newest record's frame or rest
+      # explains it, and
+      # stopping, names each rotate apply's run that may have written it and how GitHub says its steps ended, for the
+      # owner's named certification, which runs while an intent is pending only on such a state (Round Table 131)
       - name: Require the last proof record
-        if: inputs.mode == 'gate-plan' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+        id: records
+        if: >-
+          inputs.mode == 'gate-plan' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+          || inputs.mode == 'rotate' || (inputs.mode == 'validate' && inputs.certify_digest != '')
         env:
           GH_TOKEN: ${{ github.token }}
           TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
           IDENTITY: ${{ steps.identity.outputs.identity }}
+          STEP: ${{ inputs.rotate_step }}
           RECORDS_JQ: >-
             .[] | select(.payload.terraform_proof_record != null)
             | {id: .id, record: .payload.terraform_proof_record}
+          MARKERS_JQ: >-
+            .[] | select(.payload.terraform_rotate_apply != null)
+            | {id: .id, marker: .payload.terraform_rotate_apply}
+          JOBS_JQ: >-
+            .jobs[] | {run_id: .run_id, steps: [(.steps // [])[] | {name: .name, conclusion: .conclusion}]}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$TARGET&per_page=100" --paginate \
             --jq "$RECORDS_JQ" > "$RUNNER_TEMP/records.jsonl"
-          python3 "$HELPER" record-check --records "$RUNNER_TEMP/records.jsonl" --state "$RUNNER_TEMP/before.json" \
-            --environment "$TARGET" --identity "$IDENTITY"
+          how=()
+          if [ "$MODE" = validate ]; then
+            how=(--certify)
+          elif [ "$MODE" = rotate ] && [ "$STEP" != record ]; then
+            # a checkpoint, an apply or a confirmation, each a step the driver may run again after a lost record
+            how=(--explain)
+          fi
+          if python3 "$HELPER" record-check --records "$RUNNER_TEMP/records.jsonl" \
+            --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --identity "$IDENTITY" "${how[@]}"; then
+            exit 0
+          fi
+          if [ "$MODE" = rotate ]; then
+            gh api "repos/$GITHUB_REPOSITORY/deployments?environment=$TARGET&per_page=100" --paginate \
+              --jq "$MARKERS_JQ" > "$RUNNER_TEMP/markers.jsonl"
+            python3 "$HELPER" rotate-runs --markers "$RUNNER_TEMP/markers.jsonl" --records "$RUNNER_TEMP/records.jsonl" \
+              --environment "$TARGET" --list-runs "$RUNNER_TEMP/marked-runs"
+            : > "$RUNNER_TEMP/marked-jobs.jsonl"
+            # a run GitHub does not return is named so, and any other error stops the listing
+            while read -r id; do
+              case "$id" in
+                ''|*[!0-9]*) echo "::error::a run to look up is no run id"; exit 1 ;;
+              esac
+              if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq "$JOBS_JQ" \
+                  >> "$RUNNER_TEMP/marked-jobs.jsonl" 2> "$RUNNER_TEMP/run-error" < /dev/null; then
+                grep -q 'HTTP 404' "$RUNNER_TEMP/run-error" || { cat "$RUNNER_TEMP/run-error" >&2; exit 1; }
+                printf '{"run_id": "%s", "missing": true}\n' "$id" >> "$RUNNER_TEMP/marked-jobs.jsonl"
+              fi
+            done < "$RUNNER_TEMP/marked-runs"
+            python3 "$HELPER" rotate-runs --markers "$RUNNER_TEMP/markers.jsonl" --records "$RUNNER_TEMP/records.jsonl" \
+              --environment "$TARGET" --jobs "$RUNNER_TEMP/marked-jobs.jsonl"
+          fi
+          exit 1
 
       # an automatic run older than the release the state last applied stops, GitHub keeping one pending run per
       # group and promising no order
@@ -622,12 +1452,24 @@ jobs:
         if: inputs.mode != 'repair'
         run: echo "plan_sha256=$(sha256sum "$RUNNER_TEMP/tfplan" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
+      # ── rotate, the rotation's checker on the JSON decoded from the saved binary, before any release script reads
+      #    it, every drift refused in every step, a checkpoint, a confirmation and a recorded decision changing no
+      #    resource, and a phase's apply making exactly the pending intent's transitions not yet applied (the design's
+      #    5.9, Round Table 129, the owner's choices of 2026-12-04) ───────────────────────────────────────────────────
+      - name: Check the rotate step's plan, the rotation's checker
+        if: inputs.mode == 'rotate'
+        env:
+          STEP: ${{ inputs.rotate_step }}
+        run: >-
+          python3 "$HELPER" rotate-check --plan "$RUNNER_TEMP/tfplan.proof.json" --state "$RUNNER_TEMP/before.json"
+          --step "$STEP" --snapshot "$RUNNER_TEMP/tf-snapshot.json" --schema "$RUNNER_TEMP/schema.json"
+
       # the full rules for the state after this run's write and the stored state's own inventory, from the plan it
       # applies, never from the state judged or the variables file (Round Table 88, L5, L7 and L8)
       - name: Build the run's rules
         if: >-
           inputs.mode == 'apply' || inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'
-          || inputs.mode == 'deploy'
+          || inputs.mode == 'deploy' || inputs.mode == 'rotate'
         env:
           STATE_RULES: ${{ inputs.state_rules_path }}
           MANIFEST_PATH: ${{ inputs.manifest_path }}
@@ -670,13 +1512,20 @@ jobs:
             echo "### What differs from the stored $TARGET state and the configuration"
             echo
             echo '```'
-            python3 "$HELPER" differences --plan "$RUNNER_TEMP/tfplan.proof.json" --release "v$RELEASE"
+            python3 "$HELPER" differences --plan "$RUNNER_TEMP/tfplan.proof.json" --release "v$RELEASE" \
+              --snapshot "$RUNNER_TEMP/tf-snapshot.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # the anchor's root output may move only to the output the run's snapshot names, a recorded head's one change,
+      # and the helper reads no snapshot where the anchor's check wrote none (the terraform rotation's design, 5.15).
+      # Every rotate step is the rotation's checker's instead, run before any release script reads the plan
       - name: Hold the plan to a plan of no changes
-        if: (inputs.mode == 'validate' && inputs.certify_digest == '') || inputs.mode == 'acceptance'
-        run: python3 "$HELPER" no-changes --plan "$RUNNER_TEMP/tfplan.json" --release "v$RELEASE"
+        if: >-
+          (inputs.mode == 'validate' && inputs.certify_digest == '') || inputs.mode == 'acceptance'
+        run: >-
+          python3 "$HELPER" no-changes --plan "$RUNNER_TEMP/tfplan.json" --release "v$RELEASE"
+          --snapshot "$RUNNER_TEMP/tf-snapshot.json"
 
       # the owner's named way back after a repair or a change outside the workflow (design version 14). The pulled
       # state, which passed the structural proof and the supplemental check before the plan, recorded if its digest
@@ -686,6 +1535,7 @@ jobs:
         if: inputs.mode == 'validate' && inputs.certify_digest != ''
         env:
           CERTIFY_DIGEST: ${{ inputs.certify_digest }}
+          PENDING: ${{ steps.records.outputs.pending }}
         run: |
           set -euo pipefail
           # the state's canonical digest, one for every pull of it, since a pull writes its check results in Go's map
@@ -700,6 +1550,13 @@ jobs:
             echo "Each address below holds a value other than the configured one, which this record trusts and which"
             echo "rides as a before value in the next gate's artifact. Each should have been looked up in Vercel or"
             echo "set back before this digest was named."
+            if [ "${PENDING:-}" = true ]; then
+              echo
+              echo "The state's head is a pending intent, so the addresses its phase changes show here against the"
+              echo "applied pointer, and the rotation finishes them. A secret this state claims written is trusted from"
+              echo "here on, so the run that wrote it, named by the rotate run that stopped, should show its apply"
+              echo "succeeded before this digest was named."
+            fi
             echo
             echo '```'
             python3 "$HELPER" differences --plan "$RUNNER_TEMP/tfplan.proof.json" --release "v$RELEASE"
@@ -709,27 +1566,37 @@ jobs:
 
       - name: Report every difference (recovery, never applied)
         if: inputs.mode == 'recovery'
+        env:
+          PLANNED: ${{ steps.candidate.outputs.digest }}
+          LIVE_HEAD: ${{ needs.recovery_head.outputs.live_head }}
         run: |
           set -euo pipefail
+          # the candidate a repair's forced push binds to, the scratch state as this run read it, held to the one the
+          # plan read, so the reviewed plan and the candidate it names are of one state (Round Table 124, L4)
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/candidate.json"
+          now="$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/candidate.json")"
+          rm -f "$RUNNER_TEMP/candidate.json"
+          if [ -z "$PLANNED" ] || [ "$now" != "$PLANNED" ]; then
+            echo "::error::the scratch state changed during the plan, now $now, before ${PLANNED:-none}"
+            exit 1
+          fi
           {
             echo "### Terraform recovery plan ($TARGET), never applied"
             echo
             echo '```'
             terraform -chdir="$TF_DIR" show -no-color "$RUNNER_TEMP/tfplan"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          # the candidate a repair's forced push binds to, the scratch state as this run read it
-          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/candidate.json"
-          {
             echo
-            echo "Candidate \`$(python3 "$HELPER" state-digest --state "$RUNNER_TEMP/candidate.json")\`"
+            echo "Candidate \`$now\`, its recorded head the one the live head's job read, \`$LIVE_HEAD\`, before"
+            echo "this job took the group, so a repair holds the live state again before any push"
           } >> "$GITHUB_STEP_SUMMARY"
-          rm -f "$RUNNER_TEMP/candidate.json"
 
       # ── every state the saved plan carries proven, the binary read whole, in the gate, acceptance and DEV's apply
       #    (Round Table 88, L1 and L14), then the gate's plan sealed and kept three days ──────────────────────────────
       - name: Prove every state the saved plan carries
-        if: inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply'
+        if: >-
+          (inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply')
+          && steps.contract.outputs.number == '1'
         env:
           STATE_RULES: ${{ inputs.state_rules_path }}
         run: |
@@ -737,6 +1604,21 @@ jobs:
             --stored "$RUNNER_TEMP/before.json" --schema "$RUNNER_TEMP/schema.json" --rules "$STATE_RULES" \
             --existing-rules "$RUNNER_TEMP/state-rules-existing.json" --full-rules "$RUNNER_TEMP/state-rules-full.json" \
             --var-file "$RUNNER_TEMP/tf-inputs.tfvars.json"
+
+      # contract 2's proof also reads the file of each composite member searched for alone, and proves the rotate
+      # mode's plan as it proves DEV's apply
+      - name: Prove every state the saved plan carries, contract 2
+        if: >-
+          (inputs.mode == 'gate-plan' || inputs.mode == 'acceptance' || inputs.mode == 'apply'
+          || inputs.mode == 'rotate') && steps.contract.outputs.number == '2'
+        env:
+          STATE_RULES: ${{ inputs.state_rules_path }}
+        run: |
+          python3 scripts/tf_plan_proof.py --plan "$RUNNER_TEMP/tfplan.proof.json" --planfile "$RUNNER_TEMP/tfplan" \
+            --stored "$RUNNER_TEMP/before.json" --schema "$RUNNER_TEMP/schema.json" --rules "$STATE_RULES" \
+            --existing-rules "$RUNNER_TEMP/state-rules-existing.json" \
+            --full-rules "$RUNNER_TEMP/state-rules-full.json" \
+            --var-file "$RUNNER_TEMP/tf-inputs.tfvars.json" --search "$RUNNER_TEMP/tf-search.json"
 
       # sealed into a folder of its own, so in acceptance the folder the deploy's verify reads is filled by the download
       # alone and the verify can pass on no copy but the one brought back (D-106)
@@ -748,8 +1630,15 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
           IDENTITY: ${{ steps.identity.outputs.identity }}
           PLAN_SHA: ${{ steps.digest.outputs.plan_sha256 }}
+          ANCHOR_HEAD: ${{ steps.anchor.outputs.head }}
         run: |
           set -euo pipefail
+          # the head the plan was made from, the anchor step's read of the state, so a deploy after a moved head is
+          # refused at its verify before its claim (Round Table 125, L2)
+          if [ -z "$ANCHOR_HEAD" ]; then
+            echo "::error::the head this run read is missing, nothing is sealed"
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/sealed"
           lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
           python3 - "$RUNNER_TEMP/fields.json" "$lock_sha" <<'PY'
@@ -759,7 +1648,7 @@ jobs:
           with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
               hashes = json.load(fh)
           fields = {
-              "schema": 1,
+              "schema": 2,
               "gate_run_id": os.environ["GITHUB_RUN_ID"],
               "gate_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "environment": os.environ["TARGET"],
@@ -769,6 +1658,7 @@ jobs:
               "terraform_version": os.environ["TF_VERSION"],
               "lock_sha256": lock_sha,
               "secret_hashes": hashes,
+              "anchor_head": os.environ["ANCHOR_HEAD"],
               "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
           }
           with open(out, "w", encoding = "utf-8") as fh:
@@ -793,8 +1683,58 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+      # a rotate apply marks its run before it writes, sealed under the environment's key, so a later run stopped on a
+      # state no record names shows the owner the run that wrote it and how its steps ended, and no rotate write runs
+      # unmarked. It stands before the holds, a marker of a run that then stops reading as an apply that never ran
+      # (Round Table 131, the owner's "Start, with the marker (Recommended)" of 2026-12-06)
+      - name: Mark the rotate apply's run, before it writes
+        if: inputs.mode == 'rotate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TF_MANIFEST_KEY: ${{ secrets.TF_MANIFEST_KEY }}
+          STEP: ${{ inputs.rotate_step }}
+          ENTRY: ${{ inputs.rotate_entry }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" rotate-marker --state "$RUNNER_TEMP/before.json" --environment "$TARGET" --step "$STEP" \
+            --entry "$ENTRY" --commit "$EXPECTED_COMMIT" --out "$RUNNER_TEMP/marker.json"
+          id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/deployments" --input "$RUNNER_TEMP/marker.json" --jq '.id')"
+          echo "the rotate apply's marker is deployment $id"
+
+      # ── rotate, the binary applied held to the one the rotation's checker read, in place of a seal, since the plan
+      #    and its apply share this job and no rerun is admitted, only the head's hold, which runs no release script,
+      #    standing between it and the apply (Round Table 129, L15 with L4, the owner's choice of 2026-12-04) ──────────
+      - name: Hold the plan to the one the rotation's checker read
+        if: inputs.mode == 'rotate'
+        env:
+          PLAN_SHA256: ${{ steps.digest.outputs.plan_sha256 }}
+        run: |
+          set -euo pipefail
+          held="$(sha256sum "$RUNNER_TEMP/tfplan" | cut -d' ' -f1)"
+          if [ -z "$PLAN_SHA256" ] || [ "$held" != "$PLAN_SHA256" ]; then
+            echo "::error::the plan about to be applied is not the one the rotation's checker read"
+            exit 1
+          fi
+          echo "the plan applied is the one the rotation's checker read, sha256 $held"
+
       # ── acceptance, the deploy's handoff on DEV in one job, the artifact brought back by this run's own id and its
       #    copy verified by the deploy's own script against the values this job computed (D-106) ─────────────────────
+      # each write holds the state to the head this run read, under the group immediately before it writes, so a head
+      # an intent's checkpoint or a recorded decision moved meanwhile stops it, whatever became of any reservation, here
+      # before acceptance's download so only the claim stands between its verify and the apply (the design's 5.9)
+      - name: Hold the state's head to this run's read, just before the write
+        if: >-
+          inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+          || (inputs.mode == 'validate' && inputs.certify_digest != '') || inputs.mode == 'rotate'
+        env:
+          HEAD: ${{ steps.anchor.outputs.head }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/now.json"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/now.json" --expect "$HEAD" --for write
+          rm -f "$RUNNER_TEMP/now.json"
+
       - name: Download the sealed plan back by this run's id (acceptance)
         if: inputs.mode == 'acceptance'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -820,9 +1760,13 @@ jobs:
           set -euo pipefail
           plan_sha="$(sha256sum "$RUNNER_TEMP/gate/tfplan" | cut -d' ' -f1)"
           lock_sha="$(sha256sum "$TF_DIR/.terraform.lock.hcl" | cut -d' ' -f1)"
-          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" <<'PY'
+          head=none
+          if [ -f "$RUNNER_TEMP/before.json" ]; then
+            head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/before.json")"
+          fi
+          python3 - "$RUNNER_TEMP/expected.json" "$plan_sha" "$lock_sha" "$head" <<'PY'
           import json, os, sys
-          out, plan_sha, lock_sha = sys.argv[1:4]
+          out, plan_sha, lock_sha, head = sys.argv[1:5]
           with open(os.path.join(os.environ["RUNNER_TEMP"], "tf-secret-hashes.json"), encoding = "utf-8") as fh:
               hashes = json.load(fh)
           expected = {
@@ -834,6 +1778,7 @@ jobs:
               "plan_sha256": plan_sha,
               "lock_sha256": lock_sha,
               "secret_hashes": hashes,
+              "anchor_head": head,
           }
           with open(out, "w", encoding = "utf-8") as fh:
               json.dump(expected, fh)
@@ -878,10 +1823,12 @@ jobs:
           echo "deployment=$id" >> "$GITHUB_OUTPUT"
           echo "gate run $GATE_RUN_ID claimed by deployment $id"
 
-      # ── The apply, apply, deploy and acceptance alone ───────────────────────────────────────────────────────────────
+      # ── The apply, apply, deploy, acceptance and rotate alone ───────────────────────────────────────────────────────
       - name: Terraform apply
         id: apply
-        if: inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+        if: >-
+          inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'
+          || inputs.mode == 'rotate'
         run: |
           set -euo pipefail
           # a saved plan holds no ephemeral value, so the run supplies them again, the manifest proving they are the
@@ -902,6 +1849,7 @@ jobs:
           LIVE_LINEAGE: ${{ inputs.repair_live_lineage }}
           LIVE_SERIAL: ${{ inputs.repair_live_serial }}
           NAMED_RELEASE: ${{ inputs.repair_named_release }}
+          HEAD: ${{ steps.anchor.outputs.head }}
         run: |
           set -euo pipefail
           # the candidate read from the scratch schema in the root itself, a data folder of the runner's own keeping
@@ -917,7 +1865,23 @@ jobs:
           python3 "$HELPER" bind-push --candidate "$RUNNER_TEMP/candidate.json" \
             --live "$RUNNER_TEMP/live.json" --candidate-sha256 "$CANDIDATE_SHA" --live-sha256 "$LIVE_SHA" \
             --lineage "$LIVE_LINEAGE" --serial "$LIVE_SERIAL" --named-release "$NAMED_RELEASE"
+          # the live head the one this run read, so nothing a rotation checkpointed since is pushed over, and the
+          # candidate must already carry it, so a backup from before a rotation never moves the head back (the
+          # design's 5.7, Repair, Codex's read of 09cd732, finding 1)
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/live.json" --expect "$HEAD" --for write
+          live_head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/live.json")"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"
           terraform -chdir="$TF_DIR" state push -force "$RUNNER_TEMP/candidate.json"
+
+      - name: Hold the state's head to this run's read, just before the import
+        if: inputs.mode == 'repair' && inputs.repair_action == 'import'
+        env:
+          HEAD: ${{ steps.anchor.outputs.head }}
+        run: |
+          set -euo pipefail
+          terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/now.json"
+          python3 "$HELPER" head-digest --state "$RUNNER_TEMP/now.json" --expect "$HEAD" --for write
+          rm -f "$RUNNER_TEMP/now.json"
 
       - name: Repair, import one object at its manifest address
         id: import
@@ -1005,11 +1969,37 @@ jobs:
             --release "v$RELEASE" --commit "$EXPECTED_COMMIT" --kind "$KIND" --out "$RUNNER_TEMP/record.json"
           if ! id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/deployments" \
             --input "$RUNNER_TEMP/record.json" --jq '.id')"; then
-            echo "::error::the proof passed but its record was not written, the next PROD run waits on a named validate"
+            if [ "$MODE" = rotate ]; then
+              # the next rotate run admits the state by the newest record's frame or rest, or names this run for the
+              # owner's certification (Round Table 131, L8)
+              echo "::error::the proof passed but its record was not written, the next rotate run reads it against the"
+              echo "::error::newest record or names this run for the owner's named certification"
+            else
+              echo "::error::the proof passed but its record was not written, the next PROD run waits on a named validate"
+            fi
             exit 1
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success >/dev/null
           echo "the $KIND record of the proven state is deployment $id"
+
+      # what the rotate step proved once its state passed its proof, the entry the state now records as its head, and
+      # for a confirmation the time completion was proved, which terraform-rotate.yml anchors before any redeploy is
+      # dispatched, a later bound than the apply's own and so a safe one (the design's 5.6), returned only once the
+      # state holds exactly the output the step's snapshot named (Round Table 131, L5)
+      - name: Return what the rotate step proved
+        id: proved
+        if: inputs.mode == 'rotate' && steps.proof.outcome == 'success' && steps.apply.outcome == 'success'
+        env:
+          STEP: ${{ inputs.rotate_step }}
+        run: |
+          set -euo pipefail
+          python3 "$HELPER" rotate-proved --state "$RUNNER_TEMP/after.json" --snapshot "$RUNNER_TEMP/tf-snapshot.json"
+          head="$(python3 "$HELPER" head-digest --state "$RUNNER_TEMP/after.json" --entry)"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          if [ "$STEP" = confirm ]; then
+            echo "proved_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "the state records the entry $head as its head after the rotate step $STEP"
 
       - name: Summarize what applied
         if: always() && steps.proof.outcome != 'skipped' && steps.proof.outcome != ''
@@ -1018,6 +2008,7 @@ jobs:
           PUSH: ${{ steps.push.outcome }}
           IMPORT: ${{ steps.import.outcome }}
           PROOF: ${{ steps.proof.outcome }}
+          STEP: ${{ inputs.rotate_step }}
         run: |
           {
             echo "### Terraform $MODE ($TARGET), release v$RELEASE"
@@ -1029,7 +2020,12 @@ jobs:
               echo "it, contain DEV's reader first, clean the state by a repair once the cause is fixed, and delete the"
               echo "history rows holding it (design 5.6 step 6). A state that cannot be read is UNCERTAIN, never clean."
             fi
-            if [ "${APPLY:-skipped}" = failure ]; then
+            if [ "${APPLY:-skipped}" = failure ] && [ "$MODE" = rotate ]; then
+              # the rotate mode refuses an older release, so its summary says the next rotate run finishes the step
+              # and names each create the state lacks (Round Table 131, L15)
+              python3 "$HELPER" rotate-summary --state "$RUNNER_TEMP/after.json" --step "$STEP" \
+                --schema "$RUNNER_TEMP/schema.json" || echo "The rotate step's summary could not be read."
+            elif [ "${APPLY:-skipped}" = failure ]; then
               echo "**The apply failed.** Nothing is rolled back. The state holds what applied, read it with a"
               echo "refreshed plan, fix forward, or dispatch an older release at or above the floor (design 5.8)."
             fi

@@ -20,13 +20,57 @@ from pathlib import Path
 import pytest
 import terraform_run as tr
 import yaml
+from tests.workflow_runner import evaluate, truthy
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "terraform-run.yml"
-MODES    = ("apply", "gate-plan", "deploy", "validate", "recovery", "repair", "acceptance")
+MODES    = ("apply", "gate-plan", "deploy", "validate", "recovery", "repair", "acceptance", "rotate")
 PINNED   = re.compile(r"[^@\s]+@[0-9a-f]{40}")
 
-# contract 1, the interface as merged, frozen (design 5.6, Round Table 92, L12)
-CONTRACT_1 = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_1.json"
+# each switch as the switch step names it, the switches job's output that carries it and the variable read, read once
+# where no environment can shadow it and again under OWN_ in each job that decides (design 5.3)
+SWITCHES = (
+    ("SWITCH_DEV", "actions_dev", "TF_ACTIONS_ON_DEV"),
+    ("SWITCH_PROD", "actions_prod", "TF_ACTIONS_ON_PROD"),
+    ("ROTATION_DEV", "rotation_dev", "ROTATION_ON_DEV"),
+    ("ROTATION_PROD", "rotation_prod", "ROTATION_ON_PROD"),
+    ("ENROLLED_DEV", "enrolled_dev", "ROTATION_ENROLLED_DEV"),
+    ("ENROLLED_PROD", "enrolled_prod", "ROTATION_ENROLLED_PROD"),
+)
+
+# a scheduled DEV rotation with its slice armed, its enrollment switch a made up binding
+ARMED_DEV = {
+    "MODE":         "rotate",
+    "TARGET":       "dev",
+    "EVENT":        "schedule",
+    "KIND":         "scheduled",
+    "SWITCH_DEV":   "true",
+    "ROTATION_DEV": "slice-a",
+    "ENROLLED_DEV": "made-up-binding",
+}
+
+# contract 1, the interface as merged, frozen (design 5.6, Round Table 92, L12), contract 2 frozen beside it, and the
+# clause a step one contract alone runs names it by (D-119)
+CONTRACT_1      = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_1.json"
+CONTRACT_2      = Path(__file__).resolve().parent / "fixtures" / "terraform_run" / "contract_2.json"
+CONTRACT_CLAUSE = re.compile(r"steps\.contract\.outputs\.number == '([0-9]+)'")
+
+# the lines contract 2's preflight adds before its call, the snapshot handed in its one variable inside the step alone
+SNAPSHOT_LINES = [
+    'if [ -f "$RUNNER_TEMP/tf-snapshot.json" ]; then',
+    'TF_ROTATION_SNAPSHOT="$(cat "$RUNNER_TEMP/tf-snapshot.json")"',
+    "export TF_ROTATION_SNAPSHOT",
+    "fi",
+]
+
+# the hold's two variables beside the snapshot, the rotate mode's alone, its versions file written by that mode only
+# (the design's 5.9, step 3d-3)
+HOLD_LINES = [
+    'if [ -f "$RUNNER_TEMP/tf-held.json" ]; then',
+    'TF_ROTATION_HELD_VERSIONS="$(cat "$RUNNER_TEMP/tf-held.json")"',
+    'TF_ROTATION_HOLD_KIND="$HOLD_KIND"',
+    "export TF_ROTATION_HELD_VERSIONS TF_ROTATION_HOLD_KIND",
+    "fi",
+]
 
 # a call of a release script, python3 running it by its path in the caller's checkout, never one of cicd's own under
 # _kdf_cicd/, so a message naming a script is no call
@@ -65,6 +109,48 @@ GATE_LINES  = [
     GATE_VERIFY,
     'cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"',
 ]
+
+# the one step besides the verifies that reads the folder a download fills, contract 2's deploy reading the manifest's
+# seal, schema and floor and its Terraform before that Terraform is installed, its lines these and the plan never named
+# (the deploy mode's order, D-119)
+SEAL_READ  = "Check the gate's seal and read its Terraform"
+SEAL_LINES = [
+    "set -euo pipefail",
+    'python3 "$HELPER" seal-version --manifest "$RUNNER_TEMP/gate/manifest.json" --floor "$TF_FLOOR"',
+]
+
+# the folder a download fills, however the runner's temporary folder is spelled or reached, the keys a guarded step may
+# carry, so no failure override, shell or folder of its own slips in, the seal read's exact values, and a write to the
+# apply's path, a redirect, a plan's -out or a copy or move whose last word is it (Round Table 124, L2 and L10)
+GATE_FOLDER  = re.compile(r"(\$RUNNER_TEMP|\$\{RUNNER_TEMP\}|\$\{\{\s*runner\.temp\s*\}\})/gate\b|(?<![\w/$.{}-])gate/")
+GUARDED_KEYS = {"name", "id", "if", "env", "run"}
+SEAL_ENV     = {"TF_MANIFEST_KEY": "${{ secrets.TF_MANIFEST_KEY }}", "TF_FLOOR": "${{ inputs.terraform_floor }}"}
+TEMP_PLAN    = r"\"?((\$RUNNER_TEMP|\$\{RUNNER_TEMP\}|\$\{\{\s*runner\.temp\s*\}\})/|\./)?tfplan\"?(?=\s|$|\))"
+PLAN_WRITE   = re.compile(rf"(>|-out=)\s*{TEMP_PLAN}|\b(cp|mv|ln|install|tee)\b.*\s{TEMP_PLAN}\s*$")
+
+# the one action a deploy runs between its verify and the apply, contract 1's Terraform installed after its verify, so
+# no other action can write the verified copy unseen (Codex's read of 0279bed, finding 5)
+WINDOW_ACTIONS = ("Set up Terraform for the deploy",)
+
+# the three verifies by name, the deploy's under each contract and acceptance's
+VERIFY_NAMES = (
+    "Verify the gate's manifest",
+    "Verify the gate's manifest, contract 2",
+    "Verify the downloaded copy",
+)
+
+# the run job's start, the deployer check's success named for every mode since a status call drops each need's implied
+# success, the live head's success for a recovery and its skip for every other (Round Table 124, L6)
+RUN_CONDITION = " ".join([
+    "needs.authorize.result == 'success' && !cancelled()",
+    "&& (inputs.mode == 'recovery' && needs.recovery_head.result == 'success'",
+    "|| inputs.mode != 'recovery' && needs.recovery_head.result == 'skipped')",
+    "&& github.actor == github.triggering_actor",
+])
+
+# what the live head's job hands on, every value public, and the scratch job's hold of it
+HEAD_OUTPUTS = ("attempt", "contract", "enrolled", "commitments", "envelope", "live_head")
+HEAD_HOLD    = "Hold the scratch backend to the live head, before any connection"
 
 # the apply's own lines, the verified plan at its fixed path and nothing else applied
 APPLY_LINES = [
@@ -166,6 +252,11 @@ class TestInterface:
             assert mode in description
 
 
+    def test_the_rotate_kind_is_an_optional_string(self, flow):
+        spec = flow[True]["workflow_call"]["inputs"]["rotate_kind"]
+        assert spec["required"] is False and spec["type"] == "string" and spec["default"] == ""
+
+
     def test_the_workflow_grants_nothing_itself(self, flow):
         assert flow["permissions"] == {}
 
@@ -184,17 +275,28 @@ class TestJobs:
     """
     The deployer and switch check holding nothing, then one job in the environment.
     """
+    def test_the_switches_are_read_in_a_job_that_names_no_environment_and_holds_nothing(self, flow):
+        # an environment's variable takes precedence over the repository's of the same name in a job naming it, and
+        # the writer can write variables in every terraform environment (design 5.3)
+        job = flow["jobs"]["switches"]
+        assert "environment" not in job and "needs" not in job
+        assert job["permissions"] == {}
+        assert job["outputs"] == {output: "${{ vars.%s }}" % variable for _, output, variable in SWITCHES}
+        assert all("uses" not in step for step in job["steps"])
+
+
     def test_the_authorize_job_holds_no_environment_and_reads_alone(self, flow):
         job = flow["jobs"]["authorize"]
         assert "environment" not in job
         assert job["permissions"] == {"contents": "read"}
+        assert job["needs"] == "switches"
 
 
     def test_the_run_job_is_in_the_environment_after_the_check(self, flow):
         job = flow["jobs"]["run"]
         assert job["environment"] == "${{ inputs.environment }}"
-        assert job["needs"] == "authorize"
-        assert job["if"] == "github.actor == github.triggering_actor"
+        assert job["needs"] == ["switches", "authorize", "recovery_head"]
+        assert " ".join(job["if"].split()) == RUN_CONDITION
 
 
     def test_the_run_job_takes_its_environments_group_with_cancellation_off(self, flow):
@@ -215,24 +317,31 @@ class TestJobs:
 # The switch, run as a shell
 # ======================================================================================================================
 
-def _switch(flow: dict, mode: str, target: str, dev: str, prod: str, tmp_path: Path) -> int:
+def _switch(flow: dict, tmp_path: Path, job: str = "authorize", **values: str) -> subprocess.CompletedProcess:
     """
-    The authorize job's switch step run in bash with the given mode, environment and switch variables.
+    A job's switch step run in bash. The switches as the job naming no environment read them, empty unless given, the
+    job's own read equal to them unless an OWN_ value is given, and the owner's dispatch on its first attempt unless
+    EVENT or ATTEMPT is.
     """
     shell = _bash()
     if shell is None:
         pytest.skip("no bash to run the step's shell")
-    steps  = _steps(flow, "authorize")
+    steps  = _steps(flow, job)
     script = steps[_index(steps, "switch")]["run"]
     (tmp_path / "step.sh").write_text(script, encoding = "utf-8", newline = "\n")
-    env = {**os.environ, "MODE": mode, "TARGET": target, "SWITCH_DEV": dev, "SWITCH_PROD": prod}
+    env = {"MODE": "", "TARGET": "", "KIND": "", "EVENT": "workflow_dispatch", "ATTEMPT": "1"}
+    env.update({name: "" for name, _, _ in SWITCHES})
+    env.update(values)
+    for name, _, _ in SWITCHES:
+        env.setdefault("OWN_" + name, env[name])
     return subprocess.run(
         [shell, "step.sh"],
         cwd = tmp_path,
-        env = env,
+        env = {**os.environ, **env},
         capture_output = True,
+        text = True,
         check = False,
-    ).returncode
+    )
 
 
 def _run_certify(flow: dict, tmp_path: Path, state: bytes, named: str) -> tuple[subprocess.CompletedProcess, Path]:
@@ -327,6 +436,8 @@ def _run_push(flow: dict, tmp_path: Path, live_sha: str | None = None) -> tuple[
         "LIVE_LINEAGE": "l",
         "LIVE_SERIAL": "5",
         "NAMED_RELEASE": "",
+        # the head this run's anchor step read, none for states that record no rotation
+        "HEAD": "none",
     }
     env.pop("TF_DATA_DIR", None)
     run   = subprocess.run(
@@ -371,8 +482,140 @@ class TestTheSwitch:
         ("apply", "staging", "true", "true", False),
     ])
     def test_each_mode_against_its_switch(self, flow, tmp_path, mode, target, dev, prod, allowed):
-        code = _switch(flow, mode, target, dev, prod, tmp_path)
-        assert (code == 0) is allowed
+        run = _switch(flow, tmp_path, MODE = mode, TARGET = target, SWITCH_DEV = dev, SWITCH_PROD = prod)
+        assert (run.returncode == 0) is allowed
+
+
+    def test_the_switch_step_decides_on_the_read_passed_and_holds_its_own_to_it(self, flow):
+        steps = _steps(flow, "authorize")
+        env   = steps[_index(steps, "switch")]["env"]
+        for name, output, variable in SWITCHES:
+            assert env[name] == "${{ needs.switches.outputs.%s }}" % output
+            assert env["OWN_" + name] == "${{ vars.%s }}" % variable
+        assert env["EVENT"] == "${{ github.event_name }}"
+        assert env["ATTEMPT"] == "${{ github.run_attempt }}"
+        assert env["KIND"] == "${{ inputs.rotate_kind }}"
+
+
+    @pytest.mark.parametrize("mode, target", [
+        ("apply", "dev"),
+        ("gate-plan", "prod"),
+        ("deploy", "prod"),
+        ("validate", "dev"),
+        ("recovery", "dev"),
+        ("repair", "prod"),
+        ("acceptance", "dev"),
+    ])
+    def test_a_scheduled_event_is_refused_in_every_other_mode(self, flow, tmp_path, mode, target):
+        # each passing on the owner's dispatch, so the schedule alone refuses it (design 5.8)
+        switch = {"SWITCH_" + target.upper(): "" if mode in ("validate", "repair") else "true"}
+        owner  = _switch(flow, tmp_path, MODE = mode, TARGET = target, **switch)
+        timed  = _switch(flow, tmp_path, MODE = mode, TARGET = target, EVENT = "schedule", **switch)
+        assert owner.returncode == 0 and timed.returncode != 0
+        assert "scheduled" in timed.stdout
+
+
+    def test_a_kind_named_outside_the_rotate_mode_is_refused(self, flow, tmp_path):
+        run = _switch(flow, tmp_path, MODE = "apply", TARGET = "dev", SWITCH_DEV = "true", KIND = "named")
+        assert run.returncode != 0
+
+
+    def test_a_rerun_of_another_mode_is_held_as_before(self, flow, tmp_path):
+        run = _switch(flow, tmp_path, MODE = "apply", TARGET = "dev", SWITCH_DEV = "true", ATTEMPT = "2")
+        assert run.returncode == 0
+
+
+class TestTheRotateModesSwitches:
+    """
+    The rotate mode runs with both switches on, or with TF_ACTIONS_ON_<env> alone under the owner's dispatch of the
+    recovery, of a named rotation or of the anchor of named inputs, the mode itself holding a named rotation to its
+    pending intent and named inputs to their output only change (design 4 and 5.9). The rotation switch names the
+    slices armed, comma separated, and is off while it names none, a word such as false or off, set to stop it,
+    naming none. The owner's dispatches are never held by its value. A scheduled event runs this mode alone and a
+    rerun of it is refused.
+    """
+    @pytest.mark.parametrize("event, kind, actions, rotation, allowed", [
+        ("schedule", "scheduled", "true", "slice-a", True),
+        ("schedule", "scheduled", "true", "slice-a,slice-b", True),
+        ("schedule", "scheduled", "true", "slice_a", True),
+        ("schedule", "scheduled", "true", "", False),
+        ("schedule", "scheduled", "true", " ", False),
+        ("schedule", "scheduled", "true", "false", False),
+        ("schedule", "scheduled", "true", "off", False),
+        ("schedule", "scheduled", "true", "none", False),
+        ("schedule", "scheduled", "true", "true", False),
+        ("schedule", "scheduled", "true", "slice-a,false", False),
+        ("schedule", "scheduled", "true", "Slice-A", False),
+        ("schedule", "scheduled", "true", "slice-a, slice-b", False),
+        ("schedule", "scheduled", "true", "slice-a,", False),
+        ("schedule", "scheduled", "true", "slice-a\nslice-b", False),
+        ("workflow_dispatch", "recovery", "true", "false", True),
+        ("workflow_dispatch", "named", "true", "off", True),
+        ("workflow_dispatch", "named-inputs", "true", "slice-a, slice-b", True),
+        ("schedule", "scheduled", "", "slice-a", False),
+        ("schedule", "scheduled", "false", "slice-a", False),
+        ("schedule", "named", "true", "slice-a", False),
+        ("schedule", "recovery", "true", "slice-a", False),
+        ("workflow_dispatch", "named", "true", "slice-a", True),
+        ("workflow_dispatch", "named", "true", "", True),
+        ("workflow_dispatch", "recovery", "true", "", True),
+        ("workflow_dispatch", "named-inputs", "true", "", True),
+        ("workflow_dispatch", "recovery", "", "slice-a", False),
+        ("workflow_dispatch", "named-inputs", "false", "", False),
+        ("workflow_dispatch", "scheduled", "true", "slice-a", False),
+        ("workflow_dispatch", "", "true", "slice-a", False),
+        ("workflow_dispatch", "bootstrap", "true", "slice-a", False),
+        ("push", "named", "true", "slice-a", False),
+        ("workflow_run", "recovery", "true", "", False),
+    ])
+    @pytest.mark.parametrize("target", ["dev", "prod"])
+    def test_each_run_against_both_switches(self, flow, tmp_path, event, kind, actions, rotation, allowed, target):
+        values = {"SWITCH_" + target.upper(): actions, "ROTATION_" + target.upper(): rotation}
+        run    = _switch(flow, tmp_path, MODE = "rotate", TARGET = target, EVENT = event, KIND = kind, **values)
+        assert (run.returncode == 0) is allowed
+
+
+    def test_the_other_environments_switches_admit_nothing(self, flow, tmp_path):
+        prod = {**ARMED_DEV, "ROTATION_DEV": "", "SWITCH_PROD": "true", "ROTATION_PROD": "slice-a"}
+        run  = _switch(flow, tmp_path, **prod)
+        assert run.returncode != 0
+
+
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    @pytest.mark.parametrize("event, kind", [("schedule", "scheduled"), ("workflow_dispatch", "recovery")])
+    def test_a_rerun_is_refused(self, flow, tmp_path, job, event, kind):
+        # a new run reads everything afresh, and a rerun would pass a switch turned off since (design 5.5)
+        first = _switch(flow, tmp_path, job, **{**ARMED_DEV, "EVENT": event, "KIND": kind})
+        again = _switch(flow, tmp_path, job, **{**ARMED_DEV, "EVENT": event, "KIND": kind, "ATTEMPT": "2"})
+        assert first.returncode == 0 and again.returncode != 0
+        assert "rerun" in again.stdout
+
+
+class TestTheOwnRead:
+    """
+    The switches decide as the job naming no environment read them, and each job's own read, where an environment's
+    variable of the same name would take precedence, must equal them, so such a variable admits nothing (design 5.3).
+    """
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    @pytest.mark.parametrize("name", [name for name, _, _ in SWITCHES])
+    def test_a_read_that_differs_refuses(self, flow, tmp_path, job, name):
+        same   = _switch(flow, tmp_path, job, **ARMED_DEV)
+        shadow = _switch(flow, tmp_path, job, **{**ARMED_DEV, "OWN_" + name: ARMED_DEV.get(name, "") + "-shadowed"})
+        assert same.returncode == 0 and shadow.returncode != 0
+        assert "differs" in shadow.stdout
+
+
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    def test_an_environments_switch_turned_on_admits_nothing_the_repositorys_refuses(self, flow, tmp_path, job):
+        run = _switch(flow, tmp_path, job, MODE = "apply", TARGET = "dev", SWITCH_DEV = "", OWN_SWITCH_DEV = "true")
+        assert run.returncode != 0
+
+
+    @pytest.mark.parametrize("job", ["authorize", "run"])
+    def test_an_environments_rotation_switch_admits_no_scheduled_rotation(self, flow, tmp_path, job):
+        armed = {**ARMED_DEV, "ROTATION_DEV": "", "OWN_ROTATION_DEV": "slice-a"}
+        run   = _switch(flow, tmp_path, job, **armed)
+        assert run.returncode != 0
 
 # ======================================================================================================================
 # The run job's order and its guards
@@ -394,9 +637,9 @@ class TestTheRunJob:
         first     = run_steps[0]
         assert "switch" in first["name"]
         authorize = _steps(flow, "authorize")
-        assert first["run"] == authorize[_index(authorize, "switch")]["run"]
-        assert first["env"]["SWITCH_DEV"] == "${{ vars.TF_ACTIONS_ON_DEV }}"
-        assert first["env"]["SWITCH_PROD"] == "${{ vars.TF_ACTIONS_ON_PROD }}"
+        held      = authorize[_index(authorize, "switch")]
+        assert first["run"] == held["run"]
+        assert first["env"] == held["env"]
 
 
     def test_a_repair_goes_ahead_on_a_state_the_check_refuses(self, flow):
@@ -444,16 +687,29 @@ class TestTheRunJob:
         )
 
 
-    def test_the_live_string_is_named_nowhere_else(self, text):
-        assert text.count("secrets.TF_STATE_PG_CONN_STR") == 1
+    def test_the_live_string_is_named_nowhere_else(self, flow, text):
+        # the run job's mapping above, and the live head's job, which maps it alone and runs no script of the release
+        assert text.count("secrets.TF_STATE_PG_CONN_STR") == 2
+        assert flow["jobs"]["recovery_head"]["env"]["PG_CONN_STR"] == "${{ secrets.TF_STATE_PG_CONN_STR }}"
 
 
     def test_the_bundle_reaches_cicds_own_filter_alone(self, flow, text):
         # a caller passes secrets by name only when cicd declares each, so it inherits them all, and cicd's own step
-        # drops the connection strings before the caller's code sees any (the owner's answer of 2026-11-11)
-        assert text.count("toJSON(secrets)") == 1
-        steps  = _steps(flow, "run")
-        bundle = steps[_index(steps, "Drop the connection strings")]
+        # drops the connection strings before the caller's code sees any (the owner's answer of 2026-11-11). Each run
+        # contract has its own copy of that step, word for word, written just before its preflight, so the file lives
+        # for the preflight alone (the owner's choice of 2026-12-03)
+        steps   = _steps(flow, "run")
+        filters = [step for step in steps if "toJSON(secrets)" in json.dumps(step)]
+        assert text.count("toJSON(secrets)") == len(filters) == 2
+        for bundle in filters:
+            assert bundle["name"].startswith("Drop the connection strings from the secrets")
+            assert bundle["env"] == filters[0]["env"] and bundle["run"] == filters[0]["run"]
+        for contract in (1, 2):
+            seen   = _contract_steps(flow, contract)
+            places = [i for i, step in enumerate(seen) if "toJSON(secrets)" in json.dumps(step)]
+            assert len(places) == 1, f"contract {contract} runs one filter"
+            assert "python3 scripts/tf_inputs.py" in seen[places[0] + 1]["run"], "its preflight follows it at once"
+        bundle = filters[0]
         assert bundle["env"]["SECRETS_JSON"] == "${{ toJSON(secrets) }}"
         script = bundle["run"]
         assert 'python3 "$HELPER" secrets-file' in script
@@ -581,8 +837,9 @@ class TestThePlanProofAndTheRecord:
         assert "tfplan.proof.json" not in steps[_index(steps, "The policies")]["run"]
 
 
-    def test_a_deploy_decodes_the_gates_binary_with_the_manifests_terraform(self, flow):
-        steps  = _steps(flow, "run")
+    @pytest.mark.parametrize("contract", [1, 2])
+    def test_a_deploy_decodes_the_gates_binary_with_the_manifests_terraform(self, flow, contract):
+        steps  = _contract_steps(flow, contract)
         decode = _index(steps, "Decode the gate's plan")
         assert _if(steps, "Decode the gate's plan") == "inputs.mode == 'deploy'"
         assert 'show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/tfplan.proof.json"' in steps[decode]["run"]
@@ -643,14 +900,20 @@ class TestThePlanProofAndTheRecord:
 
 
     def test_the_prod_gate_and_deploy_require_the_last_sealed_record_before_anything_rests_on_the_state(self, flow):
-        # acceptance runs the same check on DEV (Round Table 92, the owner's answers of 2026-11-12)
+        # acceptance runs the same check on DEV (Round Table 92, the owner's answers of 2026-11-12), the rotate mode in
+        # either environment (step 3d-3), and the owner's certification, held to a state no record names while an
+        # intent is pending (Round Table 131)
         steps   = _steps(flow, "run")
         require = _index(steps, "Require the last proof record")
-        assert _if(steps, "Require the last proof record") == (
+        assert " ".join(_if(steps, "Require the last proof record").split()) == (
             "inputs.mode == 'gate-plan' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'"
+            " || inputs.mode == 'rotate' || (inputs.mode == 'validate' && inputs.certify_digest != '')"
         )
         script = steps[require]["run"]
         assert "--paginate" in script and 'python3 "$HELPER" record-check' in script
+        lines = _shell_lines(script)
+        assert "how=(--certify)" in lines and "how=(--explain)" in lines
+        assert 'elif [ "$MODE" = rotate ] && [ "$STEP" != record ]; then' in lines
         assert steps[require]["env"]["TF_MANIFEST_KEY"] == "${{ secrets.TF_MANIFEST_KEY }}"
         assert _index(steps, "state before the plan") < require < _index(steps, "Terraform plan")
         assert require < _index(steps, "Keep the plan and its manifest")
@@ -889,14 +1152,63 @@ def _logical_lines(script: str) -> list[str]:
     return [line for line in _shell_lines(script) if not _prints_only(line)]
 
 
-def release_interface(flow: dict) -> dict:
+def _for_contract(step: dict, contract: int) -> dict | None:
     """
-    What the workflow asks of the release it runs, contract 1's parts. Each step that calls a release script, whole,
-    in order, its condition, its variables, whether a failure stops it, its shell and every line it runs but its
-    comments and its echoes that only print. Then the job's variables, the release's checkout, the defaults of the
-    caller's file inputs, every path in the release's checkout and name of its root the job reads (Codex's review of
-    a2bdbd1, finding 1), and every Terraform call against the root with its step's condition (its third read, of
-    bc1fca8).
+    A step as one contract's run sees it, None when another contract alone runs it. A step one contract alone runs
+    names it by the clause alone, or by the clause last after its own condition in parentheses, so the clause's && can
+    bind no other way, and the clause is left out here, so contract 1's view is the interface as merged (D-119).
+    """
+    condition = " ".join(str(step.get("if", "")).split())
+    found     = CONTRACT_CLAUSE.findall(condition)
+    if not found:
+        return step
+    assert len(found) == 1, f"{step['name']} names a contract twice"
+    if int(found[0]) != contract:
+        return None
+    clause = f"steps.contract.outputs.number == '{found[0]}'"
+    seen   = {key: value for key, value in step.items() if key != "if"}
+    if condition == clause:
+        return seen
+    rest = condition.removesuffix(f" && {clause}")
+    assert rest != condition and rest.startswith("(") and rest.endswith(")"), (
+        f"{step['name']} names its contract other than alone or last after its own condition in parentheses"
+    )
+    depth = 0
+    for at, char in enumerate(rest):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        assert depth > 0 or at == len(rest) - 1, f"{step['name']}'s parentheses do not hold its own condition whole"
+    return {**seen, "if": rest[1:-1]}
+
+
+def _release_line(call: dict) -> str:
+    """
+    The first line of a frozen call that runs a release script.
+    """
+    return next(line for line in call["run"] if RELEASE_CALL.search(line))
+
+
+def _call_of(interface: dict, script: str) -> dict:
+    """
+    The frozen call of one release script in a contract's interface.
+    """
+    return next(call for call in interface["calls"] if script in _release_line(call))
+
+
+def _contract_steps(flow: dict, contract: int) -> list[dict]:
+    """
+    The run job's steps as one contract's run sees them.
+    """
+    return [seen for step in flow["jobs"]["run"]["steps"] if (seen := _for_contract(step, contract)) is not None]
+
+
+def release_interface(flow: dict, contract: int = 1) -> dict:
+    """
+    What the workflow asks of a release declaring the contract, in the steps that contract's run sees. Each step that
+    calls a release script, whole, in order, its condition, its variables, whether a failure stops it, its shell and
+    every line it runs but its comments and its echoes that only print. Then the job's variables, the release's
+    checkout, the defaults of the caller's file inputs, every path in the release's checkout and name of its root the
+    job reads (Codex's review of a2bdbd1, finding 1), and every Terraform call against the root with its step's
+    condition (its third read, of bc1fca8).
     """
     inputs = flow[True]["workflow_call"]["inputs"]
     job    = flow["jobs"]["run"]
@@ -906,7 +1218,7 @@ def release_interface(flow: dict) -> dict:
     for key in job.get("env") or {}:
         if key.startswith("TF_VAR_"):
             names.add("env " + key)
-    for step in job["steps"]:
+    for step in _contract_steps(flow, contract):
         lines = _logical_lines(step.get("run", ""))
         for text in [*lines, *(str(value) for value in (step.get("env") or {}).values())]:
             names.update(_names_in(text))
@@ -918,9 +1230,17 @@ def release_interface(flow: dict) -> dict:
         frozen["run"] = lines
         calls.append(frozen)
     checkout = next(
-        step for step in job["steps"]
+        step for step in _contract_steps(flow, contract)
         if str(step.get("uses", "")).startswith("actions/checkout@") and "repository" not in (step.get("with") or {})
     )
+    # a recovery's live head job reads the release's root too, its Terraform calls and the names it reads frozen
+    # beside the run job's, a script of the release never among them (Round Table 124)
+    head: list[dict] = []
+    for step in flow["jobs"].get("recovery_head", {}).get("steps", []):
+        lines = _logical_lines(step.get("run", ""))
+        for text in [*lines, *(str(value) for value in (step.get("env") or {}).values())]:
+            names.update(_names_in(text))
+        head.extend({"if": str(step.get("if", "")), "line": line} for line in lines if TERRAFORM_CALL.search(line))
     return {
         "job": {key: job[key] for key in JOB_KEYS if key in job},
         "checkout": checkout["with"],
@@ -929,6 +1249,7 @@ def release_interface(flow: dict) -> dict:
         "names": sorted(names),
         "calls": calls,
         "terraform": terraform,
+        "recovery_head": head,
     }
 
 
@@ -942,11 +1263,12 @@ class TestTheRunContract:
     two contracts (D-106, the owner's answer of 2026-11-12).
     """
     def test_the_declaration_is_read_after_the_checkouts_hold_and_before_any_release_script(self, flow):
+        # the new command the steps are chosen by, the older contract command left to contract 1 alone (D-119)
         steps    = _steps(flow, "run")
         contract = _index(steps, "run contract")
         step     = steps[contract]
-        assert "if" not in step and "id" not in step
-        assert step["run"].strip() == 'python3 "$HELPER" contract --root . --release "v$RELEASE"'
+        assert "if" not in step and step["id"] == "contract"
+        assert step["run"].strip() == 'python3 "$HELPER" run-contract --root . --release "v$RELEASE"'
         helpers = next(i for i, s in enumerate(steps) if (s.get("with") or {}).get("path") == "_kdf_cicd")
         assert _index(steps, "resolved commit") < helpers < contract
         first = next(i for i, s in enumerate(steps) if RELEASE_CALL.search(s.get("run", "")))
@@ -1049,6 +1371,72 @@ class TestTheRunContract:
         assert 1 in tr.SUPPORTED_CONTRACTS
         assert tr.CONTRACT_FILE == "manifest/run_contract.json"
 
+
+    def test_the_older_command_stays_contract_1_and_the_new_one_reads_both(self):
+        # a workflow from before contract 2 fetches the helper from main and calls the older command, which must never
+        # take a 2 (Codex's read of the contracts, its first condition, D-119)
+        assert tr.SUPPORTED_CONTRACTS == (1,)
+        assert tr.RUN_CONTRACTS == (1, 2)
+
+
+    def test_contract_2_is_the_interface_frozen_beside_it(self, flow):
+        frozen = json.loads(CONTRACT_2.read_text(encoding = "utf-8"))
+        assert release_interface(flow, 2) == frozen, (
+            "the frozen copy of contract 2 changed, the interface terraform's releases declaring 2 are built against. "
+            "Update scripts/tests/fixtures/terraform_run/contract_2.json only with terraform's side in step, its "
+            "decision log line naming the change (D-119)"
+        )
+
+
+    def test_contract_2_moves_the_preflight_after_the_state_and_adds_the_snapshot_and_search_alone(self, flow):
+        one, two = release_interface(flow, 1), release_interface(flow, 2)
+        assert {key: value for key, value in one.items() if key != "calls"} == {
+            key: value for key, value in two.items() if key != "calls"
+        }
+        search = ' --search "$RUNNER_TEMP/tf-search.json"'
+        first  = [_release_line(call) for call in one["calls"]]
+        later  = [_release_line(call).replace(search, "") for call in two["calls"]]
+        # the preflight after the state's own check, which the anchor's check follows, every other call in its place
+        assert "tf_inputs.py" in first[0] and later == [first[1], first[0], *first[2:]]
+        pre_1, pre_2 = _call_of(one, "tf_inputs.py"), _call_of(two, "tf_inputs.py")
+        assert pre_2["run"] == [
+            pre_1["run"][0],
+            *SNAPSHOT_LINES,
+            *HOLD_LINES,
+            pre_1["run"][1] + search,
+            *pre_1["run"][2:],
+        ]
+        assert pre_2["env"] == {**pre_1["env"], "HOLD_KIND": "${{ steps.anchor.outputs.hold_kind }}"}
+        assert {k: v for k, v in pre_2.items() if k not in ("run", "env")} == {
+            k: v for k, v in pre_1.items() if k not in ("run", "env")
+        }
+        # contract 2's proof alone proves the rotate mode's plan, a contract 1 release never running in that mode
+        proof_1, proof_2 = _call_of(one, "tf_plan_proof.py"), _call_of(two, "tf_plan_proof.py")
+        assert proof_2 == {
+            **proof_1,
+            "if": proof_1["if"] + " || inputs.mode == 'rotate'",
+            "run": [proof_1["run"][0] + search],
+        }
+
+
+    @pytest.mark.parametrize("condition", [
+        "steps.contract.outputs.number == '2' && inputs.mode == 'apply'",
+        "inputs.mode == 'apply' || inputs.mode == 'deploy' && steps.contract.outputs.number == '2'",
+        "(inputs.mode == 'apply') || (inputs.mode == 'deploy') && steps.contract.outputs.number == '2'",
+        "steps.contract.outputs.number == '1' || steps.contract.outputs.number == '2'",
+    ])
+    def test_a_contract_named_anywhere_but_alone_or_last_after_parentheses_is_refused(self, flow, condition):
+        step = {"name": "a step", "if": condition, "run": "true\n"}
+        with pytest.raises(AssertionError):
+            _for_contract(step, 2)
+
+
+    def test_each_step_one_contract_alone_runs_names_it_so(self, flow):
+        # every such step read for both contracts, so a malformed clause fails here before any view is frozen
+        for step in _steps(flow, "run"):
+            if CONTRACT_CLAUSE.search(str(step.get("if", ""))):
+                assert (_for_contract(step, 1) is None) != (_for_contract(step, 2) is None), step["name"]
+
 # ======================================================================================================================
 # The handoff inside acceptance, PROD's gate and deploy run on DEV in one job (Round Table 92)
 # ======================================================================================================================
@@ -1057,38 +1445,102 @@ def _downloads(steps: list[dict]) -> list[int]:
     return [i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/download-artifact@")]
 
 
+def _admits_deploy(step: dict) -> bool:
+    """
+    Whether a deploy may run a step, its condition read with the mode a deploy and nothing else known.
+    """
+    condition = str(step.get("if", ""))
+    return not condition or truthy(evaluate(condition, {"inputs.mode": "deploy"}))
+
+
 def handoff_faults(flow: dict) -> list[str]:
     """
     Every way acceptance could verify or apply a copy the download did not bring back, or skip the seal or the upload,
-    so the handoff it runs is the deploy's (Codex's review of a2bdbd1, finding 2).
+    so the handoff it runs is the deploy's (Codex's review of a2bdbd1, finding 2), in each contract's run, each fault
+    named with the contract whose run shows it.
+    """
+    return [
+        f"contract {contract}, {fault}"
+        for contract in (1, 2)
+        for fault in _contract_handoff_faults(_contract_steps(flow, contract), contract)
+    ]
+
+
+def _contract_handoff_faults(steps: list[dict], contract: int) -> list[str]:
+    """
+    The handoff's faults in one contract's run. The deploy verifies before its Terraform is installed under contract
+    1, and under contract 2 reads the manifest's seal and Terraform alone then and verifies at once after its preflight
+    has made the hashes the verify compares, word for word acceptance's either way (the deploy mode's order, D-119).
     """
     faults: list[str] = []
-    steps  = _steps(flow, "run")
     seal   = _index(steps, "Seal the gate's manifest")
     upload = _index(steps, "Keep the plan and its manifest")
     for place in (seal, upload):
         if steps[place].get("if") != "inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'":
             faults.append(f"{steps[place]['name']} does not run in both the gate and acceptance")
-    verifies = (_index(steps, "Verify the gate's manifest"), _index(steps, "Verify the downloaded copy"))
+    deploy    = _index(steps, "Verify the gate's manifest")
+    back      = _index(steps, "Verify the downloaded copy")
+    verifies  = (deploy, back)
+    reads     = [i for i, step in enumerate(steps) if SEAL_READ in step.get("name", "")]
+    downloads = _downloads(steps)
     for i, step in enumerate(steps):
         text = json.dumps({key: value for key, value in step.items() if key != "name"})
         if "sealed" in text and i not in (seal, upload):
             faults.append(f"{step['name']} names the sealed folder")
-        gate = [line for line in _shell_lines(step.get("run", "")) if "$RUNNER_TEMP/gate" in line]
+        lines = _shell_lines(step.get("run", ""))
+        gate  = [line for line in lines if GATE_FOLDER.search(line)]
         if i in verifies and gate != GATE_LINES:
             faults.append(f"{step['name']} touches the downloaded copy other than to read, verify and apply it")
-        if i not in verifies and gate:
+        if i in reads and lines != SEAL_LINES:
+            faults.append(f"{step['name']} reads the downloaded copy other than to check its seal")
+        if (i in verifies or i in reads) and not set(step) <= GUARDED_KEYS:
+            faults.append(f"{step['name']} carries {sorted(set(step) - GUARDED_KEYS)}, a key a guarded step never does")
+        if i in reads and step.get("env") != SEAL_ENV:
+            faults.append(f"{step['name']} reads other values than the seal key and the floor")
+        # every value of the step, its env and its inputs among them, a download's own folder alone excepted
+        named = GATE_FOLDER.search(json.dumps({
+            key: value for key, value in step.items() if key != "name" and not (key == "with" and i in downloads)
+        }))
+        if i not in verifies and i not in reads and named:
             faults.append(f"{step['name']} touches the folder a download fills")
         # inside a verify, the plan is named only to read the copy and to copy it to the apply's path, that copy its
         # last line (Codex's third read of 3b, of bc1fca8, finding 1)
-        lines = _shell_lines(step.get("run", ""))
         if i in verifies and ([line for line in lines if "tfplan" in line] != [GATE_LINES[0], GATE_LINES[2]]
                               or lines[-1:] != [GATE_LINES[2]]):
             faults.append(f"{step['name']} names the plan other than to read the copy and apply it last")
+    if steps[deploy].get("if") != "inputs.mode == 'deploy'":
+        faults.append("the deploy's verify runs in another mode")
+    if steps[deploy].get("run") != steps[back].get("run"):
+        faults.append("acceptance's verify is not the deploy's word for word")
+    own = ("GATE_RUN_ID", "GATE_RUN_ATTEMPT")
+    if ({key: value for key, value in (steps[deploy].get("env") or {}).items() if key not in own}
+            != {key: value for key, value in (steps[back].get("env") or {}).items() if key not in own}):
+        faults.append("acceptance's verify reads other values than the deploy's but its run's own")
+    download = _downloads(steps)[0]
+    setup    = _index(steps, "Set up Terraform for the deploy")
+    if contract == 1 and reads:
+        faults.append("contract 1's deploy reads the manifest's seal alone")
+    if contract == 1 and not download < deploy < setup:
+        faults.append("the deploy verifies other than between its download and its Terraform's installation")
+    if contract == 2 and (len(reads) != 1 or not download < reads[0] < setup):
+        faults.append("the deploy reads its Terraform other than once between its download and its installation")
+    if contract == 2 and any(steps[i].get("if") != "inputs.mode == 'deploy'" for i in reads):
+        faults.append("the seal's read runs in another mode")
+    if contract == 2 and deploy != _index(steps, "Map the inputs with the snapshot") + 1:
+        faults.append("the deploy's verify does not follow its preflight at once")
+    # the deploy applies the copy its verify brought, so no step a deploy runs writes the apply's path after that
+    # verify (Round Table 124, L2)
+    apply = _index(steps, "Terraform apply")
+    for i in range(deploy + 1, apply):
+        if i in verifies or not _admits_deploy(steps[i]):
+            continue
+        if any(PLAN_WRITE.search(line) for line in _shell_lines(steps[i].get("run", ""))):
+            faults.append(f"{steps[i]['name']} writes the apply's path after the deploy's verify")
+        if "uses" in steps[i] and steps[i]["name"] not in WINDOW_ACTIONS:
+            faults.append(f"{steps[i]['name']} runs an action between the deploy's verify and the apply")
     # the verified copy is the plan applied, so between acceptance's verify and the apply stands the claim alone, and
     # nothing there touches the plan (Codex's second read of 3b, of e5cdd09, finding 1)
-    apply  = _index(steps, "Terraform apply")
-    window = range(verifies[1] + 1, apply)
+    window = range(back + 1, apply)
     if [steps[i]["name"] for i in window] != ["Claim the gate run"]:
         faults.append("a step other than the claim stands between acceptance's verify and the apply")
     for i in window:
@@ -1138,7 +1590,7 @@ class TestTheAcceptanceHandoff:
         claim   = steps[_index(steps, "Claim the gate run")]
         if change.startswith("the verifies"):
             filled = 'if [ -d "$RUNNER_TEMP/sealed" ]; then cp "$RUNNER_TEMP/sealed/"* "$RUNNER_TEMP/gate/"; fi\n'
-            for name in ("Verify the gate's manifest", "Verify the downloaded copy"):
+            for name in VERIFY_NAMES:
                 step = steps[_index(steps, name)]
                 step["run"] = step["run"].replace("set -euo pipefail\n", "set -euo pipefail\n" + filled)
         elif change == "the seal skips acceptance":
@@ -1159,11 +1611,111 @@ class TestTheAcceptanceHandoff:
                 if change.startswith("the verifies end")
                 else 'cd "$RUNNER_TEMP" && cp local-plan tfplan\n'
             )
-            for name in ("Verify the gate's manifest", "Verify the downloaded copy"):
+            for name in VERIFY_NAMES:
                 steps[_index(steps, name)]["run"] += swap
         else:
             apply = steps[_index(steps, "Terraform apply")]
             apply["run"] = apply["run"].replace('"$RUNNER_TEMP/tfplan"', '"$RUNNER_TEMP/local-plan"')
+        assert handoff_faults(changed)
+
+
+    @pytest.mark.parametrize("change", [
+        "the seal's read copies the plan to the apply's path",
+        "the seal's read hashes the plan",
+        "the seal's read runs under contract 1 too",
+        "the seal's read runs in every mode",
+        "the seal's read is dropped",
+        "the seal's read follows Terraform's installation",
+        "contract 2's verify runs before its preflight",
+        "a step stands between contract 2's preflight and its verify",
+        "contract 2's verify runs a line acceptance's does not",
+        "contract 2's verify reads another value",
+        "contract 1's verify follows Terraform's installation",
+    ])
+    def test_each_way_around_the_deploy_modes_order_is_a_fault(self, flow, change):
+        # contract 2's deploy reads the seal and its Terraform alone before installing it and verifies at once after
+        # its preflight, word for word (the deploy mode's order, D-119)
+        changed = copy.deepcopy(flow)
+        steps   = _steps(changed, "run")
+        read    = steps[_index(steps, SEAL_READ)]
+        later   = steps[_index(steps, "Verify the gate's manifest, contract 2")]
+        if change == "the seal's read copies the plan to the apply's path":
+            read["run"] += 'cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"\n'
+        elif change == "the seal's read hashes the plan":
+            read["run"] += "sha256sum \"$RUNNER_TEMP/gate/tfplan\"\n"
+        elif change == "the seal's read runs under contract 1 too":
+            read["if"] = "inputs.mode == 'deploy'"
+        elif change == "the seal's read runs in every mode":
+            read["if"] = "steps.contract.outputs.number == '2'"
+        elif change == "the seal's read is dropped":
+            steps.remove(read)
+        elif change == "the seal's read follows Terraform's installation":
+            steps.remove(read)
+            steps.insert(_index(steps, "Set up Terraform for the deploy") + 1, read)
+        elif change == "contract 2's verify runs before its preflight":
+            steps.remove(later)
+            steps.insert(_index(steps, "Map the inputs with the snapshot"), later)
+        elif change == "a step stands between contract 2's preflight and its verify":
+            steps.insert(_index(steps, "Verify the gate's manifest, contract 2"), {"name": "Note it", "run": "true\n"})
+        elif change == "contract 2's verify runs a line acceptance's does not":
+            later["run"] = later["run"].replace("set -euo pipefail\n", "set -euo pipefail\nexport NOTE=1\n")
+        elif change == "contract 2's verify reads another value":
+            later["env"] = {**later["env"], "MAX_AGE": "${{ inputs.terraform_floor }}"}
+        else:
+            first = steps[_index(steps, "Verify the gate's manifest")]
+            steps.remove(first)
+            steps.insert(_index(steps, "Set up Terraform for the deploy") + 1, first)
+        assert handoff_faults(changed)
+
+
+    @pytest.mark.parametrize("change", [
+        "acceptance's verify goes on after a failure",
+        "the deploy's verify takes a shell of its own",
+        "contract 2's verify runs in a folder of its own",
+        "the seal's read is handed another value",
+        "a verify reads the folder by another spelling",
+        "a step names the folder in its env",
+        "a step reaches the folder from the runner's own",
+        "a deploy step copies over the apply's path after the verify",
+        "a deploy step redirects into the apply's path after the verify",
+        "a deploy step copies over the apply's path from the runner's own folder",
+        "a deploy runs another action between its verify and the apply",
+    ])
+    def test_each_way_past_a_guarded_step_held_whole_is_a_fault(self, flow, change):
+        # the guarded steps held whole and the folder however spelled, and the deploy's verified copy never written
+        # over before its apply (Round Table 124, L2 and L10)
+        changed = copy.deepcopy(flow)
+        steps   = _steps(changed, "run")
+        record  = steps[_index(steps, "Record the plan's digest")]
+        if change == "acceptance's verify goes on after a failure":
+            steps[_index(steps, "Verify the downloaded copy")]["continue-on-error"] = True
+        elif change == "the deploy's verify takes a shell of its own":
+            steps[_index(steps, "Verify the gate's manifest")]["shell"] = "sh"
+        elif change == "contract 2's verify runs in a folder of its own":
+            steps[_index(steps, "Verify the gate's manifest, contract 2")]["working-directory"] = "environments"
+        elif change == "the seal's read is handed another value":
+            read = steps[_index(steps, SEAL_READ)]
+            read["env"] = {**read["env"], "NOTE": "${{ inputs.release }}"}
+        elif change == "a verify reads the folder by another spelling":
+            later = steps[_index(steps, "Verify the gate's manifest, contract 2")]
+            later[
+                "run"
+            ] = later["run"].replace("set -euo pipefail\n", 'set -euo pipefail\ncat "${RUNNER_TEMP}/gate/x"\n')
+        elif change == "a step names the folder in its env":
+            record["env"] = {**(record.get("env") or {}), "FOLDER": "${{ runner.temp }}/gate"}
+        elif change == "a step reaches the folder from the runner's own":
+            record["run"] = 'cd "$RUNNER_TEMP" && cat gate/manifest.json\n' + record["run"]
+        elif change == "a deploy step copies over the apply's path after the verify":
+            record["run"] += 'cp "$RUNNER_TEMP/local-plan" "$RUNNER_TEMP/tfplan"\n'
+        elif change == "a deploy step copies over the apply's path from the runner's own folder":
+            record["run"] += 'cd "$RUNNER_TEMP" && cp local-plan tfplan\n'
+        elif change == "a deploy runs another action between its verify and the apply":
+            steps.insert(_index(steps, "Record the plan's digest") + 1, {
+                "name": "Note the plan",
+                "uses": "example/action@0123456789abcdef0123456789abcdef01234567",
+            })
+        else:
+            record["run"] += 'echo planned > "$RUNNER_TEMP/tfplan"\n'
         assert handoff_faults(changed)
 
 
@@ -1205,7 +1757,12 @@ class TestTheAcceptanceHandoff:
         assert _downloads(steps)[1] < place < _index(steps, "Claim the gate run")
         assert 'cp "$RUNNER_TEMP/gate/tfplan" "$RUNNER_TEMP/tfplan"' in back["run"]
         verifies = [s for s in steps if 'python3 "$HELPER" verify' in s.get("run", "")]
-        assert len(verifies) == 2
+        assert [steps.index(s) for s in verifies] == [_index(steps, name) for name in VERIFY_NAMES]
+        # each contract's run verifies twice, its deploy and acceptance, contract 2's deploy at its own place
+        for contract in (1, 2):
+            seen = [s for s in _contract_steps(flow, contract) if 'python3 "$HELPER" verify' in s.get("run", "")]
+            assert len(seen) == 2
+            assert all(s["run"] == deploy["run"] for s in seen)
 
 
     def test_acceptance_claims_its_own_run_then_applies_the_copy_and_marks_the_claim(self, flow):
@@ -1221,11 +1778,340 @@ class TestTheAcceptanceHandoff:
         assert _if(steps, "Mark the gate run's deployment") == "always() && steps.claim.outcome == 'success'"
 
 
-    def test_the_deploy_keeps_its_own_values(self, flow):
-        # nothing of the deploy changes, its run, attempt and artifact the named gate's
-        steps  = _steps(flow, "run")
+    @pytest.mark.parametrize("contract", [1, 2])
+    def test_the_deploy_keeps_its_own_values(self, flow, contract):
+        # nothing of the deploy changes, its run, attempt and artifact the named gate's, under either contract
+        steps  = _contract_steps(flow, contract)
         verify = steps[_index(steps, "Verify the gate's manifest")]
         assert verify["if"] == "inputs.mode == 'deploy'"
         assert verify["env"]["GATE_RUN_ID"] == "${{ steps.gate.outputs.gate_run_id }}"
         assert verify["env"]["GATE_RUN_ATTEMPT"] == "${{ steps.gate.outputs.gate_run_attempt }}"
-        assert _index(steps, "Verify the gate's manifest") < _index(steps, "Set up Terraform for the deploy")
+        before = _index(steps, SEAL_READ) if contract == 2 else _index(steps, "Verify the gate's manifest")
+        assert before < _index(steps, "Set up Terraform for the deploy")
+
+
+    def test_the_deploy_installs_the_terraform_its_contracts_check_read(self, flow):
+        # contract 1's from the verify, contract 2's from the seal's read, the only two steps that write it
+        steps = _steps(flow, "run")
+        setup = steps[_index(steps, "Set up Terraform for the deploy")]["with"]["terraform_version"]
+        assert " ".join(setup.split()) == (
+            "${{ steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version"
+            " || steps.verify.outputs.terraform_version }}"
+        )
+        wanted = steps[_index(steps, "Read the installed Terraform back")]["env"]["WANTED"]
+        assert " ".join(wanted.split()) == (
+            "${{ inputs.mode == 'deploy'"
+            " && (steps.contract.outputs.number == '2' && steps.seal_version.outputs.terraform_version"
+            " || steps.verify.outputs.terraform_version) || inputs.terraform_version }}"
+        )
+        assert steps[_index(steps, SEAL_READ)]["id"] == "seal_version"
+        assert steps[_index(steps, "Verify the gate's manifest")]["id"] == "verify"
+        assert "id" not in steps[_index(steps, "Verify the gate's manifest, contract 2")]
+
+# ======================================================================================================================
+# A recovery's live head, read where the live backend is mapped and the scratch one never is (Round Table 124)
+# ======================================================================================================================
+
+class TestTheRecoveryHead:
+    """
+    The live head's job reads the live state's anchor with the live string alone, runs no script of the release, and
+    hands the scratch job public values, which that job holds before any connection.
+    """
+    def test_it_runs_in_recovery_alone_in_the_environment_reading_alone(self, flow):
+        job = flow["jobs"]["recovery_head"]
+        assert job["needs"] == ["switches", "authorize"]
+        assert job["if"] == "inputs.mode == 'recovery' && github.actor == github.triggering_actor"
+        assert job["environment"] == "${{ inputs.environment }}"
+        assert job["permissions"] == {"contents": "read", "deployments": "read"}
+        assert "concurrency" not in job
+
+
+    def test_it_names_the_live_string_alone_never_the_bundle_or_a_token_grant(self, flow):
+        text = json.dumps(flow["jobs"]["recovery_head"])
+        assert re.findall(r"secrets\.[A-Z_]+", text) == ["secrets.TF_STATE_PG_CONN_STR"]
+        assert "toJSON(secrets)" not in text and "id-token" not in text
+
+
+    def test_it_runs_no_release_script_and_terraform_only_to_read(self, flow):
+        lines = [
+            line for step in flow["jobs"]["recovery_head"]["steps"] for line in _logical_lines(step.get("run", ""))
+        ]
+        assert not [line for line in lines if RELEASE_CALL.search(line)]
+        calls = [
+            line.split(None, 2)[2] for line in lines if TERRAFORM_CALL.search(line) and line.startswith("terraform ")
+        ]
+        assert [call.split()[0] for call in calls] == ["init", "state"]
+        assert any(line.startswith("installed=\"$(terraform version -json") for line in lines)
+
+
+    def test_its_switch_step_is_the_run_jobs_word_for_word(self, flow):
+        name = "Hold the mode to its environment and switch, on every execution"
+        mine = flow["jobs"]["recovery_head"]["steps"][0]
+        assert mine == flow["jobs"]["run"]["steps"][_index(_steps(flow, "run"), name)]
+
+
+    def test_its_enrollment_is_the_run_jobs_but_for_the_condition(self, flow):
+        name = "Hold the backend to the enrollment switch, before any connection"
+        mine = flow["jobs"]["recovery_head"]["steps"][_index(_steps(flow, "recovery_head"), name)]
+        run  = flow["jobs"]["run"]["steps"][_index(_steps(flow, "run"), name)]
+        assert mine == {key: value for key, value in run.items() if key != "if"}
+
+
+    def test_its_outputs_are_the_public_values_alone(self, flow):
+        outputs = flow["jobs"]["recovery_head"]["outputs"]
+        assert tuple(outputs) == HEAD_OUTPUTS
+        assert outputs["attempt"] == "${{ github.run_attempt }}"
+        assert all("secrets." not in value for value in outputs.values())
+        assert tr.RECOVERY_OUTPUTS == HEAD_OUTPUTS
+
+
+    def test_every_python_it_runs_is_isolated_so_nothing_of_the_release_is_imported(self, flow):
+        # python3 -c puts the folder it runs in, the release's checkout, first on its path, so a module there would
+        # run beside the live string. Isolated, neither that folder nor a PYTHON variable reaches it (Codex's read of
+        # 0279bed, finding 1)
+        lines = [line for step in flow["jobs"]["recovery_head"]["steps"] for line in _shell_lines(step.get("run", ""))]
+        calls = re.findall(r"(?<![\w/.$-])python3\b(?:\s+-\S+)?", "\n".join(lines))
+        assert calls and all(call == "python3 -I" for call in calls)
+
+
+    @pytest.mark.parametrize("mode", ["recovery", "apply", "deploy"])
+    @pytest.mark.parametrize("authorize", ["success", "failure", "cancelled", "skipped"])
+    @pytest.mark.parametrize("head", ["success", "failure", "cancelled", "skipped"])
+    @pytest.mark.parametrize("actor", ["owner", "another"])
+    def test_the_run_jobs_condition_for_each_result_of_each_need(self, flow, mode, authorize, head, actor):
+        context = {
+            "inputs.mode": mode,
+            "needs.authorize.result": authorize,
+            "needs.recovery_head.result": head,
+            "github.actor": actor,
+            "github.triggering_actor": "owner",
+        }
+        runs    = truthy(evaluate(flow["jobs"]["run"]["if"], context))
+        want    = head == "success" if mode == "recovery" else head == "skipped"
+        assert runs == (authorize == "success" and want and actor == "owner")
+
+
+    def test_the_scratch_job_holds_what_it_was_handed_before_any_connection(self, flow):
+        steps = _steps(flow, "run")
+        hold  = steps[_index(steps, HEAD_HOLD)]
+        assert hold["if"] == "inputs.mode == 'recovery'"
+        assert _index(steps, "Hold the backend's identity") < _index(steps, HEAD_HOLD) < _index(steps, "Terraform init")
+        for name in tr.RECOVERY_OUTPUTS:
+            assert hold["env"][f"HEAD_{name.upper()}"] == f"${{{{ needs.recovery_head.outputs.{name} }}}}"
+        assert '--out "$RUNNER_TEMP/tf-snapshot.json"' in " ".join(_shell_lines(hold["run"]))
+
+
+    def test_the_backups_head_is_held_before_the_plan_and_the_report_to_the_state_planned(self, flow):
+        steps     = _steps(flow, "run")
+        candidate = steps[_index(steps, "Hold the backup's head to the live head")]
+        assert candidate["if"] == "inputs.mode == 'recovery'"
+        assert candidate["env"] == {"LIVE_HEAD": "${{ needs.recovery_head.outputs.live_head }}"}
+        assert _index(steps, "Read the provider schema") < _index(steps, "Hold the backup's head") < _index(
+            steps,
+            "Terraform plan",
+        )
+        report = steps[_index(steps, "Report every difference (recovery, never applied)")]
+        assert report["env"]["PLANNED"] == "${{ steps.candidate.outputs.digest }}"
+        assert '[ "$now" != "$PLANNED" ]' in report["run"]
+
+# ======================================================================================================================
+# A writer defers to a pending intent and holds the head it read just before it writes (step 3d-2)
+# ======================================================================================================================
+
+class TestTheWritersHead:
+    """
+    The anchor's step names the head it read and defers every writer while it is pending, and each write holds the
+    state to it again just before it writes, outside acceptance's guarded window.
+    """
+    def test_the_anchor_step_names_its_head_and_tells_the_helper_which_runs_write(self, flow):
+        steps = _steps(flow, "run")
+        step  = steps[_index(steps, "Read the anchor from the state's head")]
+        assert step["id"] == "anchor"
+        assert step["env"]["CERTIFY"] == "${{ inputs.certify_digest }}"
+        lines = _shell_lines(step["run"])
+        assert "apply|gate-plan|deploy|acceptance|repair) writes=true ;;" in lines
+        # the rotate mode no deferring writer, its own step deciding what a pending intent allows, an intent's steps
+        # held to the run's release and commit (step 3d-3, Round Table 126, L10), and the provider schema read so a
+        # set is compared by its members (Round Table 129, L7)
+        rotate = lines.index("rotate)")
+        assert lines[rotate + 1:rotate + 5] == [
+            "writes=false",
+            'rotate=(--rotate-step "$STEP" --rotate-entry "$ENTRY" --release "$RELEASE" --commit "$EXPECTED_COMMIT"',
+            '--schema "$RUNNER_TEMP/schema.json")',
+            ";;",
+        ]
+        assert lines[-1].endswith('--writes "$writes" "${rotate[@]}"')
+        assert step["env"]["STEP"] == "${{ inputs.rotate_step }}"
+        assert step["env"]["ENTRY"] == "${{ inputs.rotate_entry }}"
+        assert step["env"]["EXPECTED_COMMIT"] == "${{ inputs.expected_commit }}"
+
+
+    def test_the_rotate_mode_holds_the_states_marker_before_any_release_script_reads_the_state(self, flow):
+        # right after the pull, before the release's three state checks, the anchor, the reservations, both
+        # preflights and the plan, the release read from the job's own input (Round Table 126, L10, L15 and L14)
+        steps = _steps(flow, "run")
+        state = steps[_index(steps, "Hold the state before the plan")]
+        lines = _shell_lines(state["run"])
+        pull  = lines.index('terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/before.json"')
+        assert lines[pull + 1:pull + 4] == [
+            'if [ "$MODE" = rotate ]; then',
+            'python3 "$HELPER" marker --state "$RUNNER_TEMP/before.json" --release "$RELEASE"',
+            "fi",
+        ]
+        assert "scripts/tf_state_rules.py" in lines[pull + 4]
+        assert flow["jobs"]["run"]["env"]["RELEASE"] == "${{ inputs.release }}"
+        assert _index(steps, "Hold the state before the plan") < _index(steps, "Read the anchor from the state's head")
+
+
+    @pytest.mark.parametrize("name, condition, before", [
+        (
+            "Hold the state's head to this run's read, just before the write",
+            " ".join([
+                "inputs.mode == 'apply' || inputs.mode == 'deploy' || inputs.mode == 'acceptance'",
+                "|| (inputs.mode == 'validate' && inputs.certify_digest != '') || inputs.mode == 'rotate'",
+            ]),
+            "Download the sealed plan back",
+        ),
+        (
+            "Hold the state's head to this run's read, just before the import",
+            "inputs.mode == 'repair' && inputs.repair_action == 'import'",
+            "Repair, import one object",
+        ),
+    ])
+    def test_each_write_holds_the_head_it_read_just_before(self, flow, name, condition, before):
+        steps = _steps(flow, "run")
+        step  = steps[_index(steps, name)]
+        assert " ".join(step["if"].split()) == condition
+        assert step["env"] == {"HEAD": "${{ steps.anchor.outputs.head }}"}
+        assert _shell_lines(step["run"])[1:3] == [
+            'terraform -chdir="$TF_DIR" state pull > "$RUNNER_TEMP/now.json"',
+            'python3 "$HELPER" head-digest --state "$RUNNER_TEMP/now.json" --expect "$HEAD" --for write',
+        ]
+        assert _index(steps, name) + 1 == _index(steps, before)
+
+
+    def test_the_gate_seals_the_head_it_read_under_the_helpers_schema(self, flow):
+        # the seal's literal schema moved with the helper's, and its head the anchor step's read (Round Table 125, L2)
+        steps = _steps(flow, "run")
+        seal  = steps[_index(steps, "Seal the gate's manifest")]
+        assert seal["env"]["ANCHOR_HEAD"] == "${{ steps.anchor.outputs.head }}"
+        assert f'"schema": {tr.MANIFEST_SCHEMA},' in seal["run"]
+        assert '"anchor_head": os.environ["ANCHOR_HEAD"],' in seal["run"]
+        for name in VERIFY_NAMES:
+            assert '"anchor_head": head,' in steps[_index(steps, name)]["run"]
+
+
+    def test_every_writer_reads_the_live_reservations_before_any_plan(self, flow):
+        steps = _steps(flow, "run")
+        hold  = steps[_index(steps, "Hold the run to the live reservations, before any plan")]
+        modes = {"apply", "gate-plan", "deploy", "acceptance", "repair"}
+        for mode in [*modes, "validate", "recovery", "rotate"]:
+            context = {"inputs.mode": mode, "inputs.certify_digest": "", "inputs.rotate_step": ""}
+            assert truthy(evaluate(hold["if"], context)) is (mode in modes)
+        assert truthy(evaluate(hold["if"], {"inputs.mode": "validate", "inputs.certify_digest": "a" * 64}))
+        # a rotate step defers before a checkpoint or a recorded decision, never once its own intent is pending
+        for step in ("checkpoint", "apply", "confirm", "record"):
+            context = {"inputs.mode": "rotate", "inputs.certify_digest": "", "inputs.rotate_step": step}
+            assert truthy(evaluate(hold["if"], context)) is (step in ("checkpoint", "record"))
+        anchor = _index(steps, "Read the anchor from the state's head")
+        assert anchor < _index(
+            steps,
+            "Hold the run to the live reservations",
+        ) < _index(steps, "Reserve the environment")
+        assert _index(
+            steps,
+            "Reserve the environment",
+        ) < _index(steps, "Drop the connection strings from the secrets the caller's preflight reads, contract 2")
+        assert _index(steps, "Reserve the environment") < _index(steps, "Terraform plan")
+        # every writer defers to a live rotation's, and the rotate mode to a live gate's too
+        lines = _shell_lines(hold["run"])
+        assert lines[-5:-1] == [
+            "defer=(--defer-to rotation)",
+            'if [ "$MODE" = rotate ]; then',
+            "defer+=(--defer-to gate)",
+            "fi",
+        ]
+        assert lines[-1].endswith('"${defer[@]}" --own-run "$GITHUB_RUN_ID"')
+
+
+    def test_each_listing_selects_its_own_payload_key_and_the_gates_record_never_the_claims(self, flow):
+        # a reservation read as a claim would consume every gate, and a claim missed would keep a gate held (L8, L9)
+        steps   = _steps(flow, "run")
+        hold    = steps[_index(steps, "Hold the run to the live reservations")]
+        reserve = steps[_index(steps, "Reserve the environment")]
+        claim   = steps[_index(steps, "Claim the gate run")]
+        assert " ".join(hold["env"]["RESERVED_JQ"].split()) == (
+            ".[] | select(.payload.terraform_reservation != null or .payload.terraform_gate_run != null)"
+            " | {id: .id, created_at: .created_at, payload: .payload}"
+        )
+        assert "select(.payload.terraform_gate_run == env.GATE_RUN_ID)" in claim["run"]
+        assert reserve["if"] == "inputs.mode == 'gate-plan' || inputs.mode == 'acceptance'"
+        assert '"payload": {"terraform_reservation": held}' in reserve["run"]
+        assert tr.CLAIM_KEY not in reserve["run"]
+
+
+    def test_a_repair_push_holds_its_candidate_to_the_live_head_before_the_push(self, flow):
+        lines = _shell_lines(_steps(flow, "run")[_index(_steps(flow, "run"), "Repair, push the candidate")]["run"])
+        bind  = next(i for i, line in enumerate(lines) if "bind-push" in line)
+        own = lines.index('python3 "$HELPER" head-digest --state "$RUNNER_TEMP/live.json" --expect "$HEAD" --for write')
+        held = lines.index('python3 "$HELPER" head-digest --state "$RUNNER_TEMP/candidate.json" --expect "$live_head"')
+        push = next(i for i, line in enumerate(lines) if "state push -force" in line)
+        assert bind < own < held < push
+
+# ======================================================================================================================
+# The rotation's checker and the plan applied (the design's 5.9, Round Table 129, step 3d-3b)
+# ======================================================================================================================
+
+class TestTheRotationsChecker:
+    """
+    Every rotate step's plan held by the rotation's checker right after the plan's digest, before any release script
+    reads it, the binary applied held to that digest, and none of the gate's seal, artifact or claim in the mode.
+    """
+    def test_the_checker_runs_in_every_rotate_step_before_any_release_script_reads_the_plan(self, flow):
+        steps = _steps(flow, "run")
+        check = steps[_index(steps, "Check the rotate step's plan, the rotation's checker")]
+        assert check["if"] == "inputs.mode == 'rotate'"
+        assert check["env"]["STEP"] == "${{ inputs.rotate_step }}"
+        assert " ".join(check["run"].split()) == (
+            'python3 "$HELPER" rotate-check --plan "$RUNNER_TEMP/tfplan.proof.json" --state "$RUNNER_TEMP/before.json"'
+            ' --step "$STEP" --snapshot "$RUNNER_TEMP/tf-snapshot.json" --schema "$RUNNER_TEMP/schema.json"'
+        )
+        assert _index(steps, "Record the plan's digest") + 1 == _index(steps, "Check the rotate step's plan")
+        assert _index(steps, "Check the rotate step's plan") < _index(steps, "Build the run's rules")
+        assert _index(steps, "Read the provider schema") < _index(steps, "Read the anchor from the state's head")
+
+
+    def test_the_phases_apply_is_no_longer_refused_and_the_no_change_hold_is_not_the_modes(self, flow):
+        steps = _steps(flow, "run")
+        hold  = steps[_index(steps, "Hold the rotate step to its mode")]
+        assert "checkpoint|apply|confirm|record) ;;" in _shell_lines(hold["run"])
+        assert "rotation's checker" not in hold["run"]
+        quiet = steps[_index(steps, "Hold the plan to a plan of no changes")]
+        assert "rotate" not in quiet["if"]
+
+
+    def test_the_plan_applied_is_held_to_the_digest_the_checker_read(self, flow):
+        steps = _steps(flow, "run")
+        held  = steps[_index(steps, "Hold the plan to the one the rotation's checker read")]
+        assert held["if"] == "inputs.mode == 'rotate'"
+        assert held["env"]["PLAN_SHA256"] == "${{ steps.digest.outputs.plan_sha256 }}"
+        lines = _shell_lines(held["run"])
+        assert 'held="$(sha256sum "$RUNNER_TEMP/tfplan" | cut -d\' \' -f1)"' in lines
+        assert 'if [ -z "$PLAN_SHA256" ] || [ "$held" != "$PLAN_SHA256" ]; then' in lines
+        # only the head's hold, which runs no release script, between it and the apply in the rotate mode
+        first = _index(steps, "Hold the plan to the one the rotation's checker read") + 1
+        after = steps[first:_index(steps, "Terraform apply")]
+        ran   = [step["name"] for step in after if "rotate" in str(step.get("if", ""))]
+        assert ran == ["Hold the state's head to this run's read, just before the write"]
+
+
+    @pytest.mark.parametrize("name", [
+        "Seal the gate's manifest",
+        "Keep the plan and its manifest",
+        "Download the sealed plan back by this run's id (acceptance)",
+        "Verify the downloaded copy (acceptance)",
+        "Claim the gate run",
+    ])
+    def test_no_seal_artifact_or_claim_runs_in_the_rotate_mode(self, flow, name):
+        steps = _steps(flow, "run")
+        assert "rotate" not in str(steps[_index(steps, name)].get("if", ""))

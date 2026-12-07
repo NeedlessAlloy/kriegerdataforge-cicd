@@ -6286,3 +6286,260 @@ phase's repository.
 
 **Consequences.** The registry holds three engine generated entries until the probe leaves. The tests hold the two
 real clients to every check they had and the probe to its own. VERSION 0.16.3.
+
+## D-119. The terraform rotation in the run, its automation entry, its switches, run contract 2 and the anchor's check
+
+- **Date.** 2026-12-03
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Follows.** D-102 to D-106, the terraform run, its proof record and its run contract, and D-114's bot rule.
+- **Tier / scope:** Epic slice, the owner's design of the terraform rotation approved before this build ·
+  `terraform-run.yml`, `scripts/terraform_run.py`, `scripts/check_deployer.py`, `scripts/deployer_registry.json` and
+  their fixtures · one optional input added, `rotate_kind`, and one mode, `rotate`, no input, output or secret
+  removed or renamed, every caller unchanged. The rotate mode's own steps follow in the same pull request.
+
+**Context.** The rotation's design rotates the terraform environments' secrets by a scheduled workflow, the
+terraform repo's `rotate.yml` calling cicd's `terraform-rotate.yml`, which writes through this workflow. Each run
+must then know where a rotation stands. Its record is the anchor, deployment records in the caller's repository that
+any of its workflows can write, a pull request's run among them, so each entry carries GitHub's OIDC token for the one
+job that may write it, with the entry's digest as its audience, and the state's root output `rotation_anchor_head`
+names the newest entry an apply recorded. A probe found a pull request's run gets a signed token for any audience but
+naming its own workflow, ref and event, so the claims tell it apart. A release must also be told the anchor's snapshot,
+which contract 1 has no way to carry, and D-106 says a contract change moves in order, terraform first, so no workflow
+runs two contracts.
+
+**Decision.**
+
+1. **The automation entry.** A scheduled run of this workflow naming a mode is judged by an exact
+   `automation.scheduled` entry alone, its repository, caller workflow and ref, event, mode and environment, on its
+   first attempt with a full workflow commit, and never by the logins. A scheduled run naming no mode, a database
+   backup's, keeps the logins' rule.
+2. **The switches.** Every switch, `TF_ACTIONS_ON_<env>`, `ROTATION_ON_<env>` and `ROTATION_ENROLLED_<env>`, is read
+   once by a job naming no environment, since an environment's variable of the same name takes precedence in a job
+   naming it, and the jobs that decide refuse when their own read differs. A schedule runs the rotate mode alone. The
+   rotate mode needs its switch on, a first attempt, and a kind its event allows. Its scheduled run needs the
+   rotation switch naming a slice, a word such as false or off naming none. The owner's dispatches never read it.
+3. **Run contract 2, beside contract 1.** D-106 stands as written for every contract after this one. Contract 2 is
+   the exception, additive while the rotation bridges, a new `run-contract` command reading 1 or 2 and the steps
+   chosen by it, the older `contract` command kept to contract 1 alone, so a workflow from before this one, which
+   fetches the helper from `main`, never takes a 2. Contract 2 runs its preflight once the anchor is read, hands it
+   `TF_ROTATION_SNAPSHOT` and `--search`, and its plan proof reads that file too. Each contract has its own copy of
+   cicd's secrets filter, word for word, written just before its preflight, so the filtered file lives for the
+   preflight alone, never beside Terraform or the release's state checks. Each contract's view of the run is frozen,
+   `contract_1.json` unchanged and `contract_2.json` beside it. A test runs the run job's own steps in order
+   for each contract and mode against stub release scripts, each output and GITHUB_ENV write passed on, and checks
+   the arguments, variables and files each script receives. The exception ends by the floors raised to contract 2
+   before the first rotation, by the refusal of contract 1 once anything shows a generation, and by the drain of every
+   older run able to write.
+4. **The anchor's check.** Before any connection, the live backend credential is held to the enrollment switch,
+   `v1:<salt>:<commitment>`, the slot commitment's form over its exact bytes, and an enrolled environment's anchor to
+   some entry. Once the state is read, each entry's token is verified, its RS256 signature against a key GitHub
+   publishes, by building the expected encoding whole and comparing it in constant time with the standard library,
+   then its issuer, audience, repository, `workflow_ref`, `job_workflow_ref`, ref and event, never `exp` or `nbf`. The
+   chain is read forward from the state's head, the newest trusted entry its far end, the rest set aside, a fork
+   refused. The unenrolled cases are first use, the bootstrap's recording apply and the anchor ignored after the way
+   out. The scratch connection and the seal key are held to the newest trusted entry. A record, a token or an entry
+   nested past the reader's depth is set aside, never an error that ends the read.
+5. **The deploy mode's order under contract 2.** A deploy installs the Terraform its gate sealed, and its full check
+   compares the secret hashes its preflight makes, which under contract 2 runs once the state is read. So contract 2's
+   deploy first checks the manifest's seal, schema and floor alone with the `seal-version` command and installs the
+   version it names, reading the manifest and never the plan, then reads the state and the anchor, runs its preflight,
+   and runs the deploy's verify word for word at once after it, the plan copied to the apply's path only then.
+   Contract 1's deploy is as it was. The handoff test holds each contract's run to two verifies, the deploy's and
+   acceptance's, alike word for word, the seal's read to its one fixed line and its two values, every guarded step
+   whole, the downloaded folder however it is spelled, and no write to the apply's path after the deploy's verify.
+   The two reads of the manifest are bound by the fields the verify compares, the named gate run and its attempt, the
+   commit, the plan's and the lock's digests and the run's own hashes, under the seal, so a later loosening of those
+   fields would open a gap between them (Round Table 124, L1 and L15).
+6. **The scratch recovery under contract 2.** A release declaring contract 2 refuses a missing envelope, and an
+   enrolled environment refuses contract 1, so the recovery gains a job before it, `recovery_head`, in the
+   environment, mapping the live string alone and running no script of the release, every `python3` there isolated so
+   nothing in the release's checkout is imported (Codex's read of 0279bed, finding 1). It holds the live credential to
+   the switch, reads the live state's head and hands on public values alone, the enrolled flag, the commitments the
+   scratch connection and the seal key are held to, the envelope, the live head's digest, its contract and its
+   attempt, each entry it hands on one the anchor publishes with no attestation. The scratch job holds its own
+   connection and seal key to those commitments before its init, refuses another attempt's or a withheld output, and
+   refuses a backup whose recorded head differs from the live one before its plan, its candidate's digest taken
+   before the plan and held to the one reported after. The run job needs the new job, so its start names the deployer
+   check's success in every mode, the new job's success in a recovery and its skip in every other, never `always()`.
+   An enrolled live state with no head is refused, its way on a restore by hand and then the owner's recovery. Each
+   contract's frozen view gains the new job's Terraform calls, `init` and `state pull`, and the recovery's one more
+   `state pull` of the scratch state before its plan, no script argument, release file, root name or exit handling
+   changed (the design's 5.7, Round Table 124).
+7. **A writer's head, and its deferral.** The anchor's step writes the head it read as its output, and every run that
+   writes or plans for a write, the apply, the gate, the deploy, acceptance, repair and the named certification,
+   defers while that head is a pending intent, naming it and the runs that end it. Each write holds the state to that
+   head again under the group just before it writes, the apply's, the deploy's, acceptance's and the named
+   certification's before acceptance's download so only the claim stands between its verify and the apply, and
+   repair's before its import, and a repair's push holds its live pull to that head and requires its candidate to
+   carry it (Codex's read of 09cd732, finding 1). Each contract's frozen view gains those two state
+   pulls, no script argument, release file, root name or exit handling changed (the design's 5.6, 5.7 and 5.9). The
+   reservation record follows in this pull request.
+8. **A deploy held to the head its gate planned from.** The gate seals the digest of the state's recorded
+   `rotation_anchor_head` its plan read, or `none`, as a compared field, the manifest's schema raised to 2, and each of
+   the three verifies, alike word for word, compares it with its own read, `none` where no state is read yet, so a
+   deploy after a moved head is refused at its verify before its claim, naming a new gate, and an older manifest is
+   refused the same way. A gate in flight at the merge needs a fresh one. Only the head is sealed, an intent appended
+   and not checkpointed holding nothing back once its reservation lapses (the design's 5.6), the owner's choice of
+   2026-12-04 after Round Table 125, against sealing the newest trusted entry after the head.
+9. **The reservation.** A deployment in the run's own `dev` or `prod`, beside the claims, under the key
+   `terraform_reservation`, never the claim's, written by the gate's plan and by acceptance, and by a rotation in its
+   own step. It is live only by what GitHub keeps, the run it names while that run is not complete, and a gate's after
+   its run ended well while no claim names the run, within 72 hours of the record's creation, a run GitHub does not
+   return or whose latest attempt is another ending it, nothing in the record trusted for that. A rotation's counts
+   only while its run is of `.github/workflows/rotate.yml` on `main`, a claim only when it names its run as a string,
+   as the workflow's own filter reads it, and a run asked for and not answered, or answered without its status or
+   attempt, stops the writer, only GitHub's 404 ending a record (Codex's read of 09cd732, findings 2, 4 and 5). Every
+   writer reads the live reservations before any plan and defers to a rotation's, its message naming the record's
+   latest lapse and how to end it now, cancelling that run, the head check holding all the same. The writers
+   whose whole hold is one job under the group write none, an amendment of the design's one rule, and the reservation
+   lives in the run's own environment rather than an environment named `terraform-<env>`, both the owner's choice of
+   2026-12-04 after Round Table 125, against every writer acquiring under a namespace of its own with leases and an
+   explicit release.
+10. **The rotate mode's call.** Two optional inputs, `rotate_step`, one of `checkpoint`, `apply`, `confirm` and
+   `record`, and `rotate_entry`, the digest of the anchor entry the step acts on, and two outputs, `rotate_head`, the
+   entry the state records as its head after the step, and `rotate_proved_at`, a confirmation's UTC time. Each call
+   makes one plan and one apply under the group, so the design's apply job is two calls, the checkpoint and the
+   phase's apply, by the owner's choice of 2026-12-04. The mode runs a release declaring contract 2 alone, refuses
+   `allow_older_release`, reads the last proof record, the versions the state holds and the reservations as a writer
+   does, and holds the head again just before its write.
+11. **The live release.** The caller resolves the live release and passes `release` and `expected_commit` as every
+   caller does, and right after the state is pulled under the group, before any of the release's scripts reads it,
+   the rotate mode holds the state's marker, exactly `v` and X.Y.Z, to `release`, a marker naming another release
+   deferring the run to the next, which resolves afresh, and a missing or malformed one refused. An intent binds the
+   release and full commit its facts were derived from, and its checkpoint, apply and confirmation each refuse a run
+   handed any other pair (Round Table 126, its verdict built on the owner's word of 2026-12-04).
+12. **The intent and the entries after it.** Beside every entry's fields an intent holds `applied`, the digest of the
+   applied entry its facts were computed from, `proof`, the digest of the whole pulled state they start from, so a
+   moved marker makes it stale, `release`, `commit`, `resources`, the pointer after its phase, and `facts`, each
+   address its phase changes with its fact before and after, absent or present with the attributes its phase's
+   definition names, compared with the state's as canonical JSON, its generation, phase and obligations the driver's
+   own. A `commitment` entry names the intent whose slot it carries, and a `proof` entry the intent and the time its
+   completion was proved, UTC to the whole second, both appended after an intent and never recorded in the state.
+   The shapes are frozen with synthetic vectors, the owner's answers of 2026-12-04.
+13. **Each step's envelope.** A checkpoint records an intent trusted after the state's head, computed from applied
+   and starting from the very state pulled, over applied's pointer with the intent the head and pending set, and a
+   run finding its own checkpoint with every address before plans no change and goes on. A phase's apply carries the
+   intent's pointer with the output its checkpoint wrote, each address at exactly its fact before or its fact after,
+   so a partial result a failed apply proved is finished, and an address at neither is the reconciliation's (Round
+   Table 129, L3). A confirmation, every address after, makes the intent applied and clears pending. A recorded
+   decision makes a completion, a named input's binding or a retirement the head over applied's pointer, never over
+   a pending intent. The hold's versions are the state's at every instance with a write only attribute's version, by
+   address, the caller's resolver choosing which it holds. A checkpoint and a recorded decision defer to a live
+   gate's reservation too, and a step on an intent already pending defers to none, by the owner's choice of
+   2026-12-04.
+14. **A repair's held addresses.** Once the live state records a head, a forced push also requires the candidate to
+   agree with it at every address holding a write only attribute's version, the address on both sides, its version,
+   its `id` and its `target` the same, so a backup from before an ordinary apply that carried a held change, or from
+   another rotation, is refused and nothing is grafted onto it. cicd names no address, reading each from the states.
+   The plan asks the `id` and `target` of a held entry alone, and the rule takes them at a rotation's own entries too,
+   since cicd cannot tell the two apart without reading the manifest's private map, by the owner's choice of
+   2026-12-04. A forced push mending a rotation entry's `id` or `target` is refused, the import repair or the
+   recovery taking that case.
+15. **The rotation's checker.** Every rotate step's plan, the JSON decoded from the saved binary before any release
+   script reads it, is held by a check of cicd's own that reads the pending intent's facts and no phase definition,
+   by Round Table 129 and the owner's choices of 2026-12-04. In every step it refuses an errored or incomplete plan,
+   any drift, an import, a moved address, a deposed object and a replace. A checkpoint, a confirmation and a recorded
+   decision change no resource, the anchor's root output moving to their snapshot's alone and the release marker
+   never. A phase's apply changes no output, and at each address the phase changes it makes the one action its
+   fact's presence before and after fixes, a create naming every attribute the plan knows and admitting an unknown
+   only at a whole attribute the fact does not name and the provider schema marks computed, an update moving the
+   named attributes alone, a delete of the object the fact names, and a no op where the address is after already,
+   every other address quiet. A set is compared by its members, the provider schema read for its type, in the
+   checker and in the steps' state checks alike. An intent's fact that asks no change is refused. The binary applied
+   is held to the digest the checker read, in place of a seal, since the plan and its apply share one job and no
+   rerun is admitted, so the rotate mode keeps no plan artifact and writes no claim.
+16. **A transition landed with its answer lost.** A phase's apply alone admits a drift at an address its phase
+   changes when it is that phase's own update or delete reached the provider with its answer lost, the stored object
+   at exactly its fact before, the refreshed one at exactly its fact after or gone where the fact after is absent,
+   every attribute the facts do not name unchanged and nothing planned there, the address then judged after and the
+   apply writing the refreshed object, by Round Table 131 and the owner's "Admit in the apply (Recommended)" of
+   2026-12-06, which reopens the refusal of all drift for that case alone. Every other drift is refused, and every
+   drift in a checkpoint, a confirmation and a recorded decision. A secret's version is never refreshed, so a lost
+   secret update leaves the version before and is written again with the same bytes, as built. A create the state
+   lacks is planned again, the provider refuses the second create on its conflict, and the run's summary names the
+   address and the public attributes its fact after names, the owner deleting that one object before the next run
+   creates it, by the owner's "Refuse, you delete it (Recommended)" of 2026-12-06. A probe of Terraform 1.17.1 shows
+   the drift in the plan's JSON though its human output leaves it out, and an apply of a saved plan with drift and no
+   change writing the refreshed state.
+17. **What a step proves, and a confirmation run again.** A checkpoint, a confirmation and a recorded decision whose
+   snapshot moves the anchor's root output must plan that move, and a step returns its head and a proof time only
+   once the state after its apply holds exactly the output its snapshot named. A confirmation named on the intent
+   the state's head already applied, every address after, plans no change and returns a fresh proof time, so a
+   confirmation whose time or anchor entry was lost is proved again by a later and so safe bound, and it defers to a
+   live gate's reservation as a recorded decision does, by Round Table 131, L5 and L10. A failed rotate step's
+   summary says the next run of the same step finishes it, never an older release, which the rotate mode refuses.
+18. **A state no record names.** While an intent is pending each proof record also seals the state's frame, the
+   sha256 of its canonical JSON with the serial and the check results left out and, at each address the phase
+   changes, a plain object's instance left out where the phase creates or deletes it and its fact's named attributes
+   left out where it updates it, every instance whose fact names a write only attribute's version kept whole. Once
+   the state records a head each record also seals its rest, the state outside its serial, the anchor's output and
+   the check results. A rotate checkpoint, apply or confirmation finding a state the newest record does not name goes
+   on where that record, its seal holding, is of this repository, environment and backend, the stored state's
+   lineage at a lower serial, and either carries the stored state's frame, so nothing moved but what the next plan's
+   refresh verifies, by Round Table 131, L2, L8 and L16, or carries its rest where only a checkpoint of the pending
+   intent, its starting proof the record's state, or only the confirmation of the intent the record's pending state
+   awaited moved the output, by the owner's "Add a second digest (Recommended)" of 2026-12-06. Anything
+   else, a secret claimed written, created or deleted among it, stops for the owner's named certification, which is
+   let through a pending intent only on a state no record names, by the owner's "Frame, secrets to you
+   (Recommended)" and "Your certification too (Recommended)" of 2026-12-06. A rotate apply posts a sealed marker
+   naming its run and the state it starts from before its holds and its write, and a stopped run names each marked
+   run newer than the newest record with its link and how GitHub says its apply and its record ended, evidence a
+   holder of the backend's credential alone cannot write, by the owner's "Start, with the marker (Recommended)" of
+   2026-12-06. The marker is the rotate mode's second deployment write.
+
+**Alternatives considered.** *Contract 2 by D-106's order, terraform first and every run between refused.* Not taken
+for this bridge, by the owner's choice of 2026-12-03 after a Codex read, since the rotation's own floors and its
+refusal of contract 1 once a generation exists cover the mixed window, and the bridge's order needs both in place at
+once. *A pinned `cryptography` for the signature.* Not taken, by the owner's choice, since the check runs in the job
+holding the environment's secrets, and a Codex read of the hand written check found no way to pass a forged token,
+and two ways to end a read, both fixed. *The existing verify run twice under contract 2, its hashes skipped the first
+time.* Not taken, by the owner's choice of 2026-12-04, since one command would then mean two checks the handoff test
+must tell apart, where a command of its own reads the manifest alone. *A fingerprint of the manifest the seal's read
+took, required by the full verify.* Not taken, by the owner's choice of 2026-12-04, the compared fields binding the
+two reads within the deploy's trust, since only a holder of the seal key could seal a second manifest that passes,
+and the release the deploy trusts holds it under both contracts. *The scratch job building its own envelope from the
+backup's head, or the scratch recovery left to contract 1.* Not taken, by the owner's choice of 2026-12-04 after
+Round Table 124, the first giving a stale backup a say in the pointer and the second leaving an enrolled environment
+no scratch recovery. *The rotate mode reading the live marker through a bootstrap checkout of the caller's `main`.*
+Not taken, by the owner's word of 2026-12-04 after Round Table 126, since contract 2's preflight already follows the
+pull, the bootstrap would rewire every step that reads the release and could read another state than the apply
+writes, and the caller's verify resolves the release anyway. *The checkpoint and the phase's apply in one call.* Not
+taken, since one run job makes one plan, and a second preflight, plan, apply and proof in it would double its steps.
+*A rotate step deferring to a live gate at every step.* Not taken, since a pending intent already holds every other
+writer and waiting would hold both until the record lapses. *The commitment and proof entries left to the driver's
+build.* Not taken, so the driver builds against a whole contract. *Phase definitions frozen now in contract 2 and
+read again by the run job.* Not taken, by Round Table 129's verdict, since none exists yet, a version follows bytes
+only the release's code computes, and a second account of the transitions could pass a plan the confirmation then
+refuses. *The release's own code printing the transitions at each check.* Not taken, since the check would then
+take its expectation from the code that makes the plan. *Acceptance's seal, artifact and claim in the rotate mode.*
+Not taken, by the owner's choice of 2026-12-04, since a seal made and checked in one job binds nothing the digest
+does not, and a plan artifact kept three days widens its reach. *Drift passed after a checkpoint outside the phase's
+addresses.* Not taken, by the owner's choice of 2026-12-04, all drift refused and a check before arming that real
+phase plans and a recent DEV validate show none. *A fifth rotate step, `reconcile`, for an interrupted apply.* Not
+taken, by Round Table 131, since the driver cannot tell a lost apply from one never started, and the apply already
+finishes a partial result, so a step of its own would admit nothing narrower while changing the frozen step list.
+*A landed create imported, its id read by cicd from the provider, taken from the failed apply's error, found by a
+release script, or set by the repair import.* Not taken, by the owner's choice of 2026-12-06, since each adds a
+credential or a coupling for two objects of one phase, the repair import's set version claims bytes no one wrote,
+and nothing signs with the new secret before the phase after, so the owner's deletion is safe. A release script
+finding one exact candidate, the plan writing the verified bytes over it, is kept for the day the case is seen. *A
+state no record names explained by the checker alone, every address outside the facts taken as the hold carries
+it.* Not taken, by Round Table 131, since the hold would carry a change planted outside the phase, where the frame
+refuses it. *Every state no record names left to the recovery.* Not taken, since the recovery's intent runs through
+the same rotate mode and checker, so it had no way out as built. *The named certification let through a pending
+intent always.* Not taken, so it certifies only the case a rotate run sends to the owner.
+
+**Consequences.** No caller's run changes until a release declares contract 2, since an unenrolled environment with
+an empty anchor reads as before. A release declaring contract 1 stops once the rotation starts, so terraform's
+releases move to contract 2 first. A scratch recovery now needs the live backend reachable and its head readable,
+the case of a live state lost going to a restore by hand first. The rotation's checker holds every rotate step, and
+the reconciliation of an interrupted apply is decisions 16 to 18. Drift landing between a checkpoint and its apply,
+but the phase's own transition, holds pending until the owner sets the outside change back, the incident recovery's
+way to end such a case designed with the driver. A release's own plan proof also runs on every rotate plan, so a
+landed delete passes only once terraform's proof admits a gone object at an address the pending intent deletes,
+before live rotation is armed, a landed update passing its rule already. The owner's named certification needs the
+environment's switch off, so a sign off on a pending intent turns it off and on again. The driver opens a
+generation before its mint and derives a phase's facts with the release's resolver once its slot is checked (Round
+Table 129, L10). A rotation stops whenever a release lands between its verify and its call, and the next run
+resolves afresh. Numbered D-117 while it was built, it became D-119 when `main` gave D-117 to the backups' HMAC keys
+and D-118 to the OIDC probe. VERSION 0.17.0.
