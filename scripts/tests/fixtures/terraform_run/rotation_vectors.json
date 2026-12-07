@@ -1,0 +1,88 @@
+{
+  "_comment": "The terraform rotation's literal vectors (its design's 5.15), synthetic values only, the same bytes in cicd's tests and the terraform repo's, so both build one side of contract 2 without reading each other's code. The interface names contract 2 adds to contract 1 are frozen here before either side builds (D-119). Never a real value.",
+  "interface": {
+    "contract": 2,
+    "snapshot_env": "TF_ROTATION_SNAPSHOT",
+    "held_versions_env": "TF_ROTATION_HELD_VERSIONS",
+    "hold_kind_env": "TF_ROTATION_HOLD_KIND",
+    "hold_kinds": ["decision", "intent"],
+    "search_argument": "--search",
+    "search_file": "tf-search.json"
+  },
+  "fingerprint": {
+    "prefix": "kdf-session-secret",
+    "cases": [
+      {"value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "digest": "f3757b0c827f0e84b5b0816c2511da1e7825c21fe96367a0d0df4a97799e4635", "fingerprint": "f3757b0c827f0e84"},
+      {"value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "fingerprint": "5b4f5ab92a5098b6"},
+      {"value": "c3ludGhldGljLWxlZ2FjeS1zZXNzaW9uLXNlY3JldC1mb3ItdGVzdHMtb25seSEhIQ==", "fingerprint": "38c4af0cbb7d6d5c"}
+    ]
+  },
+  "schedule": {
+    "phase_1": "{\"accepted\":\"5b4f5ab92a5098b6\",\"current\":\"f3757b0c827f0e84\",\"kind\":\"accepts\",\"v\":1}",
+    "phase_2": "{\"accepted\":\"5b4f5ab92a5098b6\",\"current\":\"f3757b0c827f0e84\",\"kind\":\"signs\",\"v\":1}",
+    "phase_3": "{\"accepted\":\"f3757b0c827f0e84\",\"current\":\"5b4f5ab92a5098b6\",\"end\":\"2026-12-17T09:00:00Z\",\"kind\":\"until\",\"v\":1}"
+  },
+  "slot_commitment": [
+    {"salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "commitment": "f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02"},
+    {"salt": "102132435465768798a9babbcbdcedfe102132435465768798a9babbcbdcedfe", "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "commitment": "5599d200505af197106be433617ecf8bfb39dfa13174f7dbc1d09f1ac8b80c6a"},
+    {"salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", "value": "svc+synthetic/legacy=key=", "commitment": "972540dde22354ebc26a2452d7d0689c928a45b4eeeb66adf3e4005efef6c8e0"}
+  ],
+  "setter_commitment": [
+    {"environment": "dev", "name": "EXAMPLE_INPUT", "present": true, "blind": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100", "value": "owner@example.com", "commitment": "d7b2689db62f48ec067eb81a7fbb7c082aeaad97572e7074ca1d6415d6d68983"},
+    {"environment": "dev", "name": "EXAMPLE_INPUT", "present": false, "blind": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100", "value": null, "commitment": "688510745855006bcb9dc18dc0fa93751c0fea39762e6cc519d611f91428169a"}
+  ],
+  "entries": {
+    "bootstrap": {"entry": {"environment": "dev", "kind": "bootstrap", "predecessor": null, "v": 1}, "bytes": "{\"environment\":\"dev\",\"kind\":\"bootstrap\",\"predecessor\":null,\"v\":1}", "digest": "30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c"},
+    "intent": {"entry": {"environment": "dev", "kind": "intent", "predecessor": "30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c", "v": 1}, "bytes": "{\"environment\":\"dev\",\"kind\":\"intent\",\"predecessor\":\"30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c\",\"v\":1}", "digest": "c5fc53a77e73978f51c95fdcb74f027289ee4bdbdd812a2aed8495bc322dc35d"}
+  },
+  "envelopes": {
+    "first_use": "{\"enrolled\":false,\"environment\":\"dev\",\"output\":null,\"v\":1}",
+    "checkpoint": "{\"enrolled\":true,\"environment\":\"dev\",\"inputs\":{\"EXAMPLE_ABSENT_INPUT\":{\"present\":false},\"EXAMPLE_INPUT\":{\"hash\":\"3333333333333333333333333333333333333333333333333333333333333333\",\"present\":true}},\"output\":{\"applied\":{\"environment\":\"dev\",\"kind\":\"bootstrap\",\"predecessor\":null,\"v\":1},\"head\":{\"environment\":\"dev\",\"kind\":\"intent\",\"predecessor\":\"30563d0a5ef08c438fad7bd0baae3a53050a767858a475f650c0ec390416693c\",\"v\":1},\"pending\":true},\"resources\":{\"EXAMPLE_SESSION_SECRET\":{\"accepted\":null,\"active\":\"A\",\"phase\":0}},\"slots\":{\"EXAMPLE_SESSION_SECRET\":{\"A\":{\"commitment\":\"f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02\",\"salt\":\"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\"},\"B\":{\"commitment\":\"5599d200505af197106be433617ecf8bfb39dfa13174f7dbc1d09f1ac8b80c6a\",\"salt\":\"102132435465768798a9babbcbdcedfe102132435465768798a9babbcbdcedfe\"}}},\"v\":1}",
+    "phase_apply_resources": "{\"EXAMPLE_SESSION_SECRET\":{\"accepted\":\"B\",\"active\":\"A\",\"phase\":1}}"
+  },
+  "held_versions": {
+    "versions": {"example_project.variable[\"EXAMPLE_INPUT\"]": 3, "example_project.variable[\"EXAMPLE_SESSION_SECRET\"]": 7},
+    "bytes": "{\"example_project.variable[\\\"EXAMPLE_INPUT\\\"]\":3,\"example_project.variable[\\\"EXAMPLE_SESSION_SECRET\\\"]\":7}"
+  },
+  "enrollment": {
+    "_comment": "The enrollment switch's text, which the bootstrap prints, terraform's setter writes and cicd's run reads before any connection. v1, the salt and the sha256 of the salt's 64 hex characters followed by the live backend credential's exact bytes, colon separated, nothing else.",
+    "salt": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    "credential": "postgres://synthetic:synthetic-password@db.example.invalid:5432/state?sslmode=verify-full",
+    "switch": "v1:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0:cb5fff5a25c707950f3d47ed21087ccdc94094b126bb12e85e59316f99609973"
+  },
+  "anchor": {
+    "_comment": "The anchor's names and an entry's fields the reader takes beside the digest rule's, frozen between step 3's reader and step 4's writer. Each record's payload holds its entry under payload, the entry's attestation beside its fields. Every entry carries resources, slots, inputs, scratch and seal_key as the bootstrap below does, since any may be the newest trusted entry, whose slots, inputs, scratch and seal_key the reader takes, or the applied entry, whose resources it takes. The state records the head in the root output named output, applied and head each the entry whole without its attestation.",
+    "env_prefix": "rotation-anchor-",
+    "payload": "rotation_anchor_entry",
+    "output": "rotation_anchor_head",
+    "kinds": ["bootstrap", "intent", "completion", "named-inputs", "recovery", "retirement", "commitment", "proof"],
+    "_entries_comment": "Beside every entry's fields, an intent holds applied, the digest of the applied entry its facts were computed from, proof, the state digest its facts start from, release and commit, the marker vX.Y.Z and the full commit its facts were derived from (Round Table 126), resources, the pointer after its phase, and facts, each address its phase changes with its fact before and after, absent, or present with the attributes its phase's definition names, a write only attribute's version among them and never a secret, its generation, phase and obligations the driver's own. Each fact is a transition, its before and its after never the same, and a create's fact after names every attribute the real plan knows with its value, a write only one aside, the rotation's checker admitting an unknown only at a whole attribute the fact does not name and the provider schema marks computed (Round Table 129, L6 and L14). A commitment names the intent whose generation its slot serves and carries every slot, the minted one with its commitment. A proof names the intent whose completion it proved and the time, UTC to the whole second. The two last are appended after an intent and never recorded in the state (D-119, step 3d-3).",
+    "attestation": {
+      "issuer": "https://token.actions.githubusercontent.com",
+      "workflow": "<the caller's repository>/.github/workflows/rotate.yml@refs/heads/main",
+      "job_workflow": "NeedlessAlloy/kriegerdataforge-cicd/.github/workflows/terraform-rotate.yml@refs/heads/main",
+      "ref": "refs/heads/main",
+      "events": ["schedule", "workflow_dispatch"]
+    },
+    "held": {
+      "scratch": {"value": "postgres://synthetic:scratch-password@scratch.example.invalid:5432/state?sslmode=verify-full", "salt": "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011", "commitment": "555758cb2fca8dc3f835c06690ce4a8ab8ed75fad222b160c01adad8c6cc0da9"},
+      "seal_key": {"value": "synthetic-seal-key-for-tests-only", "salt": "33445566778899aabbccddeeff00112233445566778899aabbccddeeff001122", "commitment": "b508b87fca902a5c96220d67cccc907d918bf108fce4f42ea2178afe228ae3b0"}
+    },
+    "bootstrap": {
+      "entry": {"environment": "dev", "inputs": {"EXAMPLE_ABSENT_INPUT": {"present": false}, "EXAMPLE_INPUT": {"hash": "3333333333333333333333333333333333333333333333333333333333333333", "present": true}}, "kind": "bootstrap", "predecessor": null, "resources": {"EXAMPLE_SESSION_SECRET": {"accepted": null, "active": "A", "phase": 0}}, "scratch": {"commitment": "555758cb2fca8dc3f835c06690ce4a8ab8ed75fad222b160c01adad8c6cc0da9", "salt": "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011"}, "seal_key": {"commitment": "b508b87fca902a5c96220d67cccc907d918bf108fce4f42ea2178afe228ae3b0", "salt": "33445566778899aabbccddeeff00112233445566778899aabbccddeeff001122"}, "slots": {"EXAMPLE_SESSION_SECRET": {"A": {"commitment": "f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02", "salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"}}}, "v": 1},
+      "digest": "4df49918e558ed55e0ed9c90e87a55c7268402f5ab84dc55cd810571f9459269"
+    },
+    "intent": {
+      "entry": {"applied": "4df49918e558ed55e0ed9c90e87a55c7268402f5ab84dc55cd810571f9459269", "commit": "0123456789abcdef0123456789abcdef01234567", "environment": "dev", "facts": {"example_project.variable[\"EXAMPLE_SESSION_SECRET_ACCEPTED\"]": {"after": {"attributes": {"value_wo_version": 9}, "present": true}, "before": {"present": false}}}, "inputs": {"EXAMPLE_ABSENT_INPUT": {"present": false}, "EXAMPLE_INPUT": {"hash": "3333333333333333333333333333333333333333333333333333333333333333", "present": true}}, "kind": "intent", "predecessor": "4df49918e558ed55e0ed9c90e87a55c7268402f5ab84dc55cd810571f9459269", "proof": "4444444444444444444444444444444444444444444444444444444444444444", "release": "v1.0.0", "resources": {"EXAMPLE_SESSION_SECRET": {"accepted": "B", "active": "A", "phase": 1}}, "scratch": {"commitment": "555758cb2fca8dc3f835c06690ce4a8ab8ed75fad222b160c01adad8c6cc0da9", "salt": "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011"}, "seal_key": {"commitment": "b508b87fca902a5c96220d67cccc907d918bf108fce4f42ea2178afe228ae3b0", "salt": "33445566778899aabbccddeeff00112233445566778899aabbccddeeff001122"}, "slots": {"EXAMPLE_SESSION_SECRET": {"A": {"commitment": "f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02", "salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"}}}, "v": 1},
+      "digest": "c4c27b393a4f9abeaf0171598e4359c9a34549fd61ce9104bfd6573e6639d761"
+    },
+    "commitment": {
+      "entry": {"environment": "dev", "inputs": {"EXAMPLE_ABSENT_INPUT": {"present": false}, "EXAMPLE_INPUT": {"hash": "3333333333333333333333333333333333333333333333333333333333333333", "present": true}}, "intent": "c4c27b393a4f9abeaf0171598e4359c9a34549fd61ce9104bfd6573e6639d761", "kind": "commitment", "predecessor": "c4c27b393a4f9abeaf0171598e4359c9a34549fd61ce9104bfd6573e6639d761", "resources": {"EXAMPLE_SESSION_SECRET": {"accepted": null, "active": "A", "phase": 0}}, "scratch": {"commitment": "555758cb2fca8dc3f835c06690ce4a8ab8ed75fad222b160c01adad8c6cc0da9", "salt": "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011"}, "seal_key": {"commitment": "b508b87fca902a5c96220d67cccc907d918bf108fce4f42ea2178afe228ae3b0", "salt": "33445566778899aabbccddeeff00112233445566778899aabbccddeeff001122"}, "slots": {"EXAMPLE_SESSION_SECRET": {"A": {"commitment": "f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02", "salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"}, "B": {"commitment": "5599d200505af197106be433617ecf8bfb39dfa13174f7dbc1d09f1ac8b80c6a", "salt": "102132435465768798a9babbcbdcedfe102132435465768798a9babbcbdcedfe"}}}, "v": 1},
+      "digest": "a696941d521ab447aee760370cdc46ee1c55265d0c0223b0b58e7b00352c866c"
+    },
+    "proof": {
+      "entry": {"environment": "dev", "inputs": {"EXAMPLE_ABSENT_INPUT": {"present": false}, "EXAMPLE_INPUT": {"hash": "3333333333333333333333333333333333333333333333333333333333333333", "present": true}}, "intent": "c4c27b393a4f9abeaf0171598e4359c9a34549fd61ce9104bfd6573e6639d761", "kind": "proof", "predecessor": "a696941d521ab447aee760370cdc46ee1c55265d0c0223b0b58e7b00352c866c", "proved_at": "2026-12-03T09:00:00Z", "resources": {"EXAMPLE_SESSION_SECRET": {"accepted": null, "active": "A", "phase": 0}}, "scratch": {"commitment": "555758cb2fca8dc3f835c06690ce4a8ab8ed75fad222b160c01adad8c6cc0da9", "salt": "2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011"}, "seal_key": {"commitment": "b508b87fca902a5c96220d67cccc907d918bf108fce4f42ea2178afe228ae3b0", "salt": "33445566778899aabbccddeeff00112233445566778899aabbccddeeff001122"}, "slots": {"EXAMPLE_SESSION_SECRET": {"A": {"commitment": "f28dcc3ed18260db1c69ff83816fac574a5d3870b2dec486e089eeefa358db02", "salt": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"}, "B": {"commitment": "5599d200505af197106be433617ecf8bfb39dfa13174f7dbc1d09f1ac8b80c6a", "salt": "102132435465768798a9babbcbdcedfe102132435465768798a9babbcbdcedfe"}}}, "v": 1},
+      "digest": "68e526f5fd154a6b47709dbf10845472e548306edf8dfb74eafbf9c1e3b08147"
+    }
+  }
+}

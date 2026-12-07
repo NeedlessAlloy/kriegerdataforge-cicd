@@ -26,6 +26,10 @@ BOT_ID    = "100000001"
 BOT_LOGIN = "kdf-dispatcher[bot]"
 CALLER    = "NeedlessAlloy/kriegerdataforge/.github/workflows/cd.yml@refs/heads/main"
 
+# a scheduled rotate run's caller and its workflow commit, made up, for the automation rule
+ROTATE_CALLER = "NeedlessAlloy/kriegerdataforge-terraform/.github/workflows/rotate.yml@refs/heads/main"
+ROTATE_SHA    = "0123456789abcdef0123456789abcdef01234567"
+
 
 # ── Shared fixtures ────────────────────────────────────────────────────────────
 @pytest.fixture(autouse = True)
@@ -470,6 +474,162 @@ class TestTheBotRule:
     def test_the_real_registry_comment_names_the_bots_id_and_its_first_attempt(self):
         comment = _load_registry()["automation"]["_comment"]
         assert "GITHUB_ACTOR_ID" in comment and "first attempt" in comment
+
+
+# ── the automation rule ────────────────────────────────────────────────────────
+@pytest.fixture
+def scheduled_registry(sample_registry):
+    registry = dict(sample_registry)
+    registry["deployers"]["NeedlessAlloy/kriegerdataforge-terraform"] = {
+        "dev": ["NeedlessAlloy"],
+        "prod": ["NeedlessAlloy"],
+    }
+    registry["automation"] = {
+        "bots": {},
+        "scheduled": [{
+            "repo": "NeedlessAlloy/kriegerdataforge-terraform",
+            "workflow": ".github/workflows/rotate.yml",
+            "ref": "refs/heads/main",
+            "event": "schedule",
+            "mode": "rotate",
+            "environment": "dev",
+        }],
+    }
+    return registry
+
+
+def _scheduled_run(**overrides: str) -> list[str]:
+    """
+    The flags of a scheduled rotate run, its actors the owner who last edited the schedule, each one overridable.
+    """
+    flags = {
+        "repo": "NeedlessAlloy/kriegerdataforge-terraform",
+        "environment": "dev",
+        "actor": "NeedlessAlloy",
+        "started-by": "NeedlessAlloy",
+        "actor-id": "200000002",
+        "event": "schedule",
+        "mode": "rotate",
+        "workflow-ref": ROTATE_CALLER,
+        "workflow-sha": ROTATE_SHA,
+        "run-attempt": "1",
+    }
+    flags.update({key.replace("_", "-"): value for key, value in overrides.items()})
+    argv: list[str] = []
+    for key, value in flags.items():
+        argv += [f"--{key}", value]
+    return argv
+
+
+class TestTheAutomationRule:
+    """
+    A scheduled run, admitted by an exact automation entry alone and never by the owner's logins it carries.
+    """
+    def _run(self, registry, argv, monkeypatch, tmp_path):
+        output = tmp_path / "output.txt"
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+        with patch.object(cd, "_load_registry", return_value = registry):
+            rc = main(argv)
+        return rc, output.read_text(encoding = "utf-8") if output.exists() else ""
+
+
+    def test_the_exact_entry_admits_its_scheduled_run(self, scheduled_registry, monkeypatch, tmp_path, capsys):
+        rc, output = self._run(scheduled_registry, _scheduled_run(), monkeypatch, tmp_path)
+        assert rc == 0
+        assert "path=automation" in output
+        assert ROTATE_SHA in capsys.readouterr().out
+
+
+    @pytest.mark.parametrize("field, value", [
+        ("repo", "NeedlessAlloy/kriegerdataforge"),
+        ("workflow", ".github/workflows/cd.yml"),
+        ("ref", "refs/heads/feature"),
+        ("event", "workflow_dispatch"),
+        ("mode", "apply"),
+        ("environment", "prod"),
+    ])
+    def test_an_entry_off_by_any_field_admits_nothing(self, scheduled_registry, field, value, monkeypatch, tmp_path):
+        # every field of the entry changed in turn, the run's actors still the owner's, so no login can stand in
+        scheduled_registry["automation"]["scheduled"][0][field] = value
+        rc, output = self._run(scheduled_registry, _scheduled_run(), monkeypatch, tmp_path)
+        assert rc == 1
+        assert "path=" not in output
+
+
+    @pytest.mark.parametrize("overrides", [
+        {"repo": "NeedlessAlloy/kriegerdataforge"},
+        {"workflow_ref": "NeedlessAlloy/kriegerdataforge-terraform/.github/workflows/cd.yml@refs/heads/main"},
+        {"workflow_ref": "NeedlessAlloy/kriegerdataforge-terraform/.github/workflows/rotate.yml@refs/heads/feature"},
+        {"workflow_ref": "NeedlessAlloy/kriegerdataforge-terraform/.github/workflows/rotate.yml@refs/pull/1/merge"},
+        {"mode": "apply"},
+        {"environment": "prod"},
+        {"run_attempt": "2"},
+        {"workflow_sha": ""},
+        {"workflow_sha": ROTATE_SHA[:39]},
+        {"workflow_sha": ROTATE_SHA.upper()},
+    ], ids = [
+        "another-repo", "another-workflow", "another-branch", "a-pull-request", "another-mode",
+        "another-environment", "a-rerun", "no-commit", "a-short-commit", "an-upper-case-commit",
+    ])
+    def test_a_scheduled_run_off_its_entry_is_refused(self, scheduled_registry, overrides, monkeypatch, tmp_path):
+        rc, output = self._run(scheduled_registry, _scheduled_run(**overrides), monkeypatch, tmp_path)
+        assert rc == 1
+        assert "path=" not in output
+
+
+    def test_with_no_entry_the_owners_logins_never_admit_a_scheduled_run(self, sample_registry, monkeypatch, tmp_path):
+        argv = _scheduled_run(repo = "NeedlessAlloy/kriegerdataforge")
+        rc, output = self._run(sample_registry, argv, monkeypatch, tmp_path)
+        assert rc == 1
+        assert "path=" not in output
+
+
+    def test_the_owners_dispatch_of_the_same_caller_is_the_human_rule(self, scheduled_registry, monkeypatch, tmp_path):
+        rc, output = self._run(scheduled_registry, _scheduled_run(event = "workflow_dispatch"), monkeypatch, tmp_path)
+        assert rc == 0
+        assert "path=human" in output
+
+
+    def test_an_entry_missing_a_field_is_no_entry(self, scheduled_registry, monkeypatch, tmp_path):
+        del scheduled_registry["automation"]["scheduled"][0]["mode"]
+        rc, _ = self._run(scheduled_registry, _scheduled_run(), monkeypatch, tmp_path)
+        assert rc == 1
+
+
+    @pytest.mark.parametrize("mode", ["", "   "])
+    def test_a_scheduled_run_with_no_mode_keeps_the_logins(self, scheduled_registry, mode, monkeypatch, tmp_path):
+        # a database backup's scheduled run calls the check with no mode, and is judged by its logins as before
+        rc, output = self._run(scheduled_registry, _scheduled_run(mode = mode), monkeypatch, tmp_path)
+        assert rc == 0
+        assert "path=human" in output
+
+
+    def test_the_event_and_commit_fall_back_to_the_runners_own(self, scheduled_registry, monkeypatch, tmp_path):
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+        monkeypatch.setenv("GITHUB_WORKFLOW_SHA", ROTATE_SHA)
+        argv = _scheduled_run()
+        for flag in ("--event", "--workflow-sha"):
+            index = argv.index(flag)
+            del argv[index:index + 2]
+        rc, output = self._run(scheduled_registry, argv, monkeypatch, tmp_path)
+        assert rc == 0
+        assert "path=automation" in output
+
+
+    def test_the_real_registry_lists_its_scheduled_callers_exactly(self):
+        automation = _load_registry()["automation"]
+        assert isinstance(automation["scheduled"], list)
+        for entry in automation["scheduled"]:
+            assert set(entry) == set(cd.AUTOMATION_FIELDS)
+            assert entry["event"] == "schedule"
+            assert entry["environment"] in ("dev", "prod")
+            assert entry["workflow"].startswith(".github/workflows/")
+            assert entry["ref"] == "refs/heads/main"
+
+
+    def test_the_real_registry_comment_says_a_scheduled_run_never_takes_the_logins(self):
+        comment = _load_registry()["automation"]["_comment"]
+        assert "'scheduled'" in comment and "never by the logins" in comment
 
 
 # ── module entry guard ──────────────────────────────────────────────────────────

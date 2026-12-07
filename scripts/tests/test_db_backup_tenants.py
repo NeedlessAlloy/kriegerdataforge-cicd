@@ -5,7 +5,7 @@ Tiffany's `tiffanys-space/db_backup.py` is a 3-line wrapper that calls run_backu
 tests verify the correct app_name is passed by running it via runpy.run_path() (which triggers the
 if __name__ == "__main__" block) with common.db_backup_base mocked so nothing actually runs.
 
-The hub's and fitness's wrappers, `auth/db_backup.py` and `fitness-app/db_backup.py`, are retired (D-119), since
+The hub's and fitness's wrappers, `auth/db_backup.py` and `fitness-app/db_backup.py`, are retired (D-120), since
 their databases are backed up and restored by the reusable `db-backup.yml` and `db-restore.yml` (D-111), so these
 tests also hold that neither comes back.
 """
@@ -44,7 +44,7 @@ def _run_script_as_main(script_path: Path) -> MagicMock:
 
 @pytest.mark.parametrize("tenant", ["auth", "fitness-app"])
 def test_the_retired_wrappers_and_their_templates_are_gone(tenant: str) -> None:
-    # the hub's and fitness's databases are backed up by the reusable workflows alone (D-111, D-119), so neither the
+    # the hub's and fitness's databases are backed up by the reusable workflows alone (D-111, D-120), so neither the
     # wrapper nor the env file template that pointed it at a database comes back
     folder = SCRIPTS_DIR / tenant
     assert not (folder / "db_backup.py").exists()
