@@ -21,10 +21,6 @@ A generation moves through its steps in order, each a dispatch of oidc-client-se
              pending copy and its source, and never touches the active copy
 - status     prints every generation the record keeps, never a value
 
-An entry that lists its `steps` allows those alone (D-118), as the throwaway probe's does, generated, registered and
-recovered on DEV but never promoted, so no apply or deploy carries its value. An entry names its homes for each
-environment it lives in, and the flow refuses an environment it names no home for.
-
 The value's fingerprint is recorded before the value is written anywhere, so a crash at any point resumes from the
 record and the source. A source whose fingerprint matches was written and is never made again, a value is made again
 only when none landed, and a source holding another value is refused until a recovery. The pending and active copies
@@ -530,23 +526,6 @@ class Engine:
             evidence = evidence,
         )
 
-
-    def _permit(self, client: str, mode: str) -> None:
-        """
-        Refuse a step the client's entry leaves out, an entry that lists its `steps` allowing those alone (D-118).
-
-        Args:
-            client: the client
-            mode: the step
-
-        Raises:
-            Refused: when the entry lists its steps and *mode* is none of them
-        """
-        entry = next((entry for entry in self.entries if entry.get("client") == client), None)
-        steps = (entry or {}).get("steps")
-        if steps is not None and mode not in steps:
-            raise Refused(f"{client}'s registry entry allows {', '.join(steps)} alone, never {mode}")
-
     # =================================================== The record ===================================================
 
     def _load(self) -> dict[str, Any]:
@@ -805,7 +784,6 @@ class Engine:
             Refused: when another generation of the client and environment is open past its source or recovering, or
                 the source holds a value that is not the intended generation's
         """
-        self._permit(client, "generate")
         homes      = self.homes(client, environment)
         record     = self._load()
         generation = self._open(record, client, environment)
@@ -856,7 +834,6 @@ class Engine:
             environment: the environment
             run_id: the hub's run
         """
-        self._permit(client, "register")
         homes      = self.homes(client, environment)
         record     = self._load()
         generation = self._at(record, client, environment, "distributed")
@@ -875,7 +852,6 @@ class Engine:
             environment: the environment
             given: the source as the job's secrets context gives it
         """
-        self._permit(client, "promote")
         homes      = self.homes(client, environment)
         record     = self._load()
         generation = self._at(record, client, environment, "registered")
@@ -899,7 +875,6 @@ class Engine:
             applied_run: terraform's run
             deployed_run: the app's deploy run
         """
-        self._permit(client, "finish")
         homes      = self.homes(client, environment)
         record     = self._load()
         generation = self._at(record, client, environment, "promoted")
@@ -933,7 +908,6 @@ class Engine:
         """
         if reason not in REASONS:
             raise Refused(f"a reason is one of {', '.join(REASONS)}")
-        self._permit(client, "recover")
         homes      = self.homes(client, environment)
         record     = self._load()
         generation = self._open(record, client, environment)

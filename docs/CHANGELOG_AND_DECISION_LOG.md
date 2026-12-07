@@ -6543,3 +6543,41 @@ generation before its mint and derives a phase's facts with the release's resolv
 Table 129, L10). A rotation stops whenever a release lands between its verify and its call, and the next run
 resolves afresh. Numbered D-117 while it was built, it became D-119 when `main` gave D-117 to the backups' HMAC keys
 and D-118 to the OIDC probe. VERSION 0.17.0.
+
+## D-120. The probe leaves, and the hub's and fitness's local backup wrappers retire
+
+- **Date.** 2026-12-06
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Tier / scope:** Standard, the owner's plan of the secrets' retirements · `scripts/auth/` and
+  `scripts/fitness-app/` removed, `scripts/secret_registry.json`, `scripts/oidc_generations.py`,
+  `.github/workflows/oidc-client-secrets.yml`, their tests, `scripts/tests/test_db_backup_tenants.py` and
+  `docs/reference/WORKFLOWS.md` · no workflow input, output or secret name changed, one source binding removed
+
+**Context.** D-118's probe did its work on 2026-12-06. The owner generated O5, the hub registered it, this flow
+recorded that run, the hub deactivated it, and the flow recovered O5 as `abandoned`, so the hub's register and
+deactivate and this flow's record of a registration are proven on a client nothing uses. D-118's fifth point has its
+entry and binding leave once that recovery is recorded. Separately, the hub's and fitness's databases are backed up
+and restored by the reusable `db-backup.yml` and `db-restore.yml` (D-111), so the local wrappers
+`scripts/auth/db_backup.py` and `scripts/fitness-app/db_backup.py`, each read from a `scripts/.env.backup` on the
+owner's machine, are no longer the way.
+
+**Decision.**
+
+1. **The probe leaves.** Its registry entry, the workflow's binding of `OIDC_PROBE_DEV_SOURCE` and the `client`
+   input's mention of it, the engine's `steps` check and its tests return to their text before D-118, since no entry
+   lists `steps` without it. The flow's record keeps O5 as `abandoned`, and the hub keeps the probe deactivated.
+2. **The two wrappers retire.** `scripts/auth/` and `scripts/fitness-app/` go whole, each wrapper and its
+   `.env.backup.example`. Their tests become one that holds both gone. Tiffany's wrapper and
+   `scripts/common/db_backup_base.py`, on which it depends, stay, Tiffany's database not yet moved.
+
+**Alternatives considered.**
+
+- *Keep the `steps` check for a later probe.* Declined, a check no entry uses is code to keep for nothing, and its
+  text is in D-118 should a probe return.
+- *Keep the wrappers beside the workflows.* Declined, each reads a database URL from a file on the machine, which the
+  retirements remove.
+
+**Consequences.** The registry holds the two real clients alone. A probe's `OIDC_PROBE_DEV_SOURCE` and the hub's
+`KDF_OIDC_PENDING_SECRET_PROBE` were deleted by O5's recovery, so no secret is left behind. Numbered D-119 while it
+was built, it became D-120 when `main` gave D-119 to the terraform rotation, and terraform's D-028, merged first,
+names it by its old number. VERSION 0.17.1.
