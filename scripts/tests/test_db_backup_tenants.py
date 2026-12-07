@@ -1,11 +1,13 @@
 """
-Unit tests for the three tenant entry-point scripts:
-  auth/db_backup.py, fitness-app/db_backup.py, tiffanys-space/db_backup.py
+Unit tests for the tenant entry-point scripts.
 
-Each script is a 3-line wrapper that calls run_backup(app_name="<app>").
-These tests verify the correct app_name is passed by running each script via
-runpy.run_path() (which triggers the if __name__ == "__main__" block) with
-common.db_backup_base mocked so nothing actually runs.
+Tiffany's `tiffanys-space/db_backup.py` is a 3-line wrapper that calls run_backup(app_name="tiffanys-space"). These
+tests verify the correct app_name is passed by running it via runpy.run_path() (which triggers the
+if __name__ == "__main__" block) with common.db_backup_base mocked so nothing actually runs.
+
+The hub's and fitness's wrappers, `auth/db_backup.py` and `fitness-app/db_backup.py`, are retired (D-119), since
+their databases are backed up and restored by the reusable `db-backup.yml` and `db-restore.yml` (D-111), so these
+tests also hold that neither comes back.
 """
 
 from __future__ import annotations
@@ -40,61 +42,13 @@ def _run_script_as_main(script_path: Path) -> MagicMock:
     return mock_run_backup
 
 
-class TestAuthDbBackup:
-    def test_calls_run_backup_with_auth_app_name(self):
-        mock_run = _run_script_as_main(SCRIPTS_DIR / "auth" / "db_backup.py")
-        mock_run.assert_called_once_with(app_name = "auth")
-
-
-    def test_called_exactly_once(self):
-        mock_run = _run_script_as_main(SCRIPTS_DIR / "auth" / "db_backup.py")
-        assert mock_run.call_count == 1
-
-
-    def test_not_called_when_imported_not_as_main(self):
-        mock_run_backup        = MagicMock()
-        mock_module            = MagicMock()
-        mock_module.run_backup = mock_run_backup
-
-        with patch.dict(
-            "sys.modules",
-            {"common": MagicMock(), "common.db_backup_base": mock_module},
-        ):
-            # run_name="not_main" means __name__ != "__main__"
-            runpy.run_path(
-                str(SCRIPTS_DIR / "auth" / "db_backup.py"),
-                run_name = "not_main",
-            )
-
-        mock_run_backup.assert_not_called()
-
-
-class TestFitnessAppDbBackup:
-    def test_calls_run_backup_with_fitness_app_app_name(self):
-        mock_run = _run_script_as_main(SCRIPTS_DIR / "fitness-app" / "db_backup.py")
-        mock_run.assert_called_once_with(app_name = "fitness-app")
-
-
-    def test_called_exactly_once(self):
-        mock_run = _run_script_as_main(SCRIPTS_DIR / "fitness-app" / "db_backup.py")
-        assert mock_run.call_count == 1
-
-
-    def test_not_called_when_imported_not_as_main(self):
-        mock_run_backup        = MagicMock()
-        mock_module            = MagicMock()
-        mock_module.run_backup = mock_run_backup
-
-        with patch.dict(
-            "sys.modules",
-            {"common": MagicMock(), "common.db_backup_base": mock_module},
-        ):
-            runpy.run_path(
-                str(SCRIPTS_DIR / "fitness-app" / "db_backup.py"),
-                run_name = "not_main",
-            )
-
-        mock_run_backup.assert_not_called()
+@pytest.mark.parametrize("tenant", ["auth", "fitness-app"])
+def test_the_retired_wrappers_and_their_templates_are_gone(tenant: str) -> None:
+    # the hub's and fitness's databases are backed up by the reusable workflows alone (D-111, D-119), so neither the
+    # wrapper nor the env file template that pointed it at a database comes back
+    folder = SCRIPTS_DIR / tenant
+    assert not (folder / "db_backup.py").exists()
+    assert not (folder / ".env.backup.example").exists()
 
 
 class TestTiffanysSpaceDbBackup:

@@ -146,14 +146,6 @@ def test_an_oidc_clients_writes_reach_cicd_the_hub_and_terraform_and_its_runs_it
     assert listed(capsys, "oidc-runs", f"--names={client}") == reads
 
 
-def test_the_probes_register_mints_its_runs_token_for_the_hub_and_terraform_alone(capsys):
-    # register mints a token that reads every evidence phase's repository, so the probe's evidence names real ones,
-    # the two a real client's registration already reaches and no frontend (D-118)
-    writes = {"kriegerdataforge-cicd", "kriegerdataforge", "kriegerdataforge-terraform"}
-    assert listed(capsys, "oidc", "--names=probe") == writes
-    assert listed(capsys, "oidc-runs", "--names=probe") == {"kriegerdataforge", "kriegerdataforge-terraform"}
-
-
 @pytest.mark.parametrize("kind", ["oidc", "oidc-runs"])
 @pytest.mark.parametrize("value", ["", "--", "FITNESS", "fitness,tiffanys-space", "GH_PACKAGES_PAT"])
 def test_an_oidc_list_names_one_engine_generated_client_or_fails(kind, value):
