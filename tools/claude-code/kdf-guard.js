@@ -1627,6 +1627,25 @@ function tfOperands(list, args, whole) {
   return operands;
 }
 
+// While the owner's route file stands, a Codex read goes by the route it names alone, and a direct call of
+// kdf-ask-codex.sh is refused, so a stage's own wrapper, which checks what that stage needs before it calls the tool,
+// is the one route (the owner's word of 2026-12-11). The file sits in the workspace, outside every repo, its first
+// line naming the route. KDF_GUARD_CODEX_ROUTE moves it for the guard's own tests. A file that cannot be read refuses.
+const CODEX_ROUTE_FILE = process.env.KDF_GUARD_CODEX_ROUTE || 'D:/KriegerDataForge/.kdf-codex-route';
+function checkCodexRoute(file, whole) {
+  if (path.posix.basename(String(file).replace(/\\/g, '/')).toLowerCase() !== 'kdf-ask-codex.sh') return;
+  let route = '';
+  try {
+    route = fs.readFileSync(CODEX_ROUTE_FILE, 'utf8').split(/\r?\n/)[0].trim();
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return;
+    deny('The owner\'s Codex route file ' + CODEX_ROUTE_FILE + ' could not be read, so a direct call of '
+      + 'kdf-ask-codex.sh is refused.', whole);
+  }
+  deny('A Codex read goes through ' + (route || 'the route the owner named') + ' while the owner\'s route file '
+    + CODEX_ROUTE_FILE + ' stands. A direct call of kdf-ask-codex.sh is refused.', whole);
+}
+
 // A program that runs a script file, its own options first, then the file, then the script's words, which pass as
 // they are, the owner's word of 2026-10-12 that scripts run unread.
 function scriptForm(name, list, args, whole, why) {
@@ -1636,6 +1655,7 @@ function scriptForm(name, list, args, whole, why) {
     deny(name + ' runs a script file, ' + name + ' <file>. Code from its input or the command line is refused.', whole);
   }
   checkScriptFile(name, o.rest[0], whole);
+  checkCodexRoute(o.rest[0], whole);
   return { operands: [o.rest[0]], script: o.rest[0] };
 }
 

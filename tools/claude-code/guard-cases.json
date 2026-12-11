@@ -7381,5 +7381,95 @@
  { "role": "owner", "tool": "Grep", "input": { "pattern": "x", "path": "${PROJ}/src", "glob": "src/[a-z]*.md" }, "expect": "block" },
  { "role": "owner", "tool": "Bash", "command": "rg -g '!*.[ch]' x src", "expect": "allow" },
  { "role": "owner", "tool": "Bash", "command": "rg -g '*.?f*' x src", "expect": "block" },
- { "role": "owner", "tool": "Bash", "command": "jq .key notes/auth.json", "expect": "block" }
+ { "role": "owner", "tool": "Bash", "command": "jq .key notes/auth.json", "expect": "block" },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "bash D:/KriegerDataForge/kriegerdataforge-cicd/tools/claude-code/kdf-ask-codex.sh --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/no-route-file"
+  },
+  "expect": "allow"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "bash D:/KriegerDataForge/kriegerdataforge-cicd/tools/claude-code/kdf-ask-codex.sh --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route"
+  },
+  "expect": "block"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "bash ./tools/claude-code/KDF-ASK-CODEX.SH --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route"
+  },
+  "expect": "block"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "bash the-stage-wrapper.sh --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route"
+  },
+  "expect": "allow"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "./tools/claude-code/kdf-ask-codex.sh --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route"
+  },
+  "expect": "block"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "D:/KriegerDataForge/kriegerdataforge-cicd/tools/claude-code/kdf-ask-codex.sh --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route"
+  },
+  "expect": "block"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "source tools/claude-code/kdf-ask-codex.sh",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route"
+  },
+  "expect": "block"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": ". tools/claude-code/kdf-ask-codex.sh",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route"
+  },
+  "expect": "block"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "bash tools/claude-code/kdf-ask-codex.sh --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}"
+  },
+  "expect": "block"
+ },
+ {
+  "role": "owner",
+  "tool": "Bash",
+  "command": "bash tools/claude-code/kdf-ask-codex.sh --dry-run",
+  "env": {
+   "KDF_GUARD_CODEX_ROUTE": "${TEMP}/codex-route-empty"
+  },
+  "expect": "block"
+ }
 ]
