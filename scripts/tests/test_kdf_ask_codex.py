@@ -1091,6 +1091,56 @@ def test_a_brief_reached_through_a_linked_folder_into_a_store_is_refused(rig: Ri
     assert not rig.log.exists()
 
 
+def test_a_brief_folder_that_cannot_be_resolved_is_refused(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-11 (D-121). Each resolution of the brief's folder answers for itself, so one that
+    fails refuses, here a folder that is not there, rather than leaving a bare name to judge and read the brief on.
+    """
+    body = 'case " $* " in *"brief.md "*) echo /no-such-folder-of-kdf; exit 0 ;; esac\nexec dirname "$@"\n'
+    done = _ask(rig, env = _stand_ins(rig, dirname = body))
+    assert done.returncode == 2 and "could not be resolved" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_a_brief_named_through_a_link_and_dot_dot_is_judged_where_it_is_read(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-11 (D-121). The brief's folder resolves physically, so link/.. is taken where the link
+    leads, as the copy takes it, and a brief in a store reached that way is refused.
+    """
+    store = rig.tmp / ".ssh"
+    (store / "inner").mkdir(parents = True)
+    (store / "brief.md").write_text("Is there a real problem?\n", encoding = "utf-8")
+    link = rig.tmp / "notes"
+    try:
+        link.symlink_to(store / "inner", target_is_directory = True)
+    except OSError:
+        pytest.skip("this machine cannot make a symbolic link")
+    done = _run(rig, "--repo", rig.repo.as_posix(), "--brief", f"{link.as_posix()}/../brief.md")
+    assert done.returncode == 2 and "at its real path" in done.stderr, done.stderr
+    assert not rig.log.exists()
+
+
+def test_files_inside_a_git_folder_are_refused(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-11 (D-121). A folder inside a repo's git folder, its logs here, holds git data as plain
+    files, so a real path with a part named .git refuses before anything is copied.
+    """
+    logs = rig.repo / ".git" / "logs"
+    assert logs.is_dir(), "the rig's commits keep logs"
+    done = _run(rig, "--files", logs.as_posix(), "--brief", rig.brief.as_posix())
+    assert done.returncode == 2 and "inside a git folder" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_files_inside_a_git_folder_named_in_any_case_are_refused(rig: Rig) -> None:
+    bundle = rig.tmp / "work" / ".GIT" / "bundle"
+    bundle.mkdir(parents = True)
+    (bundle / "notes.md").write_text("a note\n", encoding = "utf-8")
+    done = _run(rig, "--files", bundle.as_posix(), "--brief", rig.brief.as_posix())
+    assert done.returncode == 2 and "inside a git folder" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
 @pytest.mark.parametrize("name, text, says", [
     (".env.kdf", "X=1\n", "named like a secret file"),
     ("patches/.ENV.KDF", "X=1\n", "named like a secret file"),
