@@ -6661,3 +6661,15 @@ can run failing on the tool before it, the two of a link run where a link can be
 check's other rule sources, the attribute check's truncation and timing, and the read's named test gaps are kept for
 later. From here the owner's stopping rule holds. One Codex read on this change, and after it only a High finding
 that breaks a promise of D-121 gets a fix. VERSION 0.17.5.
+
+**Amended a fourth time 2026-12-11.** That one read passed its live test a fourth time and found two Highs that
+break a promise above, fixed here, the last change before the owner's stopping rule ends the reads. The brief's real
+path took its status from the last command that built it, so a folder that could not be resolved passed, and `cd`
+took a `..` after a link by the path's text while the copy took it through the link, so a brief could be judged in one
+folder and read from another. And a `--files` folder inside a repo's git folder, its `.git/logs` for one, was copied
+as plain files, git data with names and emails, since only a `.git` inside the folder was refused. So the brief's
+folder and the `--files` folder resolve physically, `cd -P` with no `CDPATH`, each resolution in a step of its own
+that refuses when it fails, and the brief is read from that checked real path. A `--files` folder whose real path
+has a part named `.git`, in any case, is refused. Each is tested, each test this machine can run failing on the tool
+before it. The read's third finding, a FIFO in a files bundle, breaks no promise here and is kept for later. No Codex
+read follows this change, the owner's stopping rule. VERSION 0.17.6.

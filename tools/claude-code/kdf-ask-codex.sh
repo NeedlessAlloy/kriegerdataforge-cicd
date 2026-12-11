@@ -18,7 +18,9 @@
 # outside the folder. The folder is a fresh one in the tool's own scratch folder, and the tool refuses to start when
 # any .git, in any case, is in it or when git finds a repo from it at all, its own or one above it. Only git's own
 # words that it found no repo, whole and at its status 128, pass, and every walk of the folder refuses when it cannot
-# read the folder whole. A folder given with --files and the brief's folder are judged at their real paths too.
+# read the folder whole. A folder given with --files and the brief's folder are judged at their real paths too,
+# resolved physically, each resolution refusing when it fails, the brief read from its checked real path, and a
+# --files folder whose real path has a part named .git, in any case, refuses.
 #
 # Repo mode reads <commit> of <root>, HEAD when --at is not given, as a plain export, git archive of the commit unpacked
 # into the folder, so the folder holds the commit's tracked files alone, a secret file that git ignores never among
@@ -165,9 +167,14 @@ fi
 [ -n "$brief" ] || die 2 "--brief is required. See --help."
 ! secret_name "$brief" || die 2 "the brief $brief is named like a secret file, Codex never reads one"
 # and judged again by its real path, every link in its folders resolved, so a linked folder's name never hides a store
-# the brief sits in (D-121)
-brief_real="$(cd "$(dirname -- "$brief")" 2>/dev/null && pwd -P)/$(basename -- "$brief")" \
+# the brief sits in (D-121). The folder resolves physically, cd -P, so a .. after a link is taken where the link leads,
+# as cp would take it, and in a step of its own, so a failed resolution refuses rather than leaves a name to judge.
+# The brief is then copied from that checked real path alone
+brief_dir="$(dirname -- "$brief")" || die 2 "the folder of the brief $brief could not be named"
+brief_dir="$(CDPATH='' cd -P -- "$brief_dir" 2>/dev/null && pwd -P)" \
 	|| die 2 "the folder of the brief $brief could not be resolved"
+brief_name="$(basename -- "$brief")" || die 2 "the brief $brief could not be named"
+brief_real="$brief_dir/$brief_name"
 ! secret_name "$brief_real" || die 2 "the brief $brief is in a store or named like a secret file at its real path"
 case "$kind" in review|plan|decision|rules) ;; *) die 2 "--kind is review, plan, decision or rules" ;; esac
 # the five questions each kind asks (D-056), and what the session declares on top, so every reader gets the same list.
@@ -207,7 +214,7 @@ snapshot() {
 }
 
 # the brief, its name judged above, is read once, into a copy, and the checks and the frame read that copy alone
-if ! cp -P "$brief" "$work/brief.md" 2>/dev/null; then die 2 "the brief $brief is missing or cannot be read"; fi
+if ! cp -P "$brief_real" "$work/brief.md" 2>/dev/null; then die 2 "the brief $brief is missing or cannot be read"; fi
 [ ! -L "$work/brief.md" ] || die 2 "the brief $brief is a symbolic link, give the file itself"
 [ -s "$work/brief.md" ] || die 2 "the brief $brief is missing or empty"
 grep -q -E "$token_shapes" "$work/brief.md"
@@ -272,11 +279,16 @@ if [ -n "$repo" ]; then
 	what="$(basename "$top") at commit $commit, \"$subject\""
 	label="$(basename "$top")-${commit:0:7}"
 else
-	given="$(cd "$files" 2>/dev/null && pwd)" || die 2 "--files is not a directory"
+	given="$(CDPATH='' cd -- "$files" 2>/dev/null && pwd)" || die 2 "--files is not a directory"
 	# every check and the copy read the folder's real path, every link in it resolved, so a link that leads to a store
 	# is judged by where it leads and its files are walked where they are (D-121)
-	files="$(cd "$files" 2>/dev/null && pwd -P)" || die 2 "the folder $given could not be resolved"
+	files="$(CDPATH='' cd -P -- "$files" 2>/dev/null && pwd -P)" || die 2 "the folder $given could not be resolved"
 	[ ! -e "$files/.git" ] || die 2 "$files is a repo, read it with --repo"
+	# a folder inside a repo's git folder, its logs or its objects, holds git data as plain files, so a real path with a
+	# part named .git, in any case, refuses (D-121)
+	case "/$(printf '%s' "$files" | tr '[:upper:]' '[:lower:]')/" in
+		*/.git/*) die 2 "$given is inside a git folder at its real path, $files, nothing is sent" ;;
+	esac
 	# a secret's name refuses the folder before anything is copied, the folder's own name too, so a folder that is a
 	# store, a .ssh handed whole, is never read by what it holds (D-096), by the name given and by its real path
 	! secret_name "$given" || die 2 "$given is named like a secret file or a store, Codex never reads one"

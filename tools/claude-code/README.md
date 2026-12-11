@@ -471,10 +471,13 @@ file in any case (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfvars`, `*.tf
 D-096), a file holding a token's shape, and a file the folder's own ignore rules exclude, which git reads from a repo
 of the tool's own in its scratch folder, beside Codex's folder and never in it, removed before Codex starts. A
 secret's name refuses the folder before anything is copied, the folder's own name included, so a secret file already
-there is never copied. The folder is judged by the name given and at its real path, every link resolved, and is
-walked and copied there, so a link with a plain name that leads to a store is refused. The brief's name is judged
-from the path given and at its real path, before the file is read, and then the brief is read once, into a copy that
-is held to the same
+there is never copied. The folder is judged by the name given and at its real path, every link resolved physically,
+`cd -P`, so a `..` after a link is taken where the link leads, and is walked and copied there, so a link with a plain
+name that leads to a store is refused. A folder whose real path has a part named `.git`, in any case, such as a
+repo's `.git/logs`, is refused, since it holds git data as plain files. The brief's name is judged from the path given
+and at its real path, its folder resolved the same way in a step of its own, so a resolution that fails refuses,
+before the file is read, and then the brief is read once, from that checked real path, into a copy that is held to
+the same
 checks and to no link, and the frame is built from that copy, so a brief changed after its check never reaches
 Codex. Either way every `GIT_` variable is dropped first, `GIT_DIR` and `GIT_CONFIG` among them, so none points the
 tool or Codex anywhere else. Codex runs with the flags verified on 2026-10-05, its user config, MCP servers, plugins,
