@@ -57,6 +57,7 @@ VERIFIED = (
     "-c windows.sandbox=unelevated",
     "--ephemeral",
     "-s read-only",
+    "--skip-git-repo-check",
     "-m gpt-6.2-sol",
     "-c model_reasoning_effort=high",
     "-c approval_policy=never",
@@ -73,7 +74,8 @@ VERIFIED = (
 )
 
 # a stand in for codex, it records how it was started, the files it finds, whether git finds any repo from its folder,
-# the live test that no git command works there (D-121), and plays what STUB_MODE says
+# the live test that no git command works there (D-121), and plays what STUB_MODE says. Like Codex's exec, it quits in
+# a folder that is in no git repo unless given --skip-git-repo-check, so a tool that drops the flag fails every run
 STUB = """#!/usr/bin/env bash
 printf 'args=%s\\n' "$*" >> "$STUB_LOG"
 printf 'pwd=%s\\n' "$(pwd -W 2>/dev/null || pwd)" >> "$STUB_LOG"
@@ -81,6 +83,12 @@ printf 'files=%s\\n' "$(find . -mindepth 1 | LC_ALL=C sort | tr '\\n' ' ')" >> "
 printf 'gitdir=%s\\n' "$(git rev-parse --git-dir 2>/dev/null || echo none)" >> "$STUB_LOG"
 printf 'gitlog=%s\\n' "$(git log -1 --format=%H 2>/dev/null || echo none)" >> "$STUB_LOG"
 printf 'gitenv=%s\\n' "$(env | grep -c '^GIT_')" >> "$STUB_LOG"
+case " $* " in
+    *" --skip-git-repo-check "*) ;;
+    *) if ! git rev-parse --git-dir >/dev/null 2>&1; then
+           echo "Not inside a trusted directory and --skip-git-repo-check was not specified." >&2; exit 1
+       fi ;;
+esac
 cat > "$STUB_FRAME"
 answer=""
 while [ $# -gt 0 ]; do
@@ -547,6 +555,71 @@ def test_a_git_in_the_folder_is_refused_before_codex_starts(rig: Rig) -> None:
     )
     done = _ask(rig, env = _stand_ins(rig, tar = body))
     assert done.returncode == 2 and ".git is a .git in Codex's folder" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def _attributes(rig: Rig, line: str) -> None:
+    """
+    Commit a .gitattributes holding the one line, on top of the rig's two commits.
+    """
+    (rig.repo / ".gitattributes").write_text(f"{line}\n", encoding = "utf-8")
+    _git(rig.repo, "add", "-A")
+    _git(rig.repo, "commit", "-q", "-m", "attributes")
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("b.txt export-ignore", "b.txt sets export-ignore to set"),
+        ("a.txt export-subst", "a.txt sets export-subst to set"),
+        ("a.txt filter=lfs", "a.txt sets filter to lfs"),
+    ],
+)
+def test_a_commit_whose_attributes_git_archive_acts_on_is_refused(rig: Rig, line: str, said: str) -> None:
+    """
+    The owner's additions of 2026-12-10 (D-121). export-ignore would drop a file quietly, export-subst would write
+    commit details into one, and a filter would run its program on the export, so a commit that sets any is refused
+    before anything is exported.
+    """
+    _attributes(rig, line)
+    done = _ask(rig)
+    assert done.returncode == 2 and said in done.stderr and "git archive would act on" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_a_marking_in_the_repos_info_attributes_is_refused(rig: Rig) -> None:
+    info = rig.repo / ".git" / "info"
+    info.mkdir(exist_ok = True)
+    (info / "attributes").write_text("a.txt export-ignore\n", encoding = "utf-8")
+    done = _ask(rig)
+    assert done.returncode == 2 and "a.txt sets export-ignore to set" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_attributes_git_archive_does_not_act_on_are_read_as_ever(rig: Rig) -> None:
+    _attributes(rig, "* text=auto eol=lf\nb.txt -export-ignore")
+    done = _ask(rig)
+    assert done.returncode == 0, done.stderr
+    files = _logged(rig, "files=")
+    assert files == "./.gitattributes ./a.txt ./b.txt ", "every tracked file, the attributes among them"
+
+
+@pytest.mark.parametrize(
+    ("step", "named"),
+    [
+        ('rm "$dir/b.txt"', "b.txt"),
+        ('printf "x\\n" > "$dir/extra.txt"', "extra.txt"),
+        ('ln -s a.txt "$dir/link.txt"', "link.txt"),
+    ],
+)
+def test_a_folder_whose_files_differ_from_the_commits_is_refused(rig: Rig, step: str, named: str) -> None:
+    """
+    The owner's second addition (D-121). After the export the folder's every entry that is no folder is held to git
+    ls-tree -r of the commit, here a tar that drops a file, adds one, or adds a link.
+    """
+    body = ('tar "$@" || exit\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && dir="$2"; shift; done\n' f"{step}\n")
+    done = _ask(rig, env = _stand_ins(rig, tar = body))
+    assert done.returncode == 2 and "differ from those of HEAD" in done.stderr and named in done.stderr, done.stderr
     assert not rig.log.exists() and not _left(rig)
 
 

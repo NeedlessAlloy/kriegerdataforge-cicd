@@ -437,18 +437,26 @@ and may sharpen one under its own number. A question's words change by a pull re
 questions only once it is pulled, so after this change merges each machine pulls its cicd clone and checks one
 `--dry-run` of each kind.
 
-In repo mode Codex reads a detached worktree of the commit, `HEAD` when `--at` is not given. The worktree is made with
-`--no-checkout`, since git runs the repo's post-checkout hook after any other worktree add, and is then filled with
-`git reset --hard`, which runs no hook. A worktree holds tracked files alone, so a secret file git ignores is never in
-its folder, and the worktree is removed when the run ends, failed or not, locked or not, even when the tool could not
-read where git registered it. When git refuses to remove one it can no longer read, the tool removes that worktree's
-registration by hand, and never runs `git worktree prune`, which would also drop another session's worktree that was
-moved or sits on a drive that is not there. A commit that tracks a symbolic link is refused, since a link can lead
-out of the folder, and none of the ecosystem's repos tracked one on 2026-10-05. `--base` names the branch or commit a
-change is measured from, and the frame names the change from their merge base, what `git diff <base>...HEAD` shows,
-so a `main` that moved on is not read as part of it.
+Codex's folder is plain files with no git in it (D-121), a fresh folder in the tool's own scratch folder that is
+removed when the run ends, failed or not. A worktree's `.git` is a file that points to the source repo's git data, so
+a review read could follow it there, and Codex's read only sandbox limits what it writes and not what it reads. So
+the tool refuses to start when any `.git` is in the folder, and when git finds a repo from the folder at all,
+`git rev-parse --git-dir` run there succeeding, its own or one above it.
 
-Files mode copies a folder into a throwaway repo and checks the copy, so nothing that lands in the source after the
+In repo mode Codex reads a plain export of the commit, `HEAD` when `--at` is not given, `git archive` of the commit
+unpacked into the folder. It holds the commit's tracked files alone, so a secret file git ignores is never in it, no
+worktree is made, nothing is checked out and no repo hook runs. A commit that tracks a symbolic link is refused, since
+a link can lead out of the folder, and none of the ecosystem's repos tracked one on 2026-10-05. `--base` names the
+branch or commit a change is measured from, and the tool writes the change, `git diff` from their merge base to the
+commit, what `git diff <base>...HEAD` shows, into the folder as `.kdf-ask-codex-change.diff` before Codex starts, so a
+`main` that moved on is not read as part of it and Codex needs no git to read it. A commit that tracks a file of that
+name is refused. `git archive` honours the commit's attributes, its own `.gitattributes` and the repo's
+`info/attributes`, so the tool refuses a commit where `git check-attr --source` reports `export-ignore`,
+`export-subst` or `filter` set on any file, which would drop a file quietly, write commit details into one, or run a
+filter's program on the export. After the export, the folder's every entry that is no folder is held to
+`git ls-tree -r` of the commit, with the change file, and any difference refuses the run.
+
+Files mode copies a folder into Codex's folder and checks the copy, so nothing that lands in the source after the
 checks reaches Codex. It refuses a folder that is a repo or holds one, a symbolic link, a file named like a secret
 file in any case (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfvars`, `*.tfstate*`, an ssh key,
 `.git-credentials`, `.netrc`, `_netrc` and anything under `keys/` or a credential store's folder, the guard's list,
@@ -456,17 +464,18 @@ D-096) and a file holding a token's shape. A secret's name refuses the folder be
 own name included, so a secret file already there is never copied. The brief's name is judged
 from the path given, before the file is read, and then the brief is read once, into a copy that is held to the same
 checks and to no link, and the frame is built from that copy, so a brief changed after its check never reaches
-Codex. Either way the folder must hold nothing git ignores or does not track before Codex starts, and every `GIT_`
-variable is dropped first, `GIT_DIR` and `GIT_CONFIG` among them, so none points the tool, its cleanup or Codex
-anywhere else. Codex runs with the flags verified on 2026-10-05, its user config, MCP servers, plugins, apps, web
-search, memories and other agents off, a read only sandbox, and nothing kept after the run. On Windows that sandbox
-stops writes and the network, not reads, so the frame's rule is what keeps Codex inside its folder.
+Codex. Either way every `GIT_` variable is dropped first, `GIT_DIR` and `GIT_CONFIG` among them, so none points the
+tool or Codex anywhere else. Codex runs with the flags verified on 2026-10-05, its user config, MCP servers, plugins,
+apps, web search, memories and other agents off, a read only sandbox, and nothing kept after the run, and with
+`--skip-git-repo-check`, since Codex's `exec` quits in a folder that is in no git repo without it, a flag that gates
+that one exit alone. On Windows that sandbox stops writes and the network, not reads, so the frame's rule and a folder
+with no git in it are what keep Codex inside its folder.
 
-After the run the tool fails when `git status` shows a change, when the folder's HEAD moved, which a commit does with
-a clean status, or when git cannot read the folder at all. It fails too when Codex failed or wrote no answer, an
-answer of Unicode white space and invisible format characters alone counting as none, judged once for the verdict,
-the archive and the exit alike, and when its events hold no completed turn or a line that is no event, since then
-nothing shows what Codex did. It warns when the events show Codex doing anything but running commands, reasoning,
+After the run the tool fails when the folder changed, any file, folder or link added, removed or altered against the
+folder's listing and each file's sha256 taken before Codex started. It fails too when Codex failed or wrote no
+answer, an answer of Unicode white space and invisible format characters alone counting as none, judged once for the
+verdict, the archive and the exit alike, and when its events hold no completed turn or a line that is no event, since
+then nothing shows what Codex did. It warns when the events show Codex doing anything but running commands, reasoning,
 keeping a plan and answering. Each run's answer lands in the workspace's `codex-archive`, kept outside every repo and
 outside `temp`, so the guard asks the owner before a session removes one (D-069), under a name no other run has,
 beside the frame it read and its JSON events. When the archive cannot be written the tool
