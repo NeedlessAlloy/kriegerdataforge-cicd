@@ -428,7 +428,8 @@ def _guard_environment(project: Path, case: dict[str, object]) -> dict[str, str]
     env["KDF_GUARD_TRIAL_LOG"] = str(project.parent / "kdf-guard-trial.log")
     if case["role"] == "reviewer" and case.get("via") == "env":
         env["KDF_ROLE"] = "reviewer"
-    env.update(case.get("env", {}))  # type: ignore[arg-type]
+    for key, value in dict(case.get("env", {})).items():  # type: ignore[call-overload]
+        env[key] = str(value).replace("${TEMP}", _temp_root(project).as_posix())
     return env
 
 
@@ -440,6 +441,8 @@ def _temp_root(project: Path) -> Path:
     # a repo four folders down, which a removal of the folder above it must not take without asking (D-068)
     (root / "deep" / "a" / "b" / "c" / "repo" / ".git").mkdir(parents = True, exist_ok = True)
     (root / "empty" / "child").mkdir(parents = True, exist_ok = True)
+    (root / "codex-route").write_text("bash the-stage-wrapper.sh\n", encoding = "utf-8")
+    (root / "codex-route-empty").write_text("\nbash the-stage-wrapper.sh\n", encoding = "utf-8")
     return root
 
 
