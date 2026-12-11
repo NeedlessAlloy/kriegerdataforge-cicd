@@ -13,14 +13,19 @@
 # what is wrong, missing or riskier than the plan says and what to do instead. decision asks Codex to choose among the
 # options in the brief as if the choice were its own, its pick first, then why, then the strongest case against it.
 #
-# Repo mode reads <commit> of <root>, HEAD when --at is not given, in a detached worktree of its own, made with no
-# checkout, so none of the repo's hooks runs, and then filled. A worktree holds tracked files alone, so a secret file
-# that git ignores is never in Codex's folder, and the worktree is removed when the run ends, failed, locked or broken,
-# and with it this worktree's registration alone, never another's. A commit that tracks a symbolic link is refused,
-# since a link can lead out of the folder. --base names the branch or commit a change is measured from, and the frame
-# then names the change as a git diff from their merge base, what git diff <base>...HEAD shows, so a main that moved
-# on is not read as part of it. Files mode copies a folder of files, patches from several repos for one, into a
-# throwaway repo, and checks the copy. It refuses a folder that is a repo or holds one, a symbolic link, a file named
+# Codex's folder is plain files with no git in it (D-121). Codex's read only sandbox limits what it writes and not
+# what it reads, so a folder with a .git, or under a repo, would let a git command there read the repo's whole history
+# outside the folder. The folder is a fresh one in the tool's own scratch folder, and the tool refuses to start when
+# any .git is in it or when git finds a repo from it at all, its own or one above it.
+#
+# Repo mode reads <commit> of <root>, HEAD when --at is not given, as a plain export, git archive of the commit unpacked
+# into the folder, so the folder holds the commit's tracked files alone, a secret file that git ignores never among
+# them, and no repo hook runs. A commit that tracks a symbolic link is refused, since a link can lead out of the
+# folder. --base names the branch or commit a change is measured from, and the tool writes the change, git diff from
+# their merge base to the commit, what git diff <base>...HEAD shows, into the folder as .kdf-ask-codex-change.diff
+# before Codex starts, so a main that moved on is not read as part of it and Codex needs no git to read it. A commit
+# that tracks a file of that name is refused. Files mode copies a folder of files, patches from several repos for one,
+# into the folder, and checks the copy. It refuses a folder that is a repo or holds one, a symbolic link, a file named
 # like a secret file in any case (.env*, *.pem, *.key, *.p12, *.pfx, *.tfvars, *.tfstate*, an ssh key,
 # .git-credentials, .netrc, anything under keys/), a name judged before anything is copied, and a file that holds a
 # token's shape. The brief's name is judged before it is read, and then it is read once, into a copy, which is held to
@@ -34,8 +39,9 @@
 # agents off, a read only sandbox, and nothing kept after the run.
 #
 # Before it runs it refuses a session in the reviewer role (KDF_ROLE=reviewer), a missing or empty brief, a commit the
-# repo does not have, and a folder that holds anything git ignores or does not track. After it runs it fails when the
-# folder changed, its HEAD moved or git could not read it, when Codex failed or wrote no answer, and when its JSON
+# repo does not have, and a folder with a .git in it or that git finds a repo from. After it runs it fails when the
+# folder changed, any file, folder or link added, removed or altered against the folder's listing and each file's
+# sha256 taken before Codex started, when Codex failed or wrote no answer, and when its JSON
 # events hold no completed turn or a line that is no event. It warns when the events show Codex doing anything but
 # running commands, reasoning, keeping a plan and answering. The answer, the frame and the events go to the archive,
 # $KDF_CODEX_ARCHIVE or codex-archive in the workspace, kept outside every repo and outside temp, so a session
@@ -165,17 +171,16 @@ command -v node >/dev/null 2>&1 || die 2 "node is not on PATH, it reads Codex's 
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/kdf-ask-codex.XXXXXX")" || die 2 "no scratch folder"
 folder="$work/folder"
-added=0 admin=""
-cleanup() {
-	# the worktree is this run's alone, so a forced removal, locked or not, takes nothing of anyone else's
-	local removed=1
-	if [ "$added" -eq 1 ]; then git -C "$repo" worktree remove --force --force "$folder" >/dev/null 2>&1 || removed=0; fi
-	rm -rf "$work"
-	# git refuses a worktree it cannot validate, so its registration goes by hand, this one alone, where prune
-	# would take every registration whose folder is missing, another session's moved worktree among them
-	if [ "$removed" -eq 0 ]; then case "$admin" in */worktrees/?*) rm -rf "$admin" ;; esac; fi
-}
+# the folder is plain files in the scratch folder alone, no worktree and no repo, so the scratch folder is all there is
+# to remove
+cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
+# the folder's every entry, a file by its sha256 and path, anything else by its type and path, sorted, so a change
+# Codex makes is seen without git
+snapshot() {
+	(cd "$folder" && find . -mindepth 1 \( -type f -exec sha256sum -b {} + \) -o \( ! -type f -printf '%y %p\n' \)) \
+		| sort
+}
 
 # the brief, its name judged above, is read once, into a copy, and the checks and the frame read that copy alone
 if ! cp -P "$brief" "$work/brief.md" 2>/dev/null; then die 2 "the brief $brief is missing or cannot be read"; fi
@@ -199,13 +204,20 @@ if [ -n "$repo" ]; then
 	link="$(git -C "$repo" ls-tree -r "$commit" \
 		| awk -F '\t' 'index($1, "120000 ") == 1 && !found { print $2; found = 1 }')"
 	[ -z "$link" ] || die 2 "${at:-HEAD} tracks $link, a symbolic link, which can lead Codex out of its folder"
-	# no checkout, so none of the repo's hooks runs, git runs post-checkout after a worktree add that checks out
-	git -C "$repo" worktree add -q --detach --no-checkout "$folder" "$commit" >/dev/null 2>&1 \
-		|| die 2 "the worktree could not be made"
-	added=1
-	# where git registered this worktree, read while its link is whole, so cleanup removes this one alone
-	admin="$(git -C "$folder" rev-parse --absolute-git-dir)" || die 2 "the worktree could not be read"
-	git -C "$folder" reset -q --hard "$commit" >/dev/null 2>&1 || die 2 "the worktree could not be filled"
+	# a plain export of the commit, its tracked files alone and no .git, so no git command in the folder reaches the
+	# repo, and no checkout, so none of the repo's hooks runs (D-121)
+	change=".kdf-ask-codex-change.diff"
+	if [ -n "$base_commit" ] && git -C "$repo" cat-file -e "$commit:$change" 2>/dev/null; then
+		die 2 "${at:-HEAD} tracks $change, the name the tool writes the change to"
+	fi
+	mkdir "$folder" || die 2 "the folder could not be made"
+	git -C "$repo" archive --format=tar "$commit" | tar -x -C "$folder" -f - \
+		|| die 2 "the commit could not be exported into the folder"
+	# the change, written on the host from the repo's own history, so Codex reads it with no git
+	if [ -n "$base_commit" ]; then
+		git -C "$repo" diff --no-ext-diff --no-textconv --no-color "$base_commit" "$commit" > "$folder/$change" \
+			|| die 2 "the change could not be written into the folder"
+	fi
 	subject="$(git -C "$repo" log -1 --format=%s "$commit" | cut -c1-90)"
 	what="$(basename "$top") at commit $commit, \"$subject\""
 	label="$(basename "$top")-${commit:0:7}"
@@ -226,17 +238,17 @@ else
 	found="$(secret_under "$folder")"
 	[ -z "$found" ] || die 2 "$found in $files is named like a secret file, Codex never reads one"
 	! grep -r -q -E "$token_shapes" "$folder" || die 2 "a file in $files holds a token's shape, nothing is sent"
-	if ! {
-		git -C "$folder" init -q -b main \
-			&& git -C "$folder" add -A \
-			&& git -C "$folder" -c user.name=kdf-ask-codex -c user.email=kdf-ask-codex@localhost commit -q -m read
-	}; then
-		die 2 "the throwaway repo could not be made"
-	fi
 	what="the files of $(basename "$files"), patches and the facts they rest on"
 	label="files-$(basename "$files")"
 fi
-[ -z "$(git -C "$folder" status --ignored --short)" ] || die 2 "the folder holds a file git ignores or does not track"
+# no git in the folder at all, the owner's two refusals (D-121). Any .git inside it, a folder or a file that points
+# elsewhere, and any repo git finds from it, its own or one above it, so no parent repo can be reached either
+found="$(find "$folder" -name .git -print -quit)"
+[ -z "$found" ] || die 2 "${found#"$folder"/} is a .git in Codex's folder, nothing is sent"
+if git -C "$folder" rev-parse --git-dir >/dev/null 2>&1; then
+	die 2 "git finds a repo from Codex's folder, its own or one above it, nothing is sent"
+fi
+snapshot > "$work/before" || die 2 "the folder could not be listed"
 
 # ---- 3. the frame, the session's question in the standard words
 # The review panel's questions, worded here alone so they cannot drift (D-056). Each kind asks its own five of them,
@@ -287,11 +299,15 @@ with_settled="no"
 {
 	cat <<'EOF'
 You are giving a read only review or a second opinion. Read only. Read only files inside this folder, never a file
-outside it. Use PowerShell for your commands, since Git Bash cannot start in your sandbox.
+outside it. Use PowerShell for your commands, since Git Bash cannot start in your sandbox. The folder is plain files
+with no git in it, so no git command works here, and none is needed.
 
 EOF
 	printf 'What you read. %s.' "$what"
-	[ -z "$base_commit" ] || printf ' The change is %s.' "git diff $base_commit..HEAD"
+	if [ -n "$base_commit" ]; then
+		printf ' The change is the file %s in this folder, git diff %s..%s, written before you started.' \
+			"$change" "$base_commit" "$commit"
+	fi
 	printf '\n\nThe question.\n\n'
 	cat "$work/brief.md"
 	cat <<'EOF'
@@ -355,7 +371,6 @@ if [ "$dry" -eq 1 ]; then
 fi
 
 # ---- 4. Codex, with the flags verified on 2026-10-05 and its events as JSON
-held="$(git -C "$folder" rev-parse HEAD)"
 began="$(date '+%Y-%m-%d %H:%M')"
 start=$(date +%s)
 (
@@ -367,10 +382,15 @@ start=$(date +%s)
 )
 status=$?
 seconds=$(( $(date +%s) - start ))
-# a folder git cannot read, or a HEAD that moved, counts as changed, status alone sees neither
-changed="$(git -C "$folder" status --ignored --short 2>&1)" || changed="git could not read the folder, $changed"
-now="$(git -C "$folder" rev-parse -q --verify HEAD 2>/dev/null)"
-[ "$now" = "$held" ] || changed="its HEAD moved to ${now:-nothing}. $changed"
+# the folder against its listing before Codex started, every file's bytes and every folder and link, a folder that
+# cannot be listed counting as changed
+changed=""
+if ! snapshot > "$work/after"; then
+	changed="the folder could not be listed"
+elif ! cmp -s "$work/before" "$work/after"; then
+	changed="$(diff "$work/before" "$work/after" | grep -E '^[<>]' | head -3 | tr '\n' ' ')"
+	changed="its files differ from the export, ${changed:-the listing changed}"
+fi
 
 # ---- 5. what Codex did, from its events, anything but commands, reasoning, a plan and answers called strange
 read -r commands fresh cached spoken strange errors < <(node -e '
