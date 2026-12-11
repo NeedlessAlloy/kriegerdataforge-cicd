@@ -440,11 +440,13 @@ questions only once it is pulled, so after this change merges each machine pulls
 Codex's folder is plain files with no git in it (D-121), a fresh folder in the tool's own scratch folder that is
 removed when the run ends, failed or not. A worktree's `.git` is a file that points to the source repo's git data, so
 a review read could follow it there, and Codex's read only sandbox limits what it writes and not what it reads. So
-the tool refuses to start when any `.git` is in the folder, and when git finds a repo from the folder at all,
-`git rev-parse --git-dir` run there succeeding, its own or one above it. Only git's own words that it found no repo
-pass, so any other failure of that check, a parent repo git refuses as owned by another among them, refuses the run,
-and every walk of the folder, for a `.git`, a link, a secret's name or a token's shape, refuses when it cannot read
-the folder whole.
+the tool refuses to start when any `.git` is in the folder, in any case since Windows and git on it read `.GIT` as
+`.git`, and when git finds a repo from the folder at all, `git rev-parse --git-dir` run there succeeding, its own or
+one above it. Only git's own words that it found no repo, whole and at its status 128, pass, with discovery crossing
+filesystems, so any other failure of that check, a parent repo git refuses as owned by another among them, refuses
+the run. Every walk of the folder, for a `.git`, a link, a secret's name or a token's shape, refuses when it cannot
+read the folder whole, the secret walk's listing read again through to its end, and a brief that cannot be searched
+for a token's shape is refused.
 
 In repo mode Codex reads a plain export of the commit, `HEAD` when `--at` is not given, `git archive` of the commit
 unpacked into the folder. It holds the commit's tracked files alone, so a secret file git ignores is never in it, no
@@ -469,8 +471,10 @@ file in any case (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfvars`, `*.tf
 D-096), a file holding a token's shape, and a file the folder's own ignore rules exclude, which git reads from a repo
 of the tool's own in its scratch folder, beside Codex's folder and never in it, removed before Codex starts. A
 secret's name refuses the folder before anything is copied, the folder's own name included, so a secret file already
-there is never copied. The brief's name is judged
-from the path given, before the file is read, and then the brief is read once, into a copy that is held to the same
+there is never copied. The folder is judged by the name given and at its real path, every link resolved, and is
+walked and copied there, so a link with a plain name that leads to a store is refused. The brief's name is judged
+from the path given and at its real path, before the file is read, and then the brief is read once, into a copy that
+is held to the same
 checks and to no link, and the frame is built from that copy, so a brief changed after its check never reaches
 Codex. Either way every `GIT_` variable is dropped first, `GIT_DIR` and `GIT_CONFIG` among them, so none points the
 tool or Codex anywhere else. Codex runs with the flags verified on 2026-10-05, its user config, MCP servers, plugins,

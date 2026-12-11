@@ -675,7 +675,7 @@ def test_a_folder_git_cannot_answer_for_is_refused(rig: Rig) -> None:
 
 
 def test_a_walk_of_codexs_folder_that_fails_is_refused(rig: Rig) -> None:
-    body = 'case " $* " in *" -name .git "*) exit 1 ;; esac\nexec find "$@"\n'
+    body = 'case " $* " in *" -iname .git "*) exit 1 ;; esac\nexec find "$@"\n'
     done = _ask(rig, env = _stand_ins(rig, find = body))
     assert done.returncode == 2 and "could not be walked whole" in done.stderr, done.stderr
     assert not rig.log.exists() and not _left(rig)
@@ -983,7 +983,7 @@ def test_files_mode_reads_a_bundle_whose_ignore_rules_exclude_nothing_in_it(rig:
     ("program", "body"),
     [
         ("find", 'case " $* " in *" -print0 "*) exit 1 ;; esac\nexec find "$@"\n'),
-        ("find", 'case " $* " in *" -name .git "*) exit 1 ;; esac\nexec find "$@"\n'),
+        ("find", 'case " $* " in *" -iname .git "*) exit 1 ;; esac\nexec find "$@"\n'),
         ("grep", 'case " $* " in *" -r "*) exit 2 ;; esac\nexec grep "$@"\n'),
     ],
 )
@@ -997,6 +997,98 @@ def test_a_walk_of_the_files_that_fails_is_refused(rig: Rig, program: str, body:
     done   = _run(rig, "--files", bundle.as_posix(), "--brief", rig.brief.as_posix(), env = stand)
     assert done.returncode == 2 and ("walked whole" in done.stderr or "searched whole" in done.stderr), done.stderr
     assert not rig.log.exists() and not _left(rig)
+
+
+def test_files_mode_refuses_a_git_folder_in_any_case(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-11 (D-121). Windows and git on it read .GIT as .git, so the copy's walk refuses one.
+    """
+    bundle = _bundle(rig, "*.log")
+    (bundle / "patches" / ".GIT").mkdir()
+    (bundle / "patches" / ".GIT" / "HEAD").write_text("ref: refs/heads/main\n", encoding = "utf-8")
+    done = _run(rig, "--files", bundle.as_posix(), "--brief", rig.brief.as_posix())
+    assert done.returncode == 2 and "patches/.GIT in" in done.stderr and "a repo inside it" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_a_git_folder_in_any_case_in_codexs_folder_is_refused(rig: Rig) -> None:
+    body = (
+        'tar "$@" || exit\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && dir="$2"; shift; done\n'
+        'mkdir -p "$dir/sub/.GIT" && printf "ref: refs/heads/main\\n" > "$dir/sub/.GIT/HEAD"\n'
+    )
+    done = _ask(rig, env = _stand_ins(rig, tar = body))
+    assert done.returncode == 2 and "sub/.GIT is a .git in Codex's folder" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+@pytest.mark.parametrize(
+    ("said", "status"),
+    [
+        ("fatal: detected dubious ownership in repository at '/x/not a git repository'", 128),
+        ("fatal: not a git repository (or any of the parent directories): .git", 1),
+    ],
+)
+def test_the_repo_check_passes_git_s_exact_words_at_its_own_status_alone(rig: Rig, said: str, status: int) -> None:
+    """
+    The owner's word of 2026-12-11 (D-121). Words that merely hold "not a git repository", or git's own words at
+    another status, refuse the run.
+    """
+    body = f'case " $* " in *" rev-parse --git-dir "*) echo "{said}" >&2; exit {status} ;; esac\nexec git "$@"\n'
+    done = _ask(rig, env = _stand_ins(rig, git = body))
+    assert done.returncode == 2 and "git could not say whether a repo is found" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_a_secret_walk_whose_listing_ends_in_a_fragment_is_refused(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-11 (D-121). The walk's listing is read again through to its end, so a last entry with
+    no NUL, which the loop would drop unread, refuses rather than reads as clean.
+    """
+    fragment = 'printf "%s/notes.txt\\0%s/id_rsa" "$1" "$1"; exit 0'
+    body     = f'case " $* " in *" -print0 "*) {fragment} ;; esac\nexec find "$@"\n'
+    bundle   = _bundle(rig, "*.log")
+    stand    = _stand_ins(rig, find = body)
+    done     = _run(rig, "--files", bundle.as_posix(), "--brief", rig.brief.as_posix(), env = stand)
+    assert done.returncode == 2 and "could not be walked whole" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_a_brief_that_cannot_be_searched_is_refused(rig: Rig) -> None:
+    done = _ask(rig, env = _stand_ins(rig, grep = 'case " $* " in *"brief.md "*) exit 2 ;; esac\nexec grep "$@"\n'))
+    assert done.returncode == 2 and "could not be searched whole" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_files_given_through_a_link_to_a_store_are_refused(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-11 (D-121). The folder is judged at its real path, so a link with a plain name that
+    leads to a store is refused, and its files are never copied.
+    """
+    store = rig.tmp / ".ssh"
+    store.mkdir()
+    (store / "notes.md").write_text("a store's file\n", encoding = "utf-8")
+    link = rig.tmp / "bundle-link"
+    try:
+        link.symlink_to(store, target_is_directory = True)
+    except OSError:
+        pytest.skip("this machine cannot make a symbolic link")
+    done = _run(rig, "--files", link.as_posix(), "--brief", rig.brief.as_posix())
+    assert done.returncode == 2 and "at its real path" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_a_brief_reached_through_a_linked_folder_into_a_store_is_refused(rig: Rig) -> None:
+    store = rig.tmp / ".ssh"
+    store.mkdir()
+    (store / "brief.md").write_text("Is there a real problem?\n", encoding = "utf-8")
+    link = rig.tmp / "notes"
+    try:
+        link.symlink_to(store, target_is_directory = True)
+    except OSError:
+        pytest.skip("this machine cannot make a symbolic link")
+    done = _run(rig, "--repo", rig.repo.as_posix(), "--brief", (link / "brief.md").as_posix())
+    assert done.returncode == 2 and "at its real path" in done.stderr, done.stderr
+    assert not rig.log.exists()
 
 
 @pytest.mark.parametrize("name, text, says", [

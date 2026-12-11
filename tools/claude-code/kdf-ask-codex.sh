@@ -16,8 +16,9 @@
 # Codex's folder is plain files with no git in it (D-121). Codex's read only sandbox limits what it writes and not
 # what it reads, so a folder with a .git, or under a repo, would let a git command there read the repo's whole history
 # outside the folder. The folder is a fresh one in the tool's own scratch folder, and the tool refuses to start when
-# any .git is in it or when git finds a repo from it at all, its own or one above it. Only git's own words that it
-# found no repo pass, and every walk of the folder refuses when it cannot read the folder whole.
+# any .git, in any case, is in it or when git finds a repo from it at all, its own or one above it. Only git's own
+# words that it found no repo, whole and at its status 128, pass, and every walk of the folder refuses when it cannot
+# read the folder whole. A folder given with --files and the brief's folder are judged at their real paths too.
 #
 # Repo mode reads <commit> of <root>, HEAD when --at is not given, as a plain export, git archive of the commit unpacked
 # into the folder, so the folder holds the commit's tracked files alone, a secret file that git ignores never among
@@ -111,12 +112,18 @@ secret_name() {
 # the first file under a folder named like a secret file, as its path below that folder, 0 when one is found, 1 when
 # none is, and 2 when the folder could not be walked whole, so a walk that failed never reads as a clean one (D-121)
 secret_under() {
-	local found
+	local found count=0 total
 	find "$1" -type f -print0 > "$work/walk" || return 2
 	while IFS= read -r -d '' found; do
+		count=$((count + 1))
 		found="${found#"$1"/}"
 		if secret_name "$found"; then printf '%s\n' "$found"; return 0; fi
-	done < "$work/walk"
+	done < "$work/walk" || return 2
+	# the listing read again through to its end, every entry ended by its NUL, so a listing that cannot be reopened or
+	# ends in a fragment the loop would drop refuses rather than reads as clean (D-121)
+	total="$(tr -cd '\0' < "$work/walk" | wc -c)" || return 2
+	[ "$count" -eq "$total" ] || return 2
+	[ ! -s "$work/walk" ] || [ "$(tail -c 1 "$work/walk" | od -An -tx1 | tr -d ' \n')" = "00" ] || return 2
 	return 1
 }
 
@@ -157,6 +164,11 @@ fi
 [ -z "$files" ] || [ -z "$at$base" ] || die 2 "--at and --base go with --repo"
 [ -n "$brief" ] || die 2 "--brief is required. See --help."
 ! secret_name "$brief" || die 2 "the brief $brief is named like a secret file, Codex never reads one"
+# and judged again by its real path, every link in its folders resolved, so a linked folder's name never hides a store
+# the brief sits in (D-121)
+brief_real="$(cd "$(dirname -- "$brief")" 2>/dev/null && pwd -P)/$(basename -- "$brief")" \
+	|| die 2 "the folder of the brief $brief could not be resolved"
+! secret_name "$brief_real" || die 2 "the brief $brief is in a store or named like a secret file at its real path"
 case "$kind" in review|plan|decision|rules) ;; *) die 2 "--kind is review, plan, decision or rules" ;; esac
 # the five questions each kind asks (D-056), and what the session declares on top, so every reader gets the same list.
 # A review swaps 3 for 10 on a fix and 6 for 5 on a change to security, and any other kind adds them as extras
@@ -198,7 +210,12 @@ snapshot() {
 if ! cp -P "$brief" "$work/brief.md" 2>/dev/null; then die 2 "the brief $brief is missing or cannot be read"; fi
 [ ! -L "$work/brief.md" ] || die 2 "the brief $brief is a symbolic link, give the file itself"
 [ -s "$work/brief.md" ] || die 2 "the brief $brief is missing or empty"
-! grep -q -E "$token_shapes" "$work/brief.md" || die 2 "the brief $brief holds a token's shape, nothing is sent"
+grep -q -E "$token_shapes" "$work/brief.md"
+case $? in
+	0) die 2 "the brief $brief holds a token's shape, nothing is sent" ;;
+	1) ;;
+	*) die 2 "the brief $brief could not be searched whole for a token's shape, nothing is sent" ;;
+esac
 
 # ---- 2. the folder Codex reads, holding tracked files alone
 base_commit=""
@@ -255,17 +272,22 @@ if [ -n "$repo" ]; then
 	what="$(basename "$top") at commit $commit, \"$subject\""
 	label="$(basename "$top")-${commit:0:7}"
 else
-	files="$(cd "$files" 2>/dev/null && pwd)" || die 2 "--files is not a directory"
+	given="$(cd "$files" 2>/dev/null && pwd)" || die 2 "--files is not a directory"
+	# every check and the copy read the folder's real path, every link in it resolved, so a link that leads to a store
+	# is judged by where it leads and its files are walked where they are (D-121)
+	files="$(cd "$files" 2>/dev/null && pwd -P)" || die 2 "the folder $given could not be resolved"
 	[ ! -e "$files/.git" ] || die 2 "$files is a repo, read it with --repo"
 	# a secret's name refuses the folder before anything is copied, the folder's own name too, so a folder that is a
-	# store, a .ssh handed whole, is never read by what it holds (D-096)
-	! secret_name "$files" || die 2 "$files is named like a secret file or a store, Codex never reads one"
+	# store, a .ssh handed whole, is never read by what it holds (D-096), by the name given and by its real path
+	! secret_name "$given" || die 2 "$given is named like a secret file or a store, Codex never reads one"
+	! secret_name "$files" || die 2 "$given is a store or named like a secret file at its real path, $files"
 	found="$(secret_under "$files")" || [ $? -eq 1 ] || die 2 "$files could not be walked whole, nothing is sent"
 	[ -z "$found" ] || die 2 "$found in $files is named like a secret file, Codex never reads one"
 	# and every check reads the copy, so nothing that lands in the source after them reaches Codex. Each walk fails
 	# closed, so a folder that could not be read whole is never read as one holding nothing (D-121)
 	if ! { mkdir -p "$folder" && cp -R "$files/." "$folder/"; }; then die 2 "the files could not be copied"; fi
-	found="$(find "$folder" -name .git -print -quit)" || die 2 "the copy of $files could not be walked whole"
+	# a .git in any case, since Windows and git on it read .GIT as .git (D-121)
+	found="$(find "$folder" -iname .git -print -quit)" || die 2 "the copy of $files could not be walked whole"
 	[ -z "$found" ] || die 2 "${found#"$folder"/} in $files is a repo inside it, nothing is sent"
 	found="$(find "$folder" -type l -print -quit)" || die 2 "the copy of $files could not be walked whole"
 	[ -z "$found" ] || die 2 "${found#"$folder"/} in $files is a symbolic link, which can lead Codex out of its folder"
@@ -287,21 +309,23 @@ else
 	if [ -s "$work/ignored" ]; then
 		die 2 "$(tr '\0' '\n' < "$work/ignored" | head -1) in $files is a file its ignore rules exclude, nothing is sent"
 	fi
-	what="the files of $(basename "$files"), patches and the facts they rest on"
-	label="files-$(basename "$files")"
+	what="the files of $(basename "$given"), patches and the facts they rest on"
+	label="files-$(basename "$given")"
 fi
-# no git in the folder at all, the owner's two refusals (D-121). Any .git inside it, a folder or a file that points
-# elsewhere, and any repo git finds from it, its own or one above it, so no parent repo can be reached either
-found="$(find "$folder" -name .git -print -quit)" || die 2 "Codex's folder could not be walked whole, nothing is sent"
+# no git in the folder at all, the owner's two refusals (D-121). Any .git inside it, in any case, a folder or a file
+# that points elsewhere, and any repo git finds from it, its own or one above it, so no parent repo can be reached
+found="$(find "$folder" -iname .git -print -quit)" || die 2 "Codex's folder could not be walked whole, nothing is sent"
 [ -z "$found" ] || die 2 "${found#"$folder"/} is a .git in Codex's folder, nothing is sent"
-# git's own words that it found no repo are the one pass, so any other failure, a parent repo git refuses as owned by
-# another among them, refuses rather than passes (D-121)
-if probe="$(LC_ALL=C git -C "$folder" rev-parse --git-dir 2>&1)"; then
-	die 2 "git finds a repo from Codex's folder, its own or one above it, nothing is sent"
-fi
-case "$probe" in
-	*"not a git repository"*) ;;
-	*) die 2 "git could not say whether a repo is found from Codex's folder, $(printf '%s' "$probe" | head -1)" ;;
+# git's own words that it found no repo, whole and at its own status 128, are the one pass, so any other failure, a
+# parent repo git refuses as owned by another among them, refuses rather than passes. Discovery crosses filesystems, so
+# it reads every folder above, and git's words are the same wherever the folder sits (D-121)
+probe="$(LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git -C "$folder" rev-parse --git-dir 2>&1)"
+probe_status=$?
+case "$probe_status" in
+	0) die 2 "git finds a repo from Codex's folder, its own or one above it, nothing is sent" ;;
+	128) [ "$probe" = "fatal: not a git repository (or any of the parent directories): .git" ] \
+		|| die 2 "git could not say whether a repo is found from Codex's folder, $(printf '%s' "$probe" | head -1)" ;;
+	*) die 2 "git could not say whether a repo is found from Codex's folder, exit $probe_status" ;;
 esac
 # in repo mode the folder holds the commit's files alone, every entry that is no folder held to git ls-tree -r of the
 # commit, so a file the export dropped or added, or a link, refuses the run (D-121)
