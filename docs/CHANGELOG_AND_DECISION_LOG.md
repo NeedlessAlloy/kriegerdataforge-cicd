@@ -6647,3 +6647,17 @@ walk fails closed, and only git's own words that it found no repo pass the repo 
 runs from the repo's top level with `--no-replace-objects`. And the change file is written after the compare, as a
 new file. Each is tested, each test failing on the tool before it. The read's two lesser findings, a compare of names
 alone and a snapshot with no modes or link targets, are kept for later. VERSION 0.17.4.
+
+**Amended a third time 2026-12-11.** The read of that change passed its live test a third time and found where its
+promises still gave. Both walks for a `.git` matched the name's case, so a `.GIT`, which Windows and git on it read
+as `.git`, passed. The repo check took git's words anywhere in its output at any status. The secret walk read a
+listing it could not reopen as a clean one, and the brief's search for a token's shape read an error as no match. And
+a folder given with `--files`, or the brief's folder, reached through a link with a plain name was judged by that name
+while its target was copied or read, so a store passed the check of its name. So both walks match `.git` in any case.
+The repo check passes git's exact words at its status 128 alone, with discovery crossing filesystems. The secret walk
+reads its listing again through to its end, and a search that fails refuses. And the folder and the brief's folder
+are judged at their real paths too, the folder walked and copied there. Each is tested, each test that this machine
+can run failing on the tool before it, the two of a link run where a link can be made. Nested bare repos, the ignore
+check's other rule sources, the attribute check's truncation and timing, and the read's named test gaps are kept for
+later. From here the owner's stopping rule holds. One Codex read on this change, and after it only a High finding
+that breaks a promise of D-121 gets a fix. VERSION 0.17.5.
