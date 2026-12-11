@@ -3,8 +3,10 @@ Tests for kdf-ask-codex.sh (D-052), the one way a session asks Codex for a read 
 
 The tool runs as it ships, against a throwaway repo and a stand in for codex that records how it was started, the
 frame it read on stdin and the folder it ran in, and plays a clean answer, a tool outside the shell, a folder it
-changed, a commit, a broken or locked worktree, events that vouch for nothing, no answer or a failure. Stand ins for
-cp, date and node, put first on PATH, play a race, one second and a broken reader. The tests need bash, node and git.
+changed, a file edited, a repo made in it, events that vouch for nothing, no answer or a failure. Codex's folder is
+a plain export with no git in it (D-121), and the stand in records whether git finds any repo from it. Stand ins for
+cp, date, node, git and tar, put first on PATH, play a race, one second, a broken reader and a .git slipped into the
+folder. The tests need bash, node and git.
 GitHub's runners have all three, and a machine without them skips the module. The stand in logs its folder with
 `pwd -W` where Git Bash has it, so a Windows path is checked on Windows and not a `/c/...` path Python cannot find.
 """
@@ -70,11 +72,14 @@ VERIFIED = (
     "--json",
 )
 
-# a stand in for codex, it records how it was started and plays what STUB_MODE says
+# a stand in for codex, it records how it was started, the files it finds, whether git finds any repo from its folder,
+# the live test that no git command works there (D-121), and plays what STUB_MODE says
 STUB = """#!/usr/bin/env bash
 printf 'args=%s\\n' "$*" >> "$STUB_LOG"
 printf 'pwd=%s\\n' "$(pwd -W 2>/dev/null || pwd)" >> "$STUB_LOG"
-printf 'head=%s\\n' "$(git rev-parse HEAD 2>/dev/null)" >> "$STUB_LOG"
+printf 'files=%s\\n' "$(find . -mindepth 1 | LC_ALL=C sort | tr '\\n' ' ')" >> "$STUB_LOG"
+printf 'gitdir=%s\\n' "$(git rev-parse --git-dir 2>/dev/null || echo none)" >> "$STUB_LOG"
+printf 'gitlog=%s\\n' "$(git log -1 --format=%H 2>/dev/null || echo none)" >> "$STUB_LOG"
 printf 'gitenv=%s\\n' "$(env | grep -c '^GIT_')" >> "$STUB_LOG"
 cat > "$STUB_FRAME"
 answer=""
@@ -92,10 +97,8 @@ case "${STUB_MODE:-clean}" in
     turns) usage='"usage":{"input_tokens":100,"cached_input_tokens":150,"output_tokens":10}'
            printf '{"type":"turn.completed",%s}\\n' "$usage" ;;
     dirty) printf 'x\\n' > written.txt ;;
-    commit) git -c user.name=s -c user.email=s@example.com commit -q --allow-empty -m moved ;;
-    nogit) rm -f .git ;;
-    lock) git worktree lock --reason stand-in . ;;
-    lockbroken) git worktree lock --reason stand-in . && rm -f .git ;;
+    edit) printf 'changed\\n' > a.txt ;;
+    gitinit) git init -q . ;;
     silent) answer="" ;;
     fail) echo "boom" >&2; exit 3 ;;
 esac
@@ -275,14 +278,14 @@ def test_a_clean_run_passes_the_verified_flags_and_archives_the_answer(rig: Rig)
     assert "its folder unchanged" in done.stdout and not _left(rig)
 
 
-def test_codex_reads_the_commit_in_a_worktree_of_its_own_that_is_removed_after(rig: Rig) -> None:
-    first = _git(rig.repo, "rev-parse", "HEAD~1")
-    done  = _ask(rig, "--at", "HEAD~1")
+def test_codex_reads_a_plain_export_of_the_commit_with_no_git_that_is_removed_after(rig: Rig) -> None:
+    done = _ask(rig, "--at", "HEAD~1")
     assert done.returncode == 0, done.stderr
-    assert _logged(rig, "head=") == first
+    assert _logged(rig, "files=") == "./a.txt ", "the first commit's tracked files alone, no .git and no b.txt"
+    assert _logged(rig, "gitdir=") == "none" and _logged(rig, "gitlog=") == "none", "no git command works in it"
     ran_in = Path(_logged(rig, "pwd="))
     assert ran_in.name == "folder" and ran_in.parent.parent == rig.tmp, "a native path, so exists() means something"
-    assert not ran_in.exists() and not _left(rig), "the worktree, its registration and the scratch folder are gone"
+    assert not ran_in.exists() and not _left(rig), "the scratch folder is gone and no worktree was ever made"
 
 
 def test_two_runs_in_the_same_second_keep_their_own_answer_frame_and_events(rig: Rig) -> None:
@@ -431,11 +434,13 @@ def test_rules_is_its_own_kind_with_its_own_opening_and_archived_as_rules(rig: R
 
 def test_the_frame_carries_the_question_the_conventions_and_the_settled_decisions(rig: Rig) -> None:
     first = _git(rig.repo, "rev-parse", "HEAD~1")
+    head  = _git(rig.repo, "rev-parse", "HEAD")
     assert _ask(rig, "--base", "HEAD~1").returncode == 0
     frame = rig.frame.read_text(encoding = "utf-8")
     assert "Is there a real problem in b.txt?" in frame and "PowerShell" in frame
     assert "commas and periods" in frame and "Settled line one." in frame
-    assert f"git diff {first}..HEAD" in frame
+    assert "no git command works here" in frame, "Codex is told the folder holds no git"
+    assert f"the file .kdf-ask-codex-change.diff in this folder, git diff {first}..{head}" in frame
     assert _ask(rig, "--no-settled").returncode == 0
     assert "Settled line one." not in rig.frame.read_text(encoding = "utf-8")
     texts = [answer.read_text(encoding = "utf-8") for answer in _answers(rig)]
@@ -448,10 +453,47 @@ def test_a_base_is_read_from_its_merge_base_as_three_dots_would(rig: Rig) -> Non
     orphan = _git(rig.repo, "commit-tree", "-m", "no shared history", f"{first}^{{tree}}")
     assert _ask(rig, "--base", moved).returncode == 0
     frame = rig.frame.read_text(encoding = "utf-8")
-    assert f"git diff {first}..HEAD" in frame and moved not in frame
+    assert f"git diff {first}.." in frame and moved not in frame
     done = _ask(rig, "--base", orphan)
     assert done.returncode == 2 and "share no history" in done.stderr, done.stderr
     assert len(_worktrees(rig)) == 1, "the refusal leaves no worktree"
+
+
+def test_the_change_is_written_into_the_folder_so_codex_needs_no_git_to_read_it(rig: Rig) -> None:
+    """
+    With --base the tool writes the change, git diff from the merge base to the commit, into the folder on the host
+    before Codex starts, the owner's plan of 2026-12-10 (D-121). The stand in finds it and no repo.
+    """
+    assert _ask(rig, "--base", "HEAD~1").returncode == 0, "a base read"
+    assert _logged(rig, "files=") == "./.kdf-ask-codex-change.diff ./a.txt ./b.txt "
+    assert _logged(rig, "gitdir=") == "none", "the change is a file, and git still finds no repo"
+    assert _ask(rig).returncode == 0
+    second_files = rig.log.read_text(encoding = "utf-8").splitlines()[-4]
+    assert second_files.startswith("files=") and ".kdf-ask-codex-change.diff" not in second_files, "no base, no file"
+
+
+def test_the_change_file_holds_the_diff_from_the_base(rig: Rig) -> None:
+    kept   = rig.tmp / "change.txt"
+    copy   = (
+        f'cp "$(pwd)/.kdf-ask-codex-change.diff" "{kept.as_posix()}" 2>/dev/null\n'
+        f'exec "{rig.stub.as_posix()}" "$@"\n'
+    )
+    reader = rig.tmp / "reader"
+    reader.write_text(f"#!/usr/bin/env bash\n{copy}", encoding = "utf-8", newline = "\n")
+    reader.chmod(reader.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    assert _ask(rig, "--base", "HEAD~1", env = {"KDF_CODEX_BIN": reader.as_posix()}).returncode == 0
+    diff = kept.read_text(encoding = "utf-8")
+    assert "+++ b/b.txt" in diff and "+second" in diff, "the change from the base"
+    assert "a.txt" not in diff, "and nothing else"
+
+
+def test_a_commit_that_tracks_the_change_files_name_is_refused(rig: Rig) -> None:
+    (rig.repo / ".kdf-ask-codex-change.diff").write_text("not the change\n", encoding = "utf-8")
+    _git(rig.repo, "add", "-A")
+    _git(rig.repo, "commit", "-q", "-m", "a file of the change's name")
+    done = _ask(rig, "--base", "HEAD~1")
+    assert done.returncode == 2 and "the name the tool writes the change to" in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
 
 
 def test_a_git_variable_cannot_point_the_tool_or_codex_anywhere_else(rig: Rig) -> None:
@@ -462,23 +504,49 @@ def test_a_git_variable_cannot_point_the_tool_or_codex_anywhere_else(rig: Rig) -
     moved = {"GIT_DIR": (other / ".git").as_posix(), "GIT_CONFIG": (other / ".git" / "config").as_posix()}
     done  = _ask(rig, env = moved)
     assert done.returncode == 0, done.stderr
-    assert _logged(rig, "head=") == _git(rig.repo, "rev-parse", "HEAD"), "Codex read the repo it was given"
+    assert _logged(rig, "files=") == "./a.txt ./b.txt ", "Codex read the repo it was given"
+    assert _logged(rig, "gitdir=") == "none", "and neither it nor the other repo can be reached from the folder"
     assert _logged(rig, "gitenv=") == "0", "no GIT_ variable reached Codex"
     assert not _left(rig)
 
 
-def test_the_worktree_is_made_with_no_checkout_so_no_hook_of_the_repo_runs(rig: Rig) -> None:
+def test_no_worktree_is_made_and_no_hook_of_the_repo_runs(rig: Rig) -> None:
+    marker = rig.tmp / "hook-ran"
+    hook   = rig.repo / ".git" / "hooks" / "post-checkout"
+    hook.write_text(f'#!/bin/sh\n: > "{marker.as_posix()}"\n', encoding = "utf-8", newline = "\n")
+    hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     log  = rig.tmp / "git.log"
-    body = f'case " $* " in *" worktree add "*) printf "%s\\n" "$*" >> "{log.as_posix()}" ;; esac\nexec git "$@"\n'
+    body = f'printf "%s\\n" "$*" >> "{log.as_posix()}"\nexec git "$@"\n'
     assert _ask(rig, env = _stand_ins(rig, git = body)).returncode == 0
-    assert "--no-checkout" in log.read_text(encoding = "utf-8").split()
-    assert _logged(rig, "head=") == _git(rig.repo, "rev-parse", "HEAD") and not _left(rig)
+    asked = f" {log.read_text(encoding = 'utf-8')} ".replace("\n", " \n ")
+    assert " worktree " not in asked and " archive " in asked, "the commit is exported, never checked out"
+    assert not marker.exists() and not _left(rig)
 
 
-def test_a_worktree_whose_registration_cannot_be_read_is_still_removed(rig: Rig) -> None:
-    blind = _stand_ins(rig, git = 'case " $* " in *" --absolute-git-dir "*) exit 1 ;; esac\nexec git "$@"\n')
-    done  = _ask(rig, env = blind)
-    assert done.returncode == 2 and "could not be read" in done.stderr, done.stderr
+def test_a_folder_under_a_repo_is_refused_before_codex_starts(rig: Rig) -> None:
+    """
+    The owner's second refusal (D-121). Git finding any repo from the folder, a parent one here since the scratch
+    folder sits inside a repo, refuses the run, so a parent repo cannot be reached either.
+    """
+    parent = rig.tmp / "parent"
+    parent.mkdir()
+    _git(parent, "init", "-q", "-b", "main")
+    done = _ask(rig, env = {"TMPDIR": parent.as_posix()})
+    assert done.returncode == 2 and "git finds a repo from Codex's folder" in done.stderr, done.stderr
+    assert not rig.log.exists() and not list(parent.glob("kdf-ask-codex.*")), "Codex never started, nothing is left"
+
+
+def test_a_git_in_the_folder_is_refused_before_codex_starts(rig: Rig) -> None:
+    """
+    The owner's first refusal (D-121). A .git that reaches the folder however it came, here a tar that slips a pointer
+    file in as it unpacks, refuses the run before Codex starts.
+    """
+    body = (
+        'tar "$@" || exit\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && dir="$2"; shift; done\n'
+        'printf "gitdir: /elsewhere\\n" > "$dir/.git"\n'
+    )
+    done = _ask(rig, env = _stand_ins(rig, tar = body))
+    assert done.returncode == 2 and ".git is a .git in Codex's folder" in done.stderr, done.stderr
     assert not rig.log.exists() and not _left(rig)
 
 
@@ -616,7 +684,7 @@ def test_a_tool_outside_the_shell_is_warned(rig: Rig) -> None:
     assert "**Outside the shell.** mcp_tool_call." in _answers(rig)[0].read_text(encoding = "utf-8")
 
 
-def test_codex_changing_its_folder_fails_the_run_and_the_worktree_still_goes(rig: Rig) -> None:
+def test_codex_changing_its_folder_fails_the_run_and_the_folder_still_goes(rig: Rig) -> None:
     done = _ask(rig, mode = "dirty")
     assert done.returncode == 1 and "changed its folder" in done.stderr and "written.txt" in done.stderr
     assert not _left(rig) and not Path(_logged(rig, "pwd=")).exists()
@@ -624,37 +692,24 @@ def test_codex_changing_its_folder_fails_the_run_and_the_worktree_still_goes(rig
     assert "**Verdict.** failed, Codex changed its folder" in text, "its answer is kept and never passes for a review"
 
 
-def test_a_commit_in_the_folder_fails_the_run_though_git_status_is_clean(rig: Rig) -> None:
-    done = _ask(rig, mode = "commit")
-    assert done.returncode == 1 and "its HEAD moved" in done.stderr, done.stderr
+def test_a_file_edited_in_the_folder_fails_the_run(rig: Rig) -> None:
+    done = _ask(rig, mode = "edit")
+    assert done.returncode == 1 and "differ from the export" in done.stderr and "a.txt" in done.stderr, done.stderr
     assert not _left(rig)
 
 
-def test_a_folder_git_cannot_read_fails_the_run_and_its_registration_still_goes(rig: Rig) -> None:
-    done = _ask(rig, mode = "nogit")
-    assert done.returncode == 1 and "git could not read the folder" in done.stderr, done.stderr
-    assert not _left(rig), "git would not remove the broken worktree, so its registration went by hand"
-
-
-def test_a_locked_worktree_is_still_removed(rig: Rig) -> None:
-    done = _ask(rig, mode = "lock")
-    assert done.returncode == 0, done.stderr
+def test_a_repo_codex_makes_in_its_folder_fails_the_run(rig: Rig) -> None:
+    done = _ask(rig, mode = "gitinit")
+    assert done.returncode == 1 and "differ from the export" in done.stderr and ".git" in done.stderr, done.stderr
     assert not _left(rig)
 
 
-def test_a_locked_and_broken_worktree_is_still_unregistered(rig: Rig) -> None:
-    done = _ask(rig, mode = "lockbroken")
-    assert done.returncode == 1 and "git could not read the folder" in done.stderr, done.stderr
-    assert not _left(rig), "git would not remove it and prune would skip its lock, so its registration went by hand"
-
-
-def test_cleanup_unregisters_its_own_worktree_and_no_other(rig: Rig) -> None:
+def test_a_run_leaves_another_sessions_worktree_as_it_was(rig: Rig) -> None:
     other = rig.tmp / "other"
     _git(rig.repo, "worktree", "add", "-q", "--detach", other.as_posix(), "HEAD")
-    shutil.rmtree(other)
-    assert _ask(rig, mode = "nogit").returncode == 1
+    assert _ask(rig, mode = "dirty").returncode == 1
     registered = [Path(line.split(" ", 1)[1]).name for line in _worktrees(rig)[1:]]
-    assert registered == ["other"], "another session's moved worktree keeps its registration"
+    assert registered == ["other"] and other.exists(), "a run makes no worktree and touches none"
 
 
 def test_codex_failing_fails_the_run_and_keeps_what_it_was_told(rig: Rig) -> None:
@@ -750,14 +805,16 @@ def test_new_input_is_counted_turn_by_turn(rig: Rig) -> None:
 # files mode
 # ======================================================================================================================
 
-def test_files_mode_reads_a_throwaway_repo_of_the_files(rig: Rig) -> None:
+def test_files_mode_reads_a_plain_copy_of_the_files_with_no_git(rig: Rig) -> None:
     bundle = rig.tmp / "bundle"
     (bundle / "patches").mkdir(parents = True)
     (bundle / "patches" / "1-change.patch").write_text("diff --git a/x b/x\n", encoding = "utf-8")
     done = _run(rig, "--files", bundle.as_posix(), "--brief", rig.brief.as_posix())
     assert done.returncode == 0, done.stderr
     ran_in = Path(_logged(rig, "pwd="))
-    assert ran_in != bundle and len(_logged(rig, "head=")) == 40 and not ran_in.exists()
+    assert ran_in != bundle and not ran_in.exists()
+    assert _logged(rig, "files=") == "./patches ./patches/1-change.patch ", "the copy alone, no throwaway repo"
+    assert _logged(rig, "gitdir=") == "none", "no git command works in it"
     assert "the files of bundle" in rig.frame.read_text(encoding = "utf-8")
 
 

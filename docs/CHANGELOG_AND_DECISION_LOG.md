@@ -6581,3 +6581,40 @@ owner's machine, are no longer the way.
 `KDF_OIDC_PENDING_SECRET_PROBE` were deleted by O5's recovery, so no secret is left behind. Numbered D-119 while it
 was built, it became D-120 when `main` gave D-119 to the terraform rotation, and terraform's D-028, merged first,
 names it by its old number. VERSION 0.17.1.
+
+## D-121. Codex reads a plain export with no git in its folder
+
+- **Date.** 2026-12-10
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Tier / scope:** Standard, the owner's plan and two additions of 2026-12-10 ·
+  `tools/claude-code/kdf-ask-codex.sh`, `scripts/tests/test_kdf_ask_codex.py`, `tools/claude-code/README.md` and
+  `AGENTS.md` · no workflow, input, output or secret name changed
+
+**Context.** `kdf-ask-codex.sh` gave Codex a detached worktree of the commit in repo mode, and a throwaway repo of
+the copied files in files mode. A worktree's `.git` is a file that points to the source repo's git data, so review
+reads could follow that pointer to it. The owner stopped every Codex read until this is fixed.
+
+**Decision.**
+
+1. **A plain export.** Repo mode unpacks `git archive` of the commit into a fresh folder in the tool's own scratch
+   folder, the commit's tracked files alone. No worktree is made, nothing is checked out, and no repo hook runs.
+2. **The change as a file.** With `--base`, the tool writes `git diff` from the merge base to the commit into the
+   folder as `.kdf-ask-codex-change.diff`, on the host before Codex starts, and the frame names it, so Codex needs no
+   git to read the change. A commit that tracks a file of that name is refused.
+3. **Files mode a plain copy.** The throwaway repo goes, and the copy is all Codex reads.
+4. **No git in the folder at all.** The tool refuses to start when any `.git` is anywhere in the folder, and when git
+   finds a repo from the folder at all, `git rev-parse --git-dir` run there succeeding, its own or one above it, so a
+   parent repo cannot be reached either. The owner's two refusals, each tested.
+5. **A change seen without git.** The folder's every entry, each file by its sha256, is listed before Codex starts
+   and again after, and any difference fails the run, where `git status` and the worktree's HEAD did.
+
+**Alternatives considered.**
+
+- *Keep the worktree and tell Codex not to run git.* Declined, a prompt cannot hold the boundary, and the tool must
+  hold it itself.
+- *Run each read inside a sandbox whose file access the system limits.* Kept for later, a stronger wall than a folder
+  with no git, and not needed to close this hole.
+
+**Consequences.** No git command works in Codex's folder, and the frame says so. The worktree's cleanup, its
+registration and its locks go with it. The first Codex read after this merges reads this pull request alone, as its
+read by another model family and as a live test that no git command works in the folder. VERSION 0.17.2.
