@@ -573,6 +573,9 @@ def _attributes(rig: Rig, line: str) -> None:
         ("b.txt export-ignore", "b.txt sets export-ignore to set"),
         ("a.txt export-subst", "a.txt sets export-subst to set"),
         ("a.txt filter=lfs", "a.txt sets filter to lfs"),
+        ("a.txt -filter", "a.txt sets filter to unset"),
+        ("a.txt filter=unset", "a.txt sets filter to unset"),
+        ("a.txt filter=unspecified", "a.txt sets filter to unspecified"),
     ],
 )
 def test_a_commit_whose_attributes_git_archive_acts_on_is_refused(rig: Rig, line: str, said: str) -> None:
@@ -620,6 +623,61 @@ def test_a_folder_whose_files_differ_from_the_commits_is_refused(rig: Rig, step:
     body = ('tar "$@" || exit\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && dir="$2"; shift; done\n' f"{step}\n")
     done = _ask(rig, env = _stand_ins(rig, tar = body))
     assert done.returncode == 2 and "differ from those of HEAD" in done.stderr and named in done.stderr, done.stderr
+    assert not rig.log.exists() and not _left(rig)
+
+
+def test_the_change_is_written_after_the_compare_so_an_export_cannot_hold_its_name(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-10 (D-121). The change file is written after the folder is held to the commit, as a
+    new file, so a file of its name the export left is refused, never written over and passed.
+    """
+    body = (
+        'tar "$@" || exit\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && dir="$2"; shift; done\n'
+        'printf "x\\n" > "$dir/.kdf-ask-codex-change.diff"\n'
+    )
+    done = _ask(rig, "--base", "HEAD~1", env = _stand_ins(rig, tar = body))
+    assert done.returncode == 2 and "differ from those of HEAD" in done.stderr, done.stderr
+    assert ".kdf-ask-codex-change.diff" in done.stderr and not rig.log.exists() and not _left(rig)
+
+
+def test_a_subfolder_given_as_the_repo_still_exports_the_whole_commit(rig: Rig) -> None:
+    (rig.repo / "sub").mkdir()
+    (rig.repo / "sub" / "c.txt").write_text("third\n", encoding = "utf-8")
+    _git(rig.repo, "add", "-A")
+    _git(rig.repo, "commit", "-q", "-m", "a subfolder")
+    done = _run(rig, "--repo", (rig.repo / "sub").as_posix(), "--brief", rig.brief.as_posix())
+    assert done.returncode == 0, done.stderr
+    files = _logged(rig, "files=")
+    assert files == "./a.txt ./b.txt ./sub ./sub/c.txt ", "the commit's whole tree, never the subfolder alone"
+
+
+def test_a_replace_ref_never_changes_the_tree_exported(rig: Rig) -> None:
+    first = _git(rig.repo, "rev-parse", "HEAD~1")
+    _git(rig.repo, "replace", "HEAD", first)
+    done = _ask(rig)
+    assert done.returncode == 0, done.stderr
+    assert _logged(rig, "files=") == "./a.txt ./b.txt ", "the commit's own tree, the replacement's ignored"
+
+
+def test_a_folder_git_cannot_answer_for_is_refused(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-10 (D-121). Only git's own words that it found no repo pass, so another failure, a
+    parent repo git refuses as owned by another here, refuses the run.
+    """
+    body = (
+        'case " $* " in *" rev-parse --git-dir "*)\n'
+        "  echo \"fatal: detected dubious ownership in repository at '/elsewhere'\" >&2; exit 128 ;;\nesac\n"
+        'exec git "$@"\n'
+    )
+    done = _ask(rig, env = _stand_ins(rig, git = body))
+    assert done.returncode == 2 and "git could not say whether a repo is found" in done.stderr, done.stderr
+    assert "dubious ownership" in done.stderr and not rig.log.exists() and not _left(rig)
+
+
+def test_a_walk_of_codexs_folder_that_fails_is_refused(rig: Rig) -> None:
+    body = 'case " $* " in *" -name .git "*) exit 1 ;; esac\nexec find "$@"\n'
+    done = _ask(rig, env = _stand_ins(rig, find = body))
+    assert done.returncode == 2 and "could not be walked whole" in done.stderr, done.stderr
     assert not rig.log.exists() and not _left(rig)
 
 
@@ -889,6 +947,56 @@ def test_files_mode_reads_a_plain_copy_of_the_files_with_no_git(rig: Rig) -> Non
     assert _logged(rig, "files=") == "./patches ./patches/1-change.patch ", "the copy alone, no throwaway repo"
     assert _logged(rig, "gitdir=") == "none", "no git command works in it"
     assert "the files of bundle" in rig.frame.read_text(encoding = "utf-8")
+
+
+def _bundle(rig: Rig, ignore: str) -> Path:
+    """
+    A folder of files for files mode, a patch and a private note, with the one .gitignore line given.
+    """
+    bundle = rig.tmp / "bundle"
+    (bundle / "patches").mkdir(parents = True)
+    (bundle / "patches" / "1-change.patch").write_text("diff --git a/x b/x\n", encoding = "utf-8")
+    (bundle / "private-notes.txt").write_text("not for the review\n", encoding = "utf-8")
+    (bundle / ".gitignore").write_text(f"{ignore}\n", encoding = "utf-8")
+    return bundle
+
+
+def test_files_mode_refuses_a_file_its_own_ignore_rules_exclude(rig: Rig) -> None:
+    """
+    The owner's word of 2026-12-10 (D-121), the refusal the throwaway repo's git status held before. The rules are read
+    from a repo of the tool's own in its scratch folder, never in Codex's folder.
+    """
+    done = _run(rig, "--files", _bundle(rig, "private-notes.txt").as_posix(), "--brief", rig.brief.as_posix())
+    assert done.returncode == 2 and "private-notes.txt in" in done.stderr, done.stderr
+    assert "its ignore rules exclude" in done.stderr and not rig.log.exists() and not _left(rig)
+
+
+def test_files_mode_reads_a_bundle_whose_ignore_rules_exclude_nothing_in_it(rig: Rig) -> None:
+    done = _run(rig, "--files", _bundle(rig, "*.log").as_posix(), "--brief", rig.brief.as_posix())
+    assert done.returncode == 0, done.stderr
+    files = _logged(rig, "files=")
+    assert files == "./.gitignore ./patches ./patches/1-change.patch ./private-notes.txt ", files
+    assert _logged(rig, "gitdir=") == "none", "the ignore rules' repo is gone before Codex starts"
+
+
+@pytest.mark.parametrize(
+    ("program", "body"),
+    [
+        ("find", 'case " $* " in *" -print0 "*) exit 1 ;; esac\nexec find "$@"\n'),
+        ("find", 'case " $* " in *" -name .git "*) exit 1 ;; esac\nexec find "$@"\n'),
+        ("grep", 'case " $* " in *" -r "*) exit 2 ;; esac\nexec grep "$@"\n'),
+    ],
+)
+def test_a_walk_of_the_files_that_fails_is_refused(rig: Rig, program: str, body: str) -> None:
+    """
+    The owner's word of 2026-12-10 (D-121). The walk for a secret's name, the walk for a .git and the search for a
+    token's shape each fail closed, so a folder that could not be read whole is never read as holding nothing.
+    """
+    bundle = _bundle(rig, "*.log")
+    stand  = _stand_ins(rig, **{program: body})
+    done   = _run(rig, "--files", bundle.as_posix(), "--brief", rig.brief.as_posix(), env = stand)
+    assert done.returncode == 2 and ("walked whole" in done.stderr or "searched whole" in done.stderr), done.stderr
+    assert not rig.log.exists() and not _left(rig)
 
 
 @pytest.mark.parametrize("name, text, says", [

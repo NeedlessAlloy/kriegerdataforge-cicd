@@ -6634,3 +6634,16 @@ exported. And after the export it holds the folder's every entry that is no fold
 commit, with the change file, and refuses on any difference. Each is tested with a commit that uses it.
 `tools/claude-code/`'s `README.md` is brought to the plain export, which its section on this tool still described as a
 worktree. The retried first read covers this change and the one above together. VERSION 0.17.3.
+
+**Amended again 2026-12-10.** That retried read, of both changes, passed its live test, every git command in the
+folder refused with "not a git repository", and found what the two left open. Files mode had lost a refusal D-052
+gave both modes, of a file git ignores, since it went with the throwaway repo. The walks for a `.git`, a link, a
+secret's name and a token's shape passed when they could not read the folder, and the repo check passed on any error.
+A filter driver named `unset` or `unspecified` passed as that state. A subfolder given as `--repo` exported the
+subfolder alone, and a replace ref could change the tree read. So files mode refuses a file the folder's own ignore
+rules exclude, read by git from a repo of the tool's own in its scratch folder and never in Codex's folder. Every
+walk fails closed, and only git's own words that it found no repo pass the repo check. The attribute check reads
+`check-attr --all`, which lists only what is set, so `filter` refuses at any value. Every git call for the commit
+runs from the repo's top level with `--no-replace-objects`. And the change file is written after the compare, as a
+new file. Each is tested, each test failing on the tool before it. The read's two lesser findings, a compare of names
+alone and a snapshot with no modes or link targets, are kept for later. VERSION 0.17.4.

@@ -441,27 +441,35 @@ Codex's folder is plain files with no git in it (D-121), a fresh folder in the t
 removed when the run ends, failed or not. A worktree's `.git` is a file that points to the source repo's git data, so
 a review read could follow it there, and Codex's read only sandbox limits what it writes and not what it reads. So
 the tool refuses to start when any `.git` is in the folder, and when git finds a repo from the folder at all,
-`git rev-parse --git-dir` run there succeeding, its own or one above it.
+`git rev-parse --git-dir` run there succeeding, its own or one above it. Only git's own words that it found no repo
+pass, so any other failure of that check, a parent repo git refuses as owned by another among them, refuses the run,
+and every walk of the folder, for a `.git`, a link, a secret's name or a token's shape, refuses when it cannot read
+the folder whole.
 
 In repo mode Codex reads a plain export of the commit, `HEAD` when `--at` is not given, `git archive` of the commit
 unpacked into the folder. It holds the commit's tracked files alone, so a secret file git ignores is never in it, no
-worktree is made, nothing is checked out and no repo hook runs. A commit that tracks a symbolic link is refused, since
+worktree is made, nothing is checked out and no repo hook runs. Every git call for the commit runs from the repo's
+top level with `--no-replace-objects`, so a subfolder given as `--repo` never narrows what is exported and a local
+replace ref never changes the tree read. A commit that tracks a symbolic link is refused, since
 a link can lead out of the folder, and none of the ecosystem's repos tracked one on 2026-10-05. `--base` names the
 branch or commit a change is measured from, and the tool writes the change, `git diff` from their merge base to the
 commit, what `git diff <base>...HEAD` shows, into the folder as `.kdf-ask-codex-change.diff` before Codex starts, so a
 `main` that moved on is not read as part of it and Codex needs no git to read it. A commit that tracks a file of that
 name is refused. `git archive` honours the commit's attributes, its own `.gitattributes` and the repo's
-`info/attributes`, so the tool refuses a commit where `git check-attr --source` reports `export-ignore`,
-`export-subst` or `filter` set on any file, which would drop a file quietly, write commit details into one, or run a
-filter's program on the export. After the export, the folder's every entry that is no folder is held to
-`git ls-tree -r` of the commit, with the change file, and any difference refuses the run.
+`info/attributes`, so the tool refuses a commit where `git check-attr --source --all` lists `export-ignore` or
+`export-subst` set, or `filter` at any value, on any file, which would drop a file quietly, write commit details into
+one, or run a filter's program on the export. After the export, the folder's every entry that is no folder is held to
+`git ls-tree -r` of the commit, and any difference refuses the run. The change is written only then, as a new file,
+so no file of its name that the export left is written over.
 
 Files mode copies a folder into Codex's folder and checks the copy, so nothing that lands in the source after the
 checks reaches Codex. It refuses a folder that is a repo or holds one, a symbolic link, a file named like a secret
 file in any case (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfvars`, `*.tfstate*`, an ssh key,
 `.git-credentials`, `.netrc`, `_netrc` and anything under `keys/` or a credential store's folder, the guard's list,
-D-096) and a file holding a token's shape. A secret's name refuses the folder before anything is copied, the folder's
-own name included, so a secret file already there is never copied. The brief's name is judged
+D-096), a file holding a token's shape, and a file the folder's own ignore rules exclude, which git reads from a repo
+of the tool's own in its scratch folder, beside Codex's folder and never in it, removed before Codex starts. A
+secret's name refuses the folder before anything is copied, the folder's own name included, so a secret file already
+there is never copied. The brief's name is judged
 from the path given, before the file is read, and then the brief is read once, into a copy that is held to the same
 checks and to no link, and the frame is built from that copy, so a brief changed after its check never reaches
 Codex. Either way every `GIT_` variable is dropped first, `GIT_DIR` and `GIT_CONFIG` among them, so none points the

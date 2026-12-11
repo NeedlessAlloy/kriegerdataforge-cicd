@@ -16,23 +16,26 @@
 # Codex's folder is plain files with no git in it (D-121). Codex's read only sandbox limits what it writes and not
 # what it reads, so a folder with a .git, or under a repo, would let a git command there read the repo's whole history
 # outside the folder. The folder is a fresh one in the tool's own scratch folder, and the tool refuses to start when
-# any .git is in it or when git finds a repo from it at all, its own or one above it.
+# any .git is in it or when git finds a repo from it at all, its own or one above it. Only git's own words that it
+# found no repo pass, and every walk of the folder refuses when it cannot read the folder whole.
 #
 # Repo mode reads <commit> of <root>, HEAD when --at is not given, as a plain export, git archive of the commit unpacked
 # into the folder, so the folder holds the commit's tracked files alone, a secret file that git ignores never among
-# them, and no repo hook runs. A commit that tracks a symbolic link is refused, since a link can lead out of the
-# folder. --base names the branch or commit a change is measured from, and the tool writes the change, git diff from
-# their merge base to the commit, what git diff <base>...HEAD shows, into the folder as .kdf-ask-codex-change.diff
-# before Codex starts, so a main that moved on is not read as part of it and Codex needs no git to read it. A commit
-# that tracks a file of that name is refused, and so is one where git check-attr reports export-ignore, export-subst
-# or filter set on any file, each of which git archive would act on. The folder's entries are then held to git
-# ls-tree -r of the commit, with the change file, and any difference refuses the run. Files mode copies a folder of
-# files, patches from several repos for one, into the folder, and checks the copy. It refuses a folder that is a repo
-# or holds one, a symbolic link, a file named like a secret file in any case (.env*, *.pem, *.key, *.p12, *.pfx,
+# them, and no repo hook runs. Every git call for the commit runs from the repo's top level with --no-replace-objects.
+# A commit that tracks a symbolic link is refused, since a link can lead out of the folder. --base names the branch or
+# commit a change is measured from, and the tool writes the change, git diff from their merge base to the commit,
+# what git diff <base>...HEAD shows, into the folder as .kdf-ask-codex-change.diff before Codex starts, so a main that
+# moved on is not read as part of it and Codex needs no git to read it. A commit that tracks a file of that name is
+# refused, and so is one where git check-attr --all lists export-ignore or export-subst set, or filter at any value, on
+# any file, each of which git archive would act on. The folder's entries are then held to git ls-tree -r of the
+# commit, any difference refusing the run, and the change is written after, as a new file. Files mode copies a folder
+# of files, patches from several repos for one, into the folder, and checks the copy. It refuses a folder that is a
+# repo or holds one, a symbolic link, a file named like a secret file in any case (.env*, *.pem, *.key, *.p12, *.pfx,
 # *.tfvars, *.tfstate*, an ssh key, .git-credentials, .netrc, anything under keys/), a name judged before anything is
-# copied, and a file that holds a token's shape. The brief's name is judged before it is read, and then it is read
-# once, into a copy, which is held to the same checks and framed. Every GIT_ variable is dropped first, so none points
-# the tool or Codex elsewhere.
+# copied, a file that holds a token's shape, and a file the folder's own ignore rules exclude, read by git from a repo
+# in the scratch folder that is removed before Codex starts. The brief's name is judged before it is read, and then it
+# is read once, into a copy, which is held to the same checks and framed. Every GIT_ variable is dropped first, so
+# none points the tool or Codex elsewhere.
 #
 # The brief holds the session's question alone, and the tool sets it in the standard frame. Read only, files in this
 # folder alone, PowerShell for commands since Git Bash cannot start in Codex's sandbox, the ecosystem's writing
@@ -105,13 +108,15 @@ secret_name() {
 	done
 	return 1
 }
-# the first file under a folder named like a secret file, as its path below that folder
+# the first file under a folder named like a secret file, as its path below that folder, 0 when one is found, 1 when
+# none is, and 2 when the folder could not be walked whole, so a walk that failed never reads as a clean one (D-121)
 secret_under() {
 	local found
+	find "$1" -type f -print0 > "$work/walk" || return 2
 	while IFS= read -r -d '' found; do
 		found="${found#"$1"/}"
 		if secret_name "$found"; then printf '%s\n' "$found"; return 0; fi
-	done < <(find "$1" -type f -print0)
+	done < "$work/walk"
 	return 1
 }
 
@@ -179,6 +184,9 @@ folder="$work/folder"
 # to remove
 cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
+# git for the repo mode's commit, always from the repo's top level, so a subfolder given as --repo never narrows what is
+# listed or exported, and with replace objects off, so a local replace ref never changes the tree read (D-121)
+rgit() { git --no-replace-objects -C "$top" "$@"; }
 # the folder's every entry, a file by its sha256 and path, anything else by its type and path, sorted, so a change
 # Codex makes is seen without git
 snapshot() {
@@ -197,52 +205,53 @@ base_commit=""
 if [ -n "$repo" ]; then
 	repo="$(cd "$repo" 2>/dev/null && pwd)" || die 2 "--repo is not a directory"
 	top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || die 2 "$repo is not a git repository"
-	commit="$(git -C "$repo" rev-parse -q --verify "${at:-HEAD}^{commit}")" || die 2 "$repo has no commit ${at:-HEAD}"
+	commit="$(rgit rev-parse -q --verify "${at:-HEAD}^{commit}")" || die 2 "$repo has no commit ${at:-HEAD}"
 	if [ -n "$base" ]; then
-		base_commit="$(git -C "$repo" rev-parse -q --verify "$base^{commit}")" || die 2 "$repo has no commit $base"
+		base_commit="$(rgit rev-parse -q --verify "$base^{commit}")" || die 2 "$repo has no commit $base"
 		# measured from the merge base, as git diff <base>...HEAD is, so a main that moved on is not read as the change
-		base_commit="$(git -C "$repo" merge-base "$base_commit" "$commit")" \
+		base_commit="$(rgit merge-base "$base_commit" "$commit")" \
 			|| die 2 "$base and ${at:-HEAD} share no history"
 	fi
-	# read whole, so no early exit upstream turns a pipeline's status into a pass
-	link="$(git -C "$repo" ls-tree -r "$commit" \
-		| awk -F '\t' 'index($1, "120000 ") == 1 && !found { print $2; found = 1 }')"
+	# the commit's whole tree, read once, which the link check, the attribute check and the compare after the export
+	# all read, so none of them reads a narrower or another tree (D-121)
+	rgit ls-tree -r -z "$commit" > "$work/tree" || die 2 "the files of ${at:-HEAD} could not be listed"
+	while IFS= read -r -d '' entry; do printf '%s\0' "${entry#*$'\t'}"; done < "$work/tree" > "$work/tracked" \
+		|| die 2 "the files of ${at:-HEAD} could not be read"
+	link=""
+	while IFS= read -r -d '' entry; do
+		case "${entry%%$'\t'*}" in "120000 "*) link="${entry#*$'\t'}"; break ;; esac
+	done < "$work/tree"
 	[ -z "$link" ] || die 2 "${at:-HEAD} tracks $link, a symbolic link, which can lead Codex out of its folder"
 	# git archive honours the commit's attributes, its own .gitattributes and the repo's info/attributes among them, so
 	# a file marked export-ignore would leave the folder quietly, one marked export-subst would get commit details such
 	# as an author's email written into it, and one that names a filter would run that filter's program, git-lfs's
-	# smudge among them, on the export. A commit that sets any of the three on any file is refused (D-121)
-	git -C "$repo" ls-tree -r -z --name-only "$commit" > "$work/tracked" \
-		|| die 2 "the files of ${at:-HEAD} could not be listed"
-	git -C "$repo" check-attr --source="$commit" -z --stdin export-ignore export-subst filter \
-		< "$work/tracked" > "$work/attributes" || die 2 "the attributes of ${at:-HEAD} could not be read"
-	read_attrs=0 marked=""
+	# smudge among them, on the export. A commit that sets any of the three on any file is refused (D-121). check-attr
+	# --all lists only what is set, so a filter refuses at any value, unset among them, and a driver named unset or
+	# unspecified cannot pass as that state, since its name is printed as those states are
+	rgit check-attr --source="$commit" -z --stdin --all < "$work/tracked" > "$work/attributes" \
+		|| die 2 "the attributes of ${at:-HEAD} could not be read"
+	marked=""
 	while IFS= read -r -d '' path && IFS= read -r -d '' name && IFS= read -r -d '' value; do
-		read_attrs=$((read_attrs + 1))
-		case "$value" in
-			unspecified | unset) ;;
-			*) [ -n "$marked" ] || marked="$path sets $name to $value" ;;
+		case "$name:$value" in
+			filter:* | export-ignore:* | export-subst:*)
+				[ "$name:$value" = "export-ignore:unset" ] || [ "$name:$value" = "export-subst:unset" ] \
+					|| [ -n "$marked" ] || marked="$path sets $name to $value" ;;
 		esac
 	done < "$work/attributes"
-	# every file answered for each of the three, so output git did not give as asked refuses rather than passes
-	[ "$read_attrs" -eq $(( $(tr -cd '\0' < "$work/tracked" | wc -c) * 3 )) ] \
+	# whole records of a path, a name and a value, so output git did not give as asked refuses rather than passes
+	[ $(( $(tr -cd '\0' < "$work/attributes" | wc -c) % 3 )) -eq 0 ] \
 		|| die 2 "the attributes of ${at:-HEAD} could not be read whole"
 	[ -z "$marked" ] || die 2 "in ${at:-HEAD}, $marked, which git archive would act on, nothing is sent"
 	# a plain export of the commit, its tracked files alone and no .git, so no git command in the folder reaches the
 	# repo, and no checkout, so none of the repo's hooks runs (D-121)
 	change=".kdf-ask-codex-change.diff"
-	if [ -n "$base_commit" ] && git -C "$repo" cat-file -e "$commit:$change" 2>/dev/null; then
+	if [ -n "$base_commit" ] && rgit cat-file -e "$commit:$change" 2>/dev/null; then
 		die 2 "${at:-HEAD} tracks $change, the name the tool writes the change to"
 	fi
 	mkdir "$folder" || die 2 "the folder could not be made"
-	git -C "$repo" archive --format=tar "$commit" | tar -x -C "$folder" -f - \
+	rgit archive --format=tar "$commit" | tar -x -C "$folder" -f - \
 		|| die 2 "the commit could not be exported into the folder"
-	# the change, written on the host from the repo's own history, so Codex reads it with no git
-	if [ -n "$base_commit" ]; then
-		git -C "$repo" diff --no-ext-diff --no-textconv --no-color "$base_commit" "$commit" > "$folder/$change" \
-			|| die 2 "the change could not be written into the folder"
-	fi
-	subject="$(git -C "$repo" log -1 --format=%s "$commit" | cut -c1-90)"
+	subject="$(rgit log -1 --format=%s "$commit" | cut -c1-90)"
 	what="$(basename "$top") at commit $commit, \"$subject\""
 	label="$(basename "$top")-${commit:0:7}"
 else
@@ -251,35 +260,55 @@ else
 	# a secret's name refuses the folder before anything is copied, the folder's own name too, so a folder that is a
 	# store, a .ssh handed whole, is never read by what it holds (D-096)
 	! secret_name "$files" || die 2 "$files is named like a secret file or a store, Codex never reads one"
-	found="$(secret_under "$files")"
+	found="$(secret_under "$files")" || [ $? -eq 1 ] || die 2 "$files could not be walked whole, nothing is sent"
 	[ -z "$found" ] || die 2 "$found in $files is named like a secret file, Codex never reads one"
-	# and every check reads the copy, so nothing that lands in the source after them reaches Codex
+	# and every check reads the copy, so nothing that lands in the source after them reaches Codex. Each walk fails
+	# closed, so a folder that could not be read whole is never read as one holding nothing (D-121)
 	if ! { mkdir -p "$folder" && cp -R "$files/." "$folder/"; }; then die 2 "the files could not be copied"; fi
-	found="$(find "$folder" -name .git -print -quit)"
+	found="$(find "$folder" -name .git -print -quit)" || die 2 "the copy of $files could not be walked whole"
 	[ -z "$found" ] || die 2 "${found#"$folder"/} in $files is a repo inside it, nothing is sent"
-	found="$(find "$folder" -type l -print -quit)"
+	found="$(find "$folder" -type l -print -quit)" || die 2 "the copy of $files could not be walked whole"
 	[ -z "$found" ] || die 2 "${found#"$folder"/} in $files is a symbolic link, which can lead Codex out of its folder"
-	found="$(secret_under "$folder")"
+	found="$(secret_under "$folder")" || [ $? -eq 1 ] || die 2 "the copy of $files could not be walked whole"
 	[ -z "$found" ] || die 2 "$found in $files is named like a secret file, Codex never reads one"
-	! grep -r -q -E "$token_shapes" "$folder" || die 2 "a file in $files holds a token's shape, nothing is sent"
+	grep -r -q -E "$token_shapes" "$folder"
+	case $? in
+		0) die 2 "a file in $files holds a token's shape, nothing is sent" ;;
+		1) ;;
+		*) die 2 "the copy of $files could not be searched whole for a token's shape" ;;
+	esac
+	# a file the bundle's own ignore rules exclude is refused, as the throwaway repo's git status did before D-121.
+	# git reads the rules from a repo of its own in the scratch folder, beside Codex's folder and never in it, which is
+	# removed before Codex starts
+	git init -q "$work/ignore-check" || die 2 "the ignore rules of $files could not be read"
+	git --git-dir="$work/ignore-check/.git" --work-tree="$folder" ls-files -z --others --ignored --exclude-standard \
+		> "$work/ignored" || die 2 "the ignore rules of $files could not be read"
+	rm -rf "$work/ignore-check" || die 2 "the ignore rules' scratch repo could not be removed"
+	if [ -s "$work/ignored" ]; then
+		die 2 "$(tr '\0' '\n' < "$work/ignored" | head -1) in $files is a file its ignore rules exclude, nothing is sent"
+	fi
 	what="the files of $(basename "$files"), patches and the facts they rest on"
 	label="files-$(basename "$files")"
 fi
 # no git in the folder at all, the owner's two refusals (D-121). Any .git inside it, a folder or a file that points
 # elsewhere, and any repo git finds from it, its own or one above it, so no parent repo can be reached either
-found="$(find "$folder" -name .git -print -quit)"
+found="$(find "$folder" -name .git -print -quit)" || die 2 "Codex's folder could not be walked whole, nothing is sent"
 [ -z "$found" ] || die 2 "${found#"$folder"/} is a .git in Codex's folder, nothing is sent"
-if git -C "$folder" rev-parse --git-dir >/dev/null 2>&1; then
+# git's own words that it found no repo are the one pass, so any other failure, a parent repo git refuses as owned by
+# another among them, refuses rather than passes (D-121)
+if probe="$(LC_ALL=C git -C "$folder" rev-parse --git-dir 2>&1)"; then
 	die 2 "git finds a repo from Codex's folder, its own or one above it, nothing is sent"
 fi
-# in repo mode the folder holds the commit's files and the change alone, every entry that is no folder held to git
-# ls-tree -r of the commit, so a file the export dropped or added, or a link, refuses the run (D-121)
+case "$probe" in
+	*"not a git repository"*) ;;
+	*) die 2 "git could not say whether a repo is found from Codex's folder, $(printf '%s' "$probe" | head -1)" ;;
+esac
+# in repo mode the folder holds the commit's files alone, every entry that is no folder held to git ls-tree -r of the
+# commit, so a file the export dropped or added, or a link, refuses the run (D-121)
 if [ -n "$repo" ]; then
-	git -C "$repo" ls-tree -r -z "$commit" > "$work/tree" || die 2 "the files of ${at:-HEAD} could not be listed"
 	while IFS= read -r -d '' entry; do
 		case "${entry%%$'\t'*}" in *" blob "*) printf '%s\0' "${entry#*$'\t'}" ;; esac
-	done < "$work/tree" > "$work/expected"
-	[ -z "$base_commit" ] || printf '%s\0' "$change" >> "$work/expected"
+	done < "$work/tree" > "$work/expected" || die 2 "the commit's files could not be read"
 	LC_ALL=C sort -z -o "$work/expected" "$work/expected" || die 2 "the commit's files could not be sorted"
 	(cd "$folder" && find . -mindepth 1 ! -type d -printf '%P\0') > "$work/exported" \
 		|| die 2 "the folder could not be listed"
@@ -287,6 +316,14 @@ if [ -n "$repo" ]; then
 	if ! cmp -s "$work/expected" "$work/exported"; then
 		differ="$(LC_ALL=C comm -3 -z "$work/expected" "$work/exported" | tr '\0\t' '  ' | cut -c1-200)"
 		die 2 "the folder's files differ from those of ${at:-HEAD}, ${differ:-its listing}, nothing is sent"
+	fi
+	# the change, written on the host from the repo's own history after the compare, as a new file that no name the
+	# export left can stand in for, so Codex reads it with no git
+	if [ -n "$base_commit" ]; then
+		(
+			set -o noclobber
+			rgit diff --no-ext-diff --no-textconv --no-color "$base_commit" "$commit" > "$folder/$change"
+		) || die 2 "the change could not be written into the folder"
 	fi
 fi
 snapshot > "$work/before" || die 2 "the folder could not be listed"
