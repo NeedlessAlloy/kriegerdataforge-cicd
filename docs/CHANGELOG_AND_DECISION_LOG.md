@@ -6618,3 +6618,19 @@ reads could follow that pointer to it. The owner stopped every Codex read until 
 **Consequences.** No git command works in Codex's folder, and the frame says so. The worktree's cleanup, its
 registration and its locks go with it. The first Codex read after this merges reads this pull request alone, as its
 read by another model family and as a live test that no git command works in the folder. VERSION 0.17.2.
+
+**Amended 2026-12-10.** That first read never started. Codex's `exec` quits in a folder that is in no git repo unless
+it is given `--skip-git-repo-check`, "Not inside a trusted directory and --skip-git-repo-check was not specified.",
+and the tests' stand in for Codex made no such check, so the suite passed. Read at Codex's source for the installed
+`codex-cli 0.170.0`, tag `rust-v0.170.0` of `openai/codex`, the flag is "Allow running Codex outside a Git
+repository." in `codex-rs/exec/src/cli.rs` and gates that one exit alone in `codex-rs/exec/src/lib.rs`, so it changes
+no sandbox, approval or trust setting. The tool now passes it beside the flags verified on 2026-10-05, and the stand
+in quits as Codex does without it, so a tool that drops the flag fails every run of the suite. `git archive` also
+honours the commit's attributes, from its own `.gitattributes` and the repo's `info/attributes`. A file marked
+`export-ignore` would leave the folder quietly, one marked `export-subst` would get commit details such as an
+author's email written into it, and one that names a `filter` would run that filter's program on the export. So the
+tool refuses a commit where `git check-attr --source` reports any of the three set on any file, before anything is
+exported. And after the export it holds the folder's every entry that is no folder to `git ls-tree -r` of the
+commit, with the change file, and refuses on any difference. Each is tested with a commit that uses it.
+`tools/claude-code/`'s `README.md` is brought to the plain export, which its section on this tool still described as a
+worktree. The retried first read covers this change and the one above together. VERSION 0.17.3.

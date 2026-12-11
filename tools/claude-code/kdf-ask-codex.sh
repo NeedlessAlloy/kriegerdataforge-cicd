@@ -24,19 +24,23 @@
 # folder. --base names the branch or commit a change is measured from, and the tool writes the change, git diff from
 # their merge base to the commit, what git diff <base>...HEAD shows, into the folder as .kdf-ask-codex-change.diff
 # before Codex starts, so a main that moved on is not read as part of it and Codex needs no git to read it. A commit
-# that tracks a file of that name is refused. Files mode copies a folder of files, patches from several repos for one,
-# into the folder, and checks the copy. It refuses a folder that is a repo or holds one, a symbolic link, a file named
-# like a secret file in any case (.env*, *.pem, *.key, *.p12, *.pfx, *.tfvars, *.tfstate*, an ssh key,
-# .git-credentials, .netrc, anything under keys/), a name judged before anything is copied, and a file that holds a
-# token's shape. The brief's name is judged before it is read, and then it is read once, into a copy, which is held to
-# the same checks and framed. Every GIT_ variable is dropped first, so none points the tool or Codex elsewhere.
+# that tracks a file of that name is refused, and so is one where git check-attr reports export-ignore, export-subst
+# or filter set on any file, each of which git archive would act on. The folder's entries are then held to git
+# ls-tree -r of the commit, with the change file, and any difference refuses the run. Files mode copies a folder of
+# files, patches from several repos for one, into the folder, and checks the copy. It refuses a folder that is a repo
+# or holds one, a symbolic link, a file named like a secret file in any case (.env*, *.pem, *.key, *.p12, *.pfx,
+# *.tfvars, *.tfstate*, an ssh key, .git-credentials, .netrc, anything under keys/), a name judged before anything is
+# copied, and a file that holds a token's shape. The brief's name is judged before it is read, and then it is read
+# once, into a copy, which is held to the same checks and framed. Every GIT_ variable is dropped first, so none points
+# the tool or Codex elsewhere.
 #
 # The brief holds the session's question alone, and the tool sets it in the standard frame. Read only, files in this
 # folder alone, PowerShell for commands since Git Bash cannot start in Codex's sandbox, the ecosystem's writing
 # conventions, the owner's settled decisions from the context repo's context/SETTLED.md when that clone sits in the
 # workspace (--no-settled leaves them out), and real problems only. The frame reaches Codex on stdin. Codex runs with
 # the flags verified on 2026-10-05, the user's config, MCP servers, plugins, apps, web search, memories and other
-# agents off, a read only sandbox, and nothing kept after the run.
+# agents off, a read only sandbox, and nothing kept after the run, and with --skip-git-repo-check, since its folder is
+# in no git repo and Codex's exec quits in such a folder without it, a flag that gates that one exit alone (D-121).
 #
 # Before it runs it refuses a session in the reviewer role (KDF_ROLE=reviewer), a missing or empty brief, a commit the
 # repo does not have, and a folder with a .git in it or that git finds a repo from. After it runs it fails when the
@@ -204,6 +208,26 @@ if [ -n "$repo" ]; then
 	link="$(git -C "$repo" ls-tree -r "$commit" \
 		| awk -F '\t' 'index($1, "120000 ") == 1 && !found { print $2; found = 1 }')"
 	[ -z "$link" ] || die 2 "${at:-HEAD} tracks $link, a symbolic link, which can lead Codex out of its folder"
+	# git archive honours the commit's attributes, its own .gitattributes and the repo's info/attributes among them, so
+	# a file marked export-ignore would leave the folder quietly, one marked export-subst would get commit details such
+	# as an author's email written into it, and one that names a filter would run that filter's program, git-lfs's
+	# smudge among them, on the export. A commit that sets any of the three on any file is refused (D-121)
+	git -C "$repo" ls-tree -r -z --name-only "$commit" > "$work/tracked" \
+		|| die 2 "the files of ${at:-HEAD} could not be listed"
+	git -C "$repo" check-attr --source="$commit" -z --stdin export-ignore export-subst filter \
+		< "$work/tracked" > "$work/attributes" || die 2 "the attributes of ${at:-HEAD} could not be read"
+	read_attrs=0 marked=""
+	while IFS= read -r -d '' path && IFS= read -r -d '' name && IFS= read -r -d '' value; do
+		read_attrs=$((read_attrs + 1))
+		case "$value" in
+			unspecified | unset) ;;
+			*) [ -n "$marked" ] || marked="$path sets $name to $value" ;;
+		esac
+	done < "$work/attributes"
+	# every file answered for each of the three, so output git did not give as asked refuses rather than passes
+	[ "$read_attrs" -eq $(( $(tr -cd '\0' < "$work/tracked" | wc -c) * 3 )) ] \
+		|| die 2 "the attributes of ${at:-HEAD} could not be read whole"
+	[ -z "$marked" ] || die 2 "in ${at:-HEAD}, $marked, which git archive would act on, nothing is sent"
 	# a plain export of the commit, its tracked files alone and no .git, so no git command in the folder reaches the
 	# repo, and no checkout, so none of the repo's hooks runs (D-121)
 	change=".kdf-ask-codex-change.diff"
@@ -247,6 +271,23 @@ found="$(find "$folder" -name .git -print -quit)"
 [ -z "$found" ] || die 2 "${found#"$folder"/} is a .git in Codex's folder, nothing is sent"
 if git -C "$folder" rev-parse --git-dir >/dev/null 2>&1; then
 	die 2 "git finds a repo from Codex's folder, its own or one above it, nothing is sent"
+fi
+# in repo mode the folder holds the commit's files and the change alone, every entry that is no folder held to git
+# ls-tree -r of the commit, so a file the export dropped or added, or a link, refuses the run (D-121)
+if [ -n "$repo" ]; then
+	git -C "$repo" ls-tree -r -z "$commit" > "$work/tree" || die 2 "the files of ${at:-HEAD} could not be listed"
+	while IFS= read -r -d '' entry; do
+		case "${entry%%$'\t'*}" in *" blob "*) printf '%s\0' "${entry#*$'\t'}" ;; esac
+	done < "$work/tree" > "$work/expected"
+	[ -z "$base_commit" ] || printf '%s\0' "$change" >> "$work/expected"
+	LC_ALL=C sort -z -o "$work/expected" "$work/expected" || die 2 "the commit's files could not be sorted"
+	(cd "$folder" && find . -mindepth 1 ! -type d -printf '%P\0') > "$work/exported" \
+		|| die 2 "the folder could not be listed"
+	LC_ALL=C sort -z -o "$work/exported" "$work/exported" || die 2 "the folder's files could not be sorted"
+	if ! cmp -s "$work/expected" "$work/exported"; then
+		differ="$(LC_ALL=C comm -3 -z "$work/expected" "$work/exported" | tr '\0\t' '  ' | cut -c1-200)"
+		die 2 "the folder's files differ from those of ${at:-HEAD}, ${differ:-its listing}, nothing is sent"
+	fi
 fi
 snapshot > "$work/before" || die 2 "the folder could not be listed"
 
@@ -370,11 +411,13 @@ if [ "$dry" -eq 1 ]; then
 	exit 0
 fi
 
-# ---- 4. Codex, with the flags verified on 2026-10-05 and its events as JSON
+# ---- 4. Codex, with the flags verified on 2026-10-05 and its events as JSON, and --skip-git-repo-check, since the
+# folder is in no git repo and Codex's exec quits in one without it (D-121)
 began="$(date '+%Y-%m-%d %H:%M')"
 start=$(date +%s)
 (
 	cd "$folder" && "$codex_bin" exec --ignore-user-config -c windows.sandbox=unelevated --ephemeral -s read-only \
+		--skip-git-repo-check \
 		-m "$model" -c "model_reasoning_effort=$effort" -c approval_policy=never -c web_search=disabled \
 		--disable memories --disable plugins --disable apps --disable multi_agent --disable image_generation \
 		--disable goals --disable browser_use --disable computer_use --json -o "$work/answer.md" - \
