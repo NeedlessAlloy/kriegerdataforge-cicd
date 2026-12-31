@@ -6673,3 +6673,32 @@ that refuses when it fails, and the brief is read from that checked real path. A
 has a part named `.git`, in any case, is refused. Each is tested, each test this machine can run failing on the tool
 before it. The read's third finding, a FIFO in a files bundle, breaks no promise here and is kept for later. No Codex
 read follows this change, the owner's stopping rule. VERSION 0.17.6.
+
+## D-122. The end to end tests' browser opens only the sites on a list
+
+- **Date.** 2026-12-31
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it.
+- **Tier / scope:** Standard · `e2e/` · no workflow input, output or secret name changed
+
+**Context.** The end to end tests may run on a developer's machine with no one watching. A test that follows a wrong
+link could then open any page.
+
+**Decision.**
+
+1. **One browser, with a window and without.** Both now open Chrome for Testing by Playwright's `channel: "chromium"`.
+   Without a window it was a smaller browser, whose newer versions read no site list.
+2. **The list is Chrome's own,** `URLBlocklist` and `URLAllowlist`, set by an administrator for that one browser. The
+   developer's own Chrome isn't touched.
+3. **A first test asks for a site that is on no list.** When it opens, no other test runs. CI has no list and skips it,
+   and `E2E_ANY_SITE=1` in the shell turns it off for a run someone stays with.
+4. **`E2E_WATCH=1`** in `e2e/.env` opens a window, slowed down enough to follow.
+
+**Alternatives considered.**
+
+- *A list inside the tests, by Playwright's `route`.* Declined, a test could turn it off, and it would live in the code
+  it is to hold.
+- *The installed Chrome with an empty profile.* Declined, its list would hold for the developer's own pages too.
+
+**Consequences.** A developer without a list sees the run stop at once, with the reason. The runs on GitHub change from
+the smaller browser to Chrome for Testing. The list holds the pages a browser opens and not what a page loads by itself.
+VERSION 0.17.8.

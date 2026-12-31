@@ -111,6 +111,20 @@ The stack must already be up and a matching **active** user seeded (the
 `E2E_USERNAME`/`E2E_PASSWORD` in `.env`). The spec **skips cleanly** if those
 are unset, so `npm test` never hard fails on an unconfigured checkout.
 
+### The browser's site list
+
+The suite opens Chrome for Testing, which `make e2e-install` downloads, and never the
+Chrome you use yourself. `E2E_WATCH=1` in `e2e/.env` opens it as a window.
+
+On your own machine it may open only the pages of sites on a list, for runs that no one
+watches. The list is Chrome's own setting for that one browser, `URLBlocklist` with
+`*` and `URLAllowlist` with your sites, in the registry key
+`HKLM\SOFTWARE\Policies\Google\Chrome for Testing`, or on Linux in a JSON file in
+`/etc/opt/chrome_for_testing/policies/managed/`. Before anything else runs, `site-list/`
+asks for a site that is not on it, and the rest does not run when that one opens. CI has
+no list and skips it. To run without a list, stay with it and start it with
+`E2E_ANY_SITE=1 make e2e`.
+
 ### Seeding the test user
 
 `users.json` is gitignored, so no dev login user exists on a fresh DB. Create a
