@@ -1,5 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// The site list is asked for first, see site-list/. Read before .env, so only the shell that starts the run turns it
+// off. CI has no list and starts on a clean machine each time.
+const CHECK_LIST = !process.env.CI && process.env.E2E_ANY_SITE !== "1";
+
 // Load e2e/.env if present (Node >= 20.12), so E2E_* can live in a gitignored
 // file. Falls back to the localhost defaults below when there is no .env.
 try {
@@ -24,6 +28,9 @@ try {
  */
 const BASE_URL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 
+// E2E_WATCH=1 in e2e/.env opens a window, slow enough to follow.
+const WATCH = process.env.E2E_WATCH === "1";
+
 export default defineConfig({
   testDir: "./staged-tests",
   // The OIDC journey mutates shared IdP session + consent state, so keep it serial.
@@ -44,10 +51,21 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: {
     baseURL: BASE_URL,
+    // Chrome for Testing itself, with a window or without. Playwright's own pick without one is a smaller browser,
+    // whose newer versions read no site list.
+    channel: "chromium",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
     ignoreHTTPSErrors: true,
+    ...(WATCH && { headless: false, launchOptions: { slowMo: 300 } }),
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    ...(CHECK_LIST ? [{ name: "site list", testDir: "./site-list" }] : []),
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"] },
+      dependencies: CHECK_LIST ? ["site list"] : [],
+    },
+  ],
 });

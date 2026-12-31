@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["staged-tests", "playwright.config.ts"]
+  "include": ["staged-tests", "site-list", "playwright.config.ts"]
 }
