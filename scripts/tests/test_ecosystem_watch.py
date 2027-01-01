@@ -405,6 +405,24 @@ def test_the_mutation_engine_is_compared_only_where_it_is_vendored(registries: N
     assert f"/repos/{A}/contents/scripts/kdf_scripts/mutation_runner.py" in transport.calls
 
 
+def test_a_repo_that_takes_no_kit_files_is_still_watched(registries: None) -> None:
+    """
+    Repo B in the scripts registry alone (D-123). Its alerts and its scripts are read, its kit version is not asked for.
+    """
+    ew.KIT_REGISTRY.write_text(json.dumps({"repos": [{"repo": A, "branch": "main"}]}), encoding = "utf-8")
+    table = base_table()
+    del table[f"/repos/{B}/contents/docs/agent/KIT_VERSION"]
+    del table[f"/repos/{B}/contents/scripts/kdf_scripts/check_version.py"]
+    transport = FakeTransport(table)
+    snapshot  = ew.collect(transport, workers = 1)
+    drift     = {(r["repo"], d["kind"]) for r in snapshot["repos"] for d in r["drift"]}
+    assert [r["repo"] for r in snapshot["repos"]] == [ew.CICD_REPO, A, B]
+    assert drift == {(B, "scripts")}
+    assert snapshot["summary"]["errors"] == 0
+    assert f"/repos/{B}/dependabot/alerts" in transport.calls
+    assert f"/repos/{B}/contents/docs/agent/KIT_VERSION" not in transport.calls
+
+
 def test_kit_and_script_drift_are_found(registries: None) -> None:
     table = base_table()
     table[f"/repos/{A}/contents/docs/agent/KIT_VERSION"] = ok("v8.0.0\n")

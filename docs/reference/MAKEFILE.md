@@ -31,7 +31,7 @@ is exactly how the Python repos drifted onto different names until 2026-08-09.
 ## It is the only public repo
 
 Everything in this repo is world-readable. No real credential, hostname or account identifier may
-appear in it - including in these docs. `GH_PACKAGES_PAT` below is a *variable name*, never a value.
+appear in it - including in these docs.
 
 ---
 
@@ -217,20 +217,10 @@ clearing `__pycache__` directories.
 
 ---
 
-## The token
+## The private formatter
 
-| Variable | Kind | Used by | For |
-| --- | --- | --- | --- |
-| `GH_PACKAGES_PAT` | **Fine grained**, Contents. Read | `style`, `ci-style` | pip installing `kdf-fmt` |
-
-Read from `.env.kdf`, the env standard's file for credentials (ADR D-030), only when not already
-exported (CI exports it). A `.env.local` that still holds it is read after, with a warning, until the
-token moves. Never expanded into recipe text. `$$GH_PACKAGES_PAT` resolves in the recipe's shell, so `make -n` prints the variable
-name, not a secret. Process scoped - it never writes the global `.gitconfig`, whose pollution
-previously caused 403-on-push across every repo.
-
-> **Order sensitivity.** `PIP_GIT_AUTH` is built with `ifneq`, evaluated immediately. Moving it
-> above the `GH_PACKAGES_PAT` block leaves it empty and the kdf-fmt install fails.
+`style` and `ci-style` install the private `kdf-fmt` by git, with the GitHub sign-in that git has on
+this machine. The Makefile reads no token. CI checks the style in a lane of its own (D-044).
 
 ---
 

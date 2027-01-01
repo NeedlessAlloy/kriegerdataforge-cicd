@@ -184,12 +184,13 @@ def oidc_targets(names: str, runs: bool = False) -> list[str]:
 
 def watch_targets() -> list[str]:
     """
-    The repos the ecosystem watch reads, cicd and every kit target, as ecosystem_watch.read_registries lists them.
+    The repos the ecosystem watch reads, cicd and every kit or scripts target, as ecosystem_watch.read_registries lists
+    them.
 
     Returns:
         list[str]: owner and name of each
     """
-    return [CICD_REPO] + [entry["repo"] for entry in registry("kit_registry.json")["repos"]]
+    return [CICD_REPO] + sync_targets("all", None)
 
 
 def main(argv: list[str] | None = None) -> int:
