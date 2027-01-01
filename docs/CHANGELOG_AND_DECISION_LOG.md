@@ -6702,3 +6702,37 @@ link could then open any page.
 **Consequences.** A developer without a list sees the run stop at once, with the reason. The runs on GitHub change from
 the smaller browser to Chrome for Testing. The list holds the pages a browser opens and not what a page loads by itself.
 VERSION 0.17.8.
+
+## D-123. cicd reads no token on a developer's machine, and a repo may have one `.env.example`
+
+- **Date.** 2026-12-31
+- **Status.** Proposed. Accepted when the owner merges the pull request that carries it. Supersedes D-030 in part, for
+  this repo's Makefile and its root env examples.
+- **Tier / scope:** Standard · `Makefile`, the root env examples, `scripts/distribute_kit.py`,
+  `scripts/ecosystem_watch.py` and `scripts/token_repositories.py` · no workflow file, input, output or secret name
+  changed
+
+**Context.** `make style` and `make ci` install the private `kdf-fmt`, and the Makefile read a package token for it
+from `.env.kdf` (D-030). Git can sign in to GitHub by itself, so no token has to lie in a file, and without it this
+repo's two root examples name nothing. Other repos may come to the same point. A repo may also stop taking the kit's
+files, while its alerts, pins and scripts still need the watch.
+
+**Decision.**
+
+1. **The Makefile reads no token.** pip gets `kdf-fmt` by git, with the GitHub sign-in git has on the machine. CI is
+   unchanged, its style check is a lane of its own (D-044).
+2. **One `.env.example` at the root** takes the place of `.env.local.example` and `.env.kdf.example`, names without
+   values. `.gitignore` still keeps every `.env` file out.
+3. **A repo without `.env.kdf.example` is no gap.** The kit check still reports a missing role pointer and a
+   `.gitignore` that lets `.env.kdf` into git.
+4. **The watch takes its repos from both registries.** A repo in the scripts registry alone keeps its alerts, pins and
+   scripts watched, and its kit version isn't asked for. Today both registries name the same repos.
+
+**Alternatives considered.**
+
+- *Keep the token as a second way.* Declined, a file with a token would stay a normal thing to have.
+- *A list of its own for the watch.* Declined, a third list of repos could fall behind the other two.
+
+**Consequences.** Someone whose git isn't signed in to GitHub, or whose account can't read `kriegerdataforge-fmt`, sees
+the install fail and `make style` stop. The Makefile no longer hands a token from `.env.kdf` to `make e2e-ci-up`, which
+still reads one from the environment or from the backend's own env file. Undone by a revert. VERSION 0.17.9.

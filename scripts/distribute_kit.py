@@ -10,7 +10,7 @@ ONE source of truth (kit/common), ONE registry (kit_registry.json), owner-gated 
 Modes:
   check       Read-only. For each repo + kit file, fetch the repo's copy via the GitHub Contents
               API and compare it to kit/common/. Also reports gaps in the repo's own files, the role
-              pointer in AGENTS.md and the env standard (ADR D-030). Prints a drift report and exits
+              pointer in AGENTS.md and a .gitignore that lets .env.kdf into git. Prints a drift report and exits
               non-zero if any repo is out of sync. Used by the scheduled drift-alarm workflow; it OPENS NOTHING.
               A repo's AGENTS.md without the ecosystem context line (ADR D-046) counts as drift.
   distribute  For each repo that has drifted, create a branch, commit the updated kit files, and
@@ -378,9 +378,10 @@ def _ignores(gitignore: str, name: str) -> bool:
 
 def compute_gaps(token: str, owner_repo: str, branch: str) -> list[str]:
     """
-    Return what a repo's own files still lack of the ecosystem standard. The role pointer in AGENTS.md, and the env
-    standard of ADR D-030, a tracked .env.kdf.example and a .gitignore that keeps .env.kdf out of git. These files are
-    the repo's own, so check reports a gap and distribute never opens a pull request for one.
+    Return what a repo's own files still lack of the ecosystem standard. The role pointer in AGENTS.md, and a .gitignore
+    that keeps .env.kdf out of git. A missing .env.kdf.example is no gap, since a repo may keep one .env.example in its
+    place (D-123). These files are the repo's own, so check reports a gap and distribute never opens a pull request for
+    one.
 
     Args:
         token: A GitHub token that reads the repo
@@ -394,9 +395,6 @@ def compute_gaps(token: str, owner_repo: str, branch: str) -> list[str]:
     agents, _sha = _get_remote_file(token, owner_repo, branch, "AGENTS.md")
     if agents is None or "docs/agent/AGENT_ROLES.md" not in agents:
         gaps.append("AGENTS.md lacks the role pointer to docs/agent/AGENT_ROLES.md")
-    example, _sha = _get_remote_file(token, owner_repo, branch, ".env.kdf.example")
-    if example is None:
-        gaps.append("no .env.kdf.example, the env standard of ADR D-030")
     gitignore, _sha = _get_remote_file(token, owner_repo, branch, ".gitignore")
     if gitignore is None or not _ignores(gitignore, ".env.kdf"):
         gaps.append(".gitignore does not ignore .env.kdf")

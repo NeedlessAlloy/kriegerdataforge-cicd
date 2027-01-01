@@ -134,6 +134,16 @@ def test_the_watchs_list_is_the_repos_ecosystem_watch_reads(capsys):
     assert listed(capsys, "watch") == names(ew.read_registries()[0])
 
 
+def test_the_watchs_list_keeps_a_repo_that_takes_no_kit_files(capsys, monkeypatch):
+    # its alerts, pins and scripts are still watched (D-123)
+    moved = "fitness-app-backend"
+    kit   = registry("kit_registry.json")
+    kit["repos"] = [entry for entry in kit["repos"] if not entry["repo"].endswith(f"/{moved}")]
+    monkeypatch.setattr(tr, "registry", lambda name: kit if name == "kit_registry.json" else registry(name))
+    assert moved not in listed(capsys, "kit")
+    assert moved in listed(capsys, "watch")
+
+
 @pytest.mark.parametrize(
     ("client", "frontend"),
     [("fitness", "fitness-app-frontend"), ("tiffanys-space", "tiffanys-space")],

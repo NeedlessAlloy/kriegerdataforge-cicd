@@ -414,28 +414,26 @@ def test_ignores_reads_a_root_gitignore_as_git_does(gitignore: str, ignored: boo
     assert dk._ignores(gitignore, ".env.kdf") is ignored
 
 
-def test_a_repo_that_meets_the_standard_has_no_gaps():
+def test_a_repo_that_meets_the_standard_has_no_gaps_with_no_env_kdf_example():
     files = {
         "AGENTS.md": "Know your role, [`docs/agent/AGENT_ROLES.md`](docs/agent/AGENT_ROLES.md)",
-        ".env.kdf.example": "GH_PACKAGES_PAT=\n",
-        ".gitignore": ".env*\n!.env.local.example\n!.env.kdf.example\n",
+        ".gitignore": ".env*\n!.env*.example\n",
     }
     with patch.object(dk, "_get_remote_file", side_effect = lambda _t, _r, _b, path: (files.get(path), "sha")):
         assert REAL_COMPUTE_GAPS("tok", "o/r", "main") == []
 
 
-def test_a_repo_without_the_pointer_the_example_or_the_ignore_reports_each_gap():
+def test_a_repo_without_the_pointer_or_the_ignore_reports_each_gap():
     files = {"AGENTS.md": "# a guide without the pointer\n", ".gitignore": ".env.local\n"}
     with patch.object(dk, "_get_remote_file", side_effect = lambda _t, _r, _b, path: (files.get(path), "sha")):
         gaps = REAL_COMPUTE_GAPS("tok", "o/r", "main")
-    assert len(gaps) == 3
+    assert len(gaps) == 2
     assert any("AGENT_ROLES.md" in gap for gap in gaps)
-    assert any(".env.kdf.example" in gap for gap in gaps)
     assert any("does not ignore .env.kdf" in gap for gap in gaps)
 
 
 def test_cmd_check_returns_1_on_a_gap_and_says_distribute_opens_none(registry, no_gaps, capsys):
-    no_gaps.side_effect = [["no .env.kdf.example, the env standard of ADR D-030"], []]
+    no_gaps.side_effect = [[".gitignore does not ignore .env.kdf"], []]
     with patch.object(dk, "compute_drift", return_value = []):
         assert dk.cmd_check(registry, "tok", None) == 1
     out = capsys.readouterr().out

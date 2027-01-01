@@ -63,12 +63,12 @@ The script test dependencies are installed **automatically** by `make test` (it 
 pip install -r scripts/requirements-test.txt
 ```
 
-### The two env files
+### The env file
 
-This repo runs no service, so it needs almost nothing locally. By the env standard (ADR D-030) it
-keeps `.env.local.example` and `.env.kdf.example` at the root. `.env.kdf` holds the one credential
-the Makefile uses, `GH_PACKAGES_PAT`, to install the private kdf-fmt, and `.env.local` holds nothing
-today. The workflows' credentials live as **GitHub Environment secrets** and are only ever
+This repo runs no service, so it needs nothing locally, and its one `.env.example` names nothing
+today (ADR D-123). `make style` installs the private kdf-fmt with the GitHub sign-in git has on your
+machine, so the owner adds your account to `kriegerdataforge-fmt` and no token is made. The
+workflows' credentials live as **GitHub Environment secrets** and are only ever
 referenced as `${{ secrets.NAME }}`. (The runbook for creating and rotating those secrets in GitHub
 is the owner's `MANUAL_SETUP.md` in the private `kriegerdataforge-context-old/ops/`, owner operated setup,
 not something you wire up to develop here.) The E2E suite keeps its own settings in `e2e/.env`, see `e2e/.env.example`.

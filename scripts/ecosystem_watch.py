@@ -1,7 +1,7 @@
 """
 The ecosystem watch, a weekly read only snapshot of the KDF repos (ADR D-049).
 
-It reads four things across every repo of the kit registry and cicd itself, and writes to none of them.
+It reads four things across every repo of the kit and scripts registries and cicd itself, and writes to none.
 
   alerts    open Dependabot alerts, with the package, the severity, the fixed version and a link
   pins      each pin of a package built from one of the owner's repos (the requirements files, pyproject.toml,
@@ -553,9 +553,9 @@ def read_registries() -> tuple[list[str], set[str], dict[str, list[dict]], str, 
     What to watch, from this checkout of cicd.
 
     Returns:
-        tuple: the repos, cicd and every kit target, the kit targets, each scripts target's vendored files (a file whose
-        entry names its own `repos`, the mutation engine, only in those, D-040), cicd's kit version and its canonical
-        kdf-fmt pin
+        tuple: the repos, cicd and every kit or scripts target, since a repo that takes no kit files still has alerts,
+        pins and scripts (D-123), the kit targets, each scripts target's vendored files (a file whose entry names its
+        own `repos`, the mutation engine, only in those, D-040), cicd's kit version and its canonical kdf-fmt pin
     """
     kit     = json.loads(KIT_REGISTRY.read_text(encoding = "utf-8"))
     scr     = json.loads(SCR_REGISTRY.read_text(encoding = "utf-8"))
@@ -564,7 +564,7 @@ def read_registries() -> tuple[list[str], set[str], dict[str, list[dict]], str, 
         entry["repo"]: [item for item in scr["files"] if "repos" not in item or entry["repo"] in item["repos"]]
         for entry in scr["repos"]
     }
-    repos   = [CICD_REPO] + sorted(kit_set - {CICD_REPO})
+    repos   = [CICD_REPO] + sorted((kit_set | set(scripts)) - {CICD_REPO})
     fmt_pin = scr["requirements_patch"]["kdf_fmt_ref"]
     kit_ver = KIT_VERSION.read_text(encoding = "utf-8").strip()
     return repos, kit_set, scripts, kit_ver, fmt_pin

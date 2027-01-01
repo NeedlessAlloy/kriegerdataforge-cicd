@@ -49,12 +49,6 @@ MAKEFLAGS += --no-print-directory
 # Variables
 # ============================================================
 
-# ---------- Dotenv reader ----------
-
-# Reads a variable from a dotenv file. The first argument is the file, the second is the variable name.
-from_env_file  = $(shell grep -E '^[[:space:]]*$(2)=' $(1) | head -1 | cut -d= -f2- | tr -d '\042\047\015 ')
-from_env_local = $(call from_env_file,.env.local,$(1))
-
 # ---------- Terminal colors ----------
 
 BLUE   := \033[0;34m
@@ -93,42 +87,6 @@ ifeq ($(OS),Windows_NT)
     PY_SYS := py
 else
     PY_SYS := python3
-endif
-
-# ---------- Private GitHub repo (kdf-fmt, over pip) ----------
-
-# To download private kdf python packages, reads GH_PACKAGES_PAT from .env.kdf, the env standard's file for
-# credentials (ADR D-030), if not already set in the environment. A .env.local that still holds it is read after,
-# with a warning, until the token moves, and an empty line in .env.kdf never hides it.
-# The PAT must be a fine grained token with read access to the kriegerdataforge-fmt repo, NOT a classic token.
-# Quotes, stray spaces and CRs are stripped, since copying .env.kdf.example on Windows leaves
-# CRLF endings and a trailing \r corrupts the token silently.
-ifeq ($(GH_PACKAGES_PAT),)
-  ifneq ($(wildcard .env.kdf),)
-    GH_PACKAGES_PAT := $(call from_env_file,.env.kdf,GH_PACKAGES_PAT)
-  endif
-endif
-ifeq ($(GH_PACKAGES_PAT),)
-  ifneq ($(wildcard .env.local),)
-    GH_PACKAGES_PAT := $(call from_env_local,GH_PACKAGES_PAT)
-    ifneq ($(GH_PACKAGES_PAT),)
-      $(warning GH_PACKAGES_PAT was read from .env.local. Move it to .env.kdf, the env standard of ADR D-030.)
-    endif
-  endif
-endif
-export GH_PACKAGES_PAT
-
-# ORDER SENSITIVE: must follow the block above -- `ifneq` is immediate, so moving it earlier
-# silently leaves PIP_GIT_AUTH empty and private-SDK installs start failing.
-# Process scoped -- it never writes the global .gitconfig, whose pollution previously
-# caused 403-on-push across every repo. Expands to NOTHING without a PAT so git falls
-# back to its own credentials (e.g. Credential Manager); injecting an empty one would
-# stop the helper being consulted. `$$GH_PACKAGES_PAT` resolves in the recipe's shell,
-# so `make -n` prints the variable name, not the secret.
-ifneq ($(GH_PACKAGES_PAT),)
-  PIP_GIT_AUTH := GIT_CONFIG_COUNT=1 \
-    GIT_CONFIG_KEY_0="url.https://__token__:$$GH_PACKAGES_PAT@github.com/.insteadOf" \
-    GIT_CONFIG_VALUE_0="https://github.com/"
 endif
 
 # The kdf-fmt ref lives in this repo's own ci.yml (`kdf_fmt_ref`, main since D-054) and is
@@ -228,10 +186,12 @@ lint: ## Lint the GitHub Actions workflows with actionlint
 # every check (D-054), so the check runs the formatter CI will, and a failed install stops it.
 # The reinstall is forced, since pip skips one whose version number has not changed, and a
 # commit to kdf-fmt's main that changes no code keeps it (measured with pip 26.2.1).
+# kdf-fmt is private, and pip gets it by git, with the GitHub sign-in that git has on this
+# machine. No token is read here.
 style: _ensure-venv ## Style check with kdf-fmt (the KDF house style, baseline-gated)
 	@printf "$(GREEN)Running kdf-fmt style check...$(NC)\n"
 	@[ -n "$(KDF_FMT_VERSION)" ] || { printf "kdf_fmt_ref not found in .github/workflows/ci.yml\n"; exit 1; }
-	@$(PIP_GIT_AUTH) $(PYTHON) -m pip install --quiet --no-deps --force-reinstall \
+	@$(PYTHON) -m pip install --quiet --no-deps --force-reinstall \
 		"kdf-fmt @ git+https://github.com/NeedlessAlloy/kriegerdataforge-fmt.git@$(KDF_FMT_VERSION)"
 	$(PYTHON) -m kdf_fmt.cli check --no-cache --baseline kdf-style-debt.json
 
@@ -277,7 +237,7 @@ ci-lint: ## CI: actionlint over the workflows -- mirrors ci.yml lint
 ci-style: _ensure-venv ## CI: kdf-fmt style check -- mirrors ci.yml style
 	@printf "$(GREEN)CI [2/4]: kdf-fmt style...$(NC)\n"
 	@[ -n "$(KDF_FMT_VERSION)" ] || { printf "kdf_fmt_ref not found in .github/workflows/ci.yml\n"; exit 1; }
-	@$(PIP_GIT_AUTH) $(PYTHON) -m pip install --quiet --no-deps --force-reinstall \
+	@$(PYTHON) -m pip install --quiet --no-deps --force-reinstall \
 		"kdf-fmt @ git+https://github.com/NeedlessAlloy/kriegerdataforge-fmt.git@$(KDF_FMT_VERSION)"
 	$(PYTHON) -m kdf_fmt.cli check --no-cache --baseline kdf-style-debt.json
 

@@ -166,12 +166,13 @@ def test_this_repos_style_recipes_refresh_the_formatter_before_every_check(targe
     """
     makefile = (ROOT / "Makefile").read_text(encoding = "utf-8").replace("\r\n", "\n")
     recipe   = makefile.split(f"\n{target}: ", 1)[1].split("\n\n", 1)[0]
-    install  = "\n\t@$(PIP_GIT_AUTH) $(PYTHON) -m pip install --quiet --no-deps --force-reinstall \\\n"
+    install  = "\n\t@$(PYTHON) -m pip install --quiet --no-deps --force-reinstall \\\n"
     assert "import kdf_fmt" not in recipe, f"{target} never skips the install when an older formatter is there"
     assert '\n\t@[ -n "$(KDF_FMT_VERSION)" ] || ' in recipe, f"{target} stops when ci.yml names no ref"
     assert f'{install}\t\t"kdf-fmt @ {FMT_URL}@$(KDF_FMT_VERSION)"' in recipe, f"{target} forces the reinstall"
     assert not re.search(r"^\t@?-", recipe, re.MULTILINE), f"{target} ignores no failure, a failed install stops it"
     assert "grep -oE 'v[0-9.]+'" not in makefile, "the ref is read whatever it is, main included"
+    assert "GH_PACKAGES_PAT" not in makefile, "git's own sign-in reads the private kdf-fmt, no token of the Makefile's"
 
 # ======================================================================================================================
 # the watch
